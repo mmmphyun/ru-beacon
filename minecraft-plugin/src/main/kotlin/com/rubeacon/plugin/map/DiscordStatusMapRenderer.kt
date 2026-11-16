@@ -10,7 +10,8 @@ import java.awt.Font
 import java.awt.Graphics2D
 import java.awt.RenderingHints
 import java.awt.image.BufferedImage
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -22,21 +23,177 @@ import java.util.concurrent.atomic.AtomicReference
 class DiscordStatusMapRenderer : MapRenderer(false) {
 
     private val latestPayload = AtomicReference<DiscordDeliveredPayload?>(null)
-    private val isDirty = AtomicBoolean(true)
+    private val feedHistory = ArrayDeque<DiscordDeliveredPayload>(MAX_FEED_HISTORY)
+    private val version = AtomicLong(1L)
+    private val cachedImage = AtomicReference<BufferedImage?>(null)
+    private val cachedWallKey = AtomicReference<String?>(null)
+    private val cachedWallImage = AtomicReference<BufferedImage?>(null)
+    // 단일 렌더러를 여러 MapView(/rubeacon map 재발급)가 공유하므로 map.id별 렌더링 버전을 추적함
+    private val renderedVersions = ConcurrentHashMap<Int, Long>()
 
+    @Synchronized
     fun update(payload: DiscordDeliveredPayload) {
         latestPayload.set(payload)
-        isDirty.set(true)
+        if (feedHistory.size >= MAX_FEED_HISTORY) {
+            feedHistory.removeFirst()
+        }
+        feedHistory.addLast(payload)
+        cachedImage.set(null)
+        cachedWallImage.set(null)
+        version.incrementAndGet()
     }
+
+    @Synchronized
+    fun getHistorySnapshot(): List<DiscordDeliveredPayload> = feedHistory.toList().reversed()
 
     fun getLatestPayload(): DiscordDeliveredPayload? = latestPayload.get()
 
-    override fun render(map: MapView, canvas: MapCanvas, player: Player) {
-        if (!isDirty.compareAndSet(true, false)) return
+    fun currentVersion(): Long = version.get()
 
-        val payload = latestPayload.get()
-        val image = renderCardImage(payload)
+    override fun render(map: MapView, canvas: MapCanvas, player: Player) {
+        val currentVersion = version.get()
+        if (renderedVersions[map.id] == currentVersion) return
+
+        val image = cachedImage.get() ?: renderCardImage(latestPayload.get()).also { cachedImage.compareAndSet(null, it) }
         canvas.drawImage(0, 0, image)
+        renderedVersions[map.id] = currentVersion
+    }
+
+    /**
+     * 다중 지도 타일(/rubeacon wall)의 특정 (col, row) 타일만 잘라 그려주는 렌더러를 반환함.
+     * row=0이 최하단(좌하단 기준)이며 이미지 좌표 y는 상단부터 계산함.
+     */
+    fun createTileRenderer(col: Int, row: Int, widthTiles: Int, heightTiles: Int): MapRenderer {
+        return object : MapRenderer(false) {
+            private val tileRenderedVersions = ConcurrentHashMap<Int, Long>()
+
+            override fun render(map: MapView, canvas: MapCanvas, player: Player) {
+                val currentVersion = version.get()
+                if (tileRenderedVersions[map.id] == currentVersion) return
+
+                val wallImage = getOrRenderWallImage(widthTiles, heightTiles)
+                val x = col * 128
+                val y = (heightTiles - 1 - row) * 128
+                canvas.drawImage(0, 0, wallImage.getSubimage(x, y, 128, 128))
+                tileRenderedVersions[map.id] = currentVersion
+            }
+        }
+    }
+
+    @Synchronized
+    private fun getOrRenderWallImage(widthTiles: Int, heightTiles: Int): BufferedImage {
+        val key = "${widthTiles}x$heightTiles"
+        val existing = cachedWallImage.get()
+        if (existing != null && cachedWallKey.get() == key) return existing
+        val rendered = renderWallImage(widthTiles, heightTiles)
+        cachedWallKey.set(key)
+        cachedWallImage.set(rendered)
+        return rendered
+    }
+
+    /**
+     * 다중 지도 타일(예: 3x2 = 384x256px)에 디스코드 채널 창 UI를 렌더링함.
+     */
+    fun renderWallImage(widthTiles: Int = 3, heightTiles: Int = 2): BufferedImage {
+        val width = widthTiles * 128
+        val height = heightTiles * 128
+        val image = BufferedImage(width, height, BufferedImage.TYPE_INT_RGB)
+        val g2d: Graphics2D = image.createGraphics()
+        val history = getHistorySnapshot()
+
+        try {
+            g2d.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
+
+            // 1. 디스코드 다크 배경 (#313338) 및 좌측 채널 사이드바 (#2B2D31)
+            g2d.color = Color(0x31, 0x33, 0x38)
+            g2d.fillRect(0, 0, width, height)
+            val sidebarWidth = if (width >= 256) 76 else 0
+            if (sidebarWidth > 0) {
+                g2d.color = Color(0x2B, 0x2D, 0x31)
+                g2d.fillRect(0, 0, sidebarWidth, height)
+                g2d.color = Color(0x1E, 0x1F, 0x22)
+                g2d.fillRect(0, 0, sidebarWidth, 26)
+                g2d.color = Color.WHITE
+                g2d.font = Font("SansSerif", Font.BOLD, 10)
+                g2d.drawString("Ru-Beacon", 8, 17)
+
+                g2d.color = Color(0x40, 0x42, 0x49)
+                g2d.fillRoundRect(5, 34, sidebarWidth - 10, 20, 4, 4)
+                g2d.color = Color.WHITE
+                g2d.font = Font("SansSerif", Font.BOLD, 9)
+                g2d.drawString("# 실시간-로그", 9, 47)
+
+                g2d.color = Color(0x23, 0xA5, 0x5A)
+                g2d.fillOval(8, height - 18, 7, 7)
+                g2d.color = Color(0xDB, 0xDE, 0xE1)
+                g2d.font = Font("SansSerif", Font.PLAIN, 8)
+                g2d.drawString("RuBea ONLINE", 19, height - 11)
+            }
+
+            // 2. 상단 채널 헤더 바
+            g2d.color = Color(0x2B, 0x2D, 0x31)
+            g2d.fillRect(sidebarWidth, 0, width - sidebarWidth, 26)
+            g2d.color = Color(0x1E, 0x1F, 0x22)
+            g2d.fillRect(sidebarWidth, 25, width - sidebarWidth, 1)
+
+            val channelTitle = history.firstOrNull()?.channelName ?: "#인게임-실시간-로그"
+            g2d.color = Color.WHITE
+            g2d.font = Font("SansSerif", Font.BOLD, 11)
+            g2d.drawString(channelTitle.take(26), sidebarWidth + 10, 17)
+
+            g2d.color = Color(0x58, 0x65, 0xF2)
+            g2d.fillRoundRect(width - 68, 5, 60, 16, 6, 6)
+            g2d.color = Color.WHITE
+            g2d.font = Font("SansSerif", Font.BOLD, 8)
+            g2d.drawString("LIVE SYNC", width - 60, 16)
+
+            // 3. 메시지 타임라인 본문
+            val contentX = sidebarWidth + 10
+            val contentW = width - sidebarWidth - 20
+            if (history.isEmpty()) {
+                g2d.color = Color(0x94, 0x9B, 0xA4)
+                g2d.font = Font("SansSerif", Font.PLAIN, 12)
+                g2d.drawString("디스코드 연동 대기 중...", contentX, 70)
+                g2d.font = Font("SansSerif", Font.PLAIN, 10)
+                g2d.drawString("인게임에서 블록을 파괴하거나 몬스터를 처치하면", contentX, 94)
+                g2d.drawString("실제 Discord ACK 응답과 RTT가 여기에 표시됩니다.", contentX, 110)
+            } else {
+                val cardH = 40
+                val gap = 6
+                val maxRows = ((height - 36) / (cardH + gap)).coerceAtLeast(1)
+                history.take(maxRows).forEachIndexed { idx, item ->
+                    val y = 34 + idx * (cardH + gap)
+                    g2d.color = Color(0x2B, 0x2D, 0x31)
+                    g2d.fillRoundRect(contentX, y, contentW, cardH, 6, 6)
+                    g2d.color = Color(0x58, 0x65, 0xF2)
+                    g2d.fillRect(contentX, y, 4, cardH)
+
+                    g2d.color = Color.WHITE
+                    g2d.font = Font("SansSerif", Font.BOLD, 10)
+                    val cleanType = item.eventType.removePrefix("minecraft.")
+                    g2d.drawString("${item.playerName}  •  $cleanType", contentX + 10, y + 14)
+
+                    g2d.color = Color(0x23, 0xA5, 0x5A)
+                    g2d.font = Font("SansSerif", Font.BOLD, 9)
+                    g2d.drawString("✓ ${item.rttMs}ms", contentX + contentW - 56, y + 14)
+
+                    g2d.color = Color(0xDB, 0xDE, 0xE1)
+                    g2d.font = Font("SansSerif", Font.PLAIN, 9)
+                    g2d.drawString(item.summary.take(36), contentX + 10, y + 27)
+
+                    g2d.color = Color(0x94, 0x9B, 0xA4)
+                    g2d.font = Font("SansSerif", Font.PLAIN, 7)
+                    g2d.drawString("msg_${item.messageId.takeLast(10)}", contentX + 10, y + 36)
+                }
+            }
+        } finally {
+            g2d.dispose()
+        }
+        return image
+    }
+
+    companion object {
+        private const val MAX_FEED_HISTORY = 6
     }
 
     /**

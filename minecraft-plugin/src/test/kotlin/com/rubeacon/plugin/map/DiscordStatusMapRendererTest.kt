@@ -47,5 +47,10 @@ class DiscordStatusMapRendererTest {
         assertEquals(128, image.width)
         assertEquals(128, image.height)
         assertNotNull(image)
+
+        val wallImage: BufferedImage = renderer.renderWallImage(3, 2)
+        assertEquals(384, wallImage.width)
+        assertEquals(256, wallImage.height)
+        assertEquals(1, renderer.getHistorySnapshot().size)
     }
 }

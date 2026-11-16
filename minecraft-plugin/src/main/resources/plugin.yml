@@ -7,4 +7,4 @@ description: Ru-Beacon Paper Minecraft Plugin with async WSS and tick-safe comma
 commands:
   rubeacon:
     description: RuBeacon status and admin commands
-    usage: /<command> [status|map]
+    usage: /<command> [status|map|wall]
