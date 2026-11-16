@@ -10,7 +10,7 @@ if not exist "plugins\RuBeaconPlugin" mkdir "plugins\RuBeaconPlugin"
 REM 1. Paper 1.20.4 빌드 499 다운로드 (없을 경우)
 if not exist "paper-1.20.4-499.jar" (
     echo [*] Paper 1.20.4-499 다운로드 중...
-    curl -o paper-1.20.4-499.jar "https://api.papermc.io/v2/projects/paper/versions/1.20.4/builds/499/downloads/paper-1.20.4-499.jar"
+    curl -L -f -o paper-1.20.4-499.jar "https://fill-data.papermc.io/v1/objects/cabed3ae77cf55deba7c7d8722bc9cfd5e991201c211665f9265616d9fe5c77b/paper-1.20.4-499.jar"
 )
 
 REM 2. ViaVersion 5.x 다운로드 (1.20.4-1.21.x 호환)
@@ -26,7 +26,7 @@ if exist "..\..\minecraft-plugin\build\libs\ru-beacon-plugin.jar" (
 )
 
 REM 4. eula.txt 동의
-echo eula=true > eula.txt
+echo eula=true> eula.txt
 
 REM 5. run.bat 생성 (Aikar JVM 최적화 플래그 적용)
 echo @echo off > run.bat

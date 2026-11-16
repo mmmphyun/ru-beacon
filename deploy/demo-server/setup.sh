@@ -10,7 +10,7 @@ mkdir -p plugins/RuBeaconPlugin
 # 1. Paper 1.20.4 빌드 499 다운로드
 if [ ! -f "paper-1.20.4-499.jar" ]; then
     echo "[*] Paper 1.20.4-499 다운로드 중..."
-    curl -o paper-1.20.4-499.jar "https://api.papermc.io/v2/projects/paper/versions/1.20.4/builds/499/downloads/paper-1.20.4-499.jar"
+    curl -L -f -o paper-1.20.4-499.jar "https://fill-data.papermc.io/v1/objects/cabed3ae77cf55deba7c7d8722bc9cfd5e991201c211665f9265616d9fe5c77b/paper-1.20.4-499.jar"
 fi
 
 # 2. ViaVersion 5.x 다운로드 (1.20.4-1.21.x 호환)
