@@ -40,12 +40,11 @@
 
 ## 3. 알파 배포 실측 검증 완료 내역
 
-1. **2단계 진입 제어 1,000 RPS 극한 부하 테스트 실측 완결**:
-   - 총 39,084건 요청 중 패킷 유실 0건(실패율 0.00%).
-   - Redis 인메모리 Lua 1차 관문 차단 37,544건(96.05%) 달성.
-   - 단일 행 락 경합 및 커넥션 풀 고갈 0건 방어 (HikariCP 최대 10개 유지).
-   - 서버 내부 연산 지연(TTFB) P95 3.02ms 유지.
-   - 한국-오사카 물리 왕복 지연(약 35ms) 포함 WAN P95 42.88ms 안정 수렴.
+1. **2단계 진입 제어 1,000 RPS 극한 부하 테스트 실측 완결 (2026-11-26 SSOT)**:
+   - 총 `38,716건` 요청 중 1차 Redis Lua 관문 차단 `38,702건(99.96%)`, 2차 확정 `10건(0.026%)`, 타임아웃 오류 `4건(0.010%)`.
+   - Redis `SCARD = 10`으로 초과 지급 0건(Overselling Zero) 및 PostgreSQL 활성/유휴 연결 총 7개(`active=1, idle=6`, 풀 고갈 0건) 확인.
+   - 한국-오사카 WAN 경유 클라이언트 관측 TTFB(`http_req_waiting`) `avg 105.73ms / P95 463.75ms`, 체감 지연 WAN `P95 463.87ms / P99 666.24ms` (단일 API 파드 피크 큐잉 포함).
+   - 원본 증적: [`deploy/load-test/results/`](../deploy/load-test/results/) 및 [`deploy/load-test/BENCHMARK_REPORT.md`](../deploy/load-test/BENCHMARK_REPORT.md).
 2. **FinOps 0원 방어선 구축**:
    - Terraform OCI Quota 정책으로 A1 코어 4개, 메모리 24GB, 스토리지 200GB 상한 하드 차단.
    - $1 초과 시 즉시 경보가 발송되는 예산 감시 룰 적용 완료.

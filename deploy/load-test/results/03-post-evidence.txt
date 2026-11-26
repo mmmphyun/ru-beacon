@@ -1,0 +1,51 @@
+=== 1. REDIS QUOTA SCARD ===
+KEY=quota:tenant_sre_20261126201825:2026-11-26:players
+10
+=== 2. REDIS STREAMS XLEN & XINFO GROUPS ===
+STREAM=stream:events:tenant_sre_20261126201825
+10
+
+=== 3. POSTGRESQL STAT & ROW COUNTS ===
+ state  | count 
+--------+-------
+ active |     1
+ idle   |     6
+(2 rows)
+
+ attendance_quotas_count 
+-------------------------
+                       0
+(1 row)
+
+ reward_reservations_count 
+---------------------------
+                         0
+(1 row)
+
+ audit_logs_count 
+------------------
+               46
+(1 row)
+
+=== 4. KUBECTL GET PODS -A ===
+NAMESPACE     NAME                                               READY   STATUS      RESTARTS      AGE
+database      postgres-postgresql-7ff5647b68-472dz               1/1     Running     0             43d
+database      redis-master-7969b4d8d6-trx8s                      1/1     Running     0             43d
+keda          keda-admission-webhooks-f4b47d45c-s8ndc            1/1     Running     0             43d
+keda          keda-operator-7f7944878d-c2wkn                     1/1     Running     1 (43d ago)   43d
+keda          keda-operator-metrics-apiserver-745cf8cbf8-skmb7   1/1     Running     0             43d
+kube-system   coredns-7cfb7bc9c7-9dmd4                           1/1     Running     0             43d
+kube-system   helm-install-traefik-crd-5b554                     0/1     Completed   0             43d
+kube-system   helm-install-traefik-vhq8d                         0/1     Completed   1 (43d ago)   43d
+kube-system   local-path-provisioner-77b9867795-pd7kw            1/1     Running     0             43d
+kube-system   metrics-server-6dc596dfb8-fqwnq                    1/1     Running     0             43d
+kube-system   svclb-traefik-823dd3ac-89rxk                       2/2     Running     0             43d
+kube-system   svclb-traefik-823dd3ac-clx2g                       2/2     Running     0             43d
+kube-system   traefik-7c8544f77-jkbcc                            1/1     Running     0             43d
+ru-beacon     ru-beacon-api-68f8db5784-pvsm8                     1/1     Running     0             89s
+ru-beacon     ru-beacon-bot-858c56cf47-wtr8c                     1/1     Running     1 (12d ago)   15d
+ru-beacon     ru-beacon-web-7875b6b8f6-j95zj                     1/1     Running     0             42d
+ru-beacon     ru-beacon-worker-7578cb595c-nhcpn                  1/1     Running     0             10d
+ru-beacon     ru-beacon-worker-7578cb595c-whcfb                  1/1     Running     0             10d
+=== 5. API /metrics (hikaricp_*) ===
+(hikaricp_ 메트릭 미노출 또는 빈 응답)

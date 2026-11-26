@@ -1,0 +1,8 @@
+REVERT_EXIT=0
+configmap/ru-beacon-config patched
+deployment.apps/ru-beacon-api restarted
+Waiting for deployment "ru-beacon-api" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "ru-beacon-api" rollout to finish: 1 old replicas are pending termination...
+deployment "ru-beacon-api" successfully rolled out
+false
+POST_SIMULATE_HTTP_STATUS=404

@@ -1,0 +1,298 @@
+TARGET_URL=http://api.<OCI_PUBLIC_IP>.sslip.io
+TENANT_ID=tenant_sre_20261126201825
+REWARD_DATE=2026-11-26
+EXIT_CODE=99
+
+Unable to find image 'grafana/k6:latest' locally
+latest: Pulling from grafana/k6
+4f4fb700ef54: Pulling fs layer
+b46f6d67c0bc: Pulling fs layer
+e2de96513ba9: Pulling fs layer
+2fdc73d4d0db: Pulling fs layer
+4f4fb700ef54: Already exists
+b46f6d67c0bc: Download complete
+e2de96513ba9: Download complete
+44136fa355b3: Already exists
+b46f6d67c0bc: Pull complete
+e2de96513ba9: Pull complete
+ca3bf2ad0d23: Download complete
+2fdc73d4d0db: Download complete
+4f4fb700ef54: Pull complete
+2fdc73d4d0db: Pull complete
+Digest: sha256:3d8e5c7f1d53ec59408c2ffbd9943602a0985ffcbd4a2430ec00f3ffca89796e
+Status: Downloaded newer image for grafana/k6:latest
+
+         /\      Grafana   /‾‾/  
+    /\  /  \     |\  __   /  /   
+   /  \/    \    | |/ /  /   ‾‾\ 
+  /          \   |   (  |  (‾)  |
+ / __________ \  |_|\_\  \_____/ 
+
+
+     execution: local
+        script: /scripts/k6-concurrency-benchmark.js
+        output: -
+
+     scenarios: (100.00%) 1 scenario, 1500 max VUs, 1m35s max duration (incl. graceful stop):
+              * concurrency_spike: Up to 1000.00 iterations/s for 1m5s over 4 stages (maxVUs: 200-1500, gracefulStop: 30s)
+
+
+running (0m01.0s), 0013/0200 VUs, 42 complete and 0 interrupted iterations
+concurrency_spike   [   2% ] 0013/0200 VUs  0m01.0s/1m5s  0064.54 iters/s
+
+running (0m02.0s), 0008/0200 VUs, 119 complete and 0 interrupted iterations
+concurrency_spike   [   3% ] 0008/0200 VUs  0m02.0s/1m5s  0079.53 iters/s
+
+running (0m03.0s), 0006/0200 VUs, 208 complete and 0 interrupted iterations
+concurrency_spike   [   5% ] 0007/0200 VUs  0m03.0s/1m5s  0094.68 iters/s
+
+running (0m04.0s), 0007/0200 VUs, 310 complete and 0 interrupted iterations
+concurrency_spike   [   6% ] 0007/0200 VUs  0m04.0s/1m5s  0109.66 iters/s
+
+running (0m05.0s), 0009/0200 VUs, 425 complete and 0 interrupted iterations
+concurrency_spike   [   8% ] 0009/0200 VUs  0m05.0s/1m5s  0124.64 iters/s
+
+running (0m06.0s), 0010/0200 VUs, 556 complete and 0 interrupted iterations
+concurrency_spike   [   9% ] 0010/0200 VUs  0m06.0s/1m5s  0139.62 iters/s
+
+running (0m07.0s), 0011/0200 VUs, 702 complete and 0 interrupted iterations
+concurrency_spike   [  11% ] 0011/0200 VUs  0m07.0s/1m5s  0154.61 iters/s
+
+running (0m08.0s), 0014/0200 VUs, 861 complete and 0 interrupted iterations
+concurrency_spike   [  12% ] 0014/0200 VUs  0m08.0s/1m5s  0169.60 iters/s
+
+running (0m09.0s), 0014/0200 VUs, 1038 complete and 0 interrupted iterations
+concurrency_spike   [  14% ] 0014/0200 VUs  0m09.0s/1m5s  0184.59 iters/s
+
+running (0m10.0s), 0013/0200 VUs, 1231 complete and 0 interrupted iterations
+concurrency_spike   [  15% ] 0013/0200 VUs  0m10.0s/1m5s  0199.59 iters/s
+
+running (0m11.0s), 0015/0200 VUs, 1442 complete and 0 interrupted iterations
+concurrency_spike   [  17% ] 0015/0200 VUs  0m11.0s/1m5s  0225.98 iters/s
+
+running (0m12.0s), 0019/0200 VUs, 1677 complete and 0 interrupted iterations
+concurrency_spike   [  18% ] 0019/0200 VUs  0m12.0s/1m5s  0252.61 iters/s
+
+running (0m13.0s), 0021/0200 VUs, 1941 complete and 0 interrupted iterations
+concurrency_spike   [  20% ] 0021/0200 VUs  0m13.0s/1m5s  0279.28 iters/s
+
+running (0m14.0s), 0021/0200 VUs, 2234 complete and 0 interrupted iterations
+concurrency_spike   [  22% ] 0021/0200 VUs  0m14.0s/1m5s  0305.98 iters/s
+
+running (0m15.0s), 0022/0200 VUs, 2552 complete and 0 interrupted iterations
+concurrency_spike   [  23% ] 0022/0200 VUs  0m15.0s/1m5s  0332.63 iters/s
+
+running (0m16.0s), 0025/0200 VUs, 2895 complete and 0 interrupted iterations
+concurrency_spike   [  25% ] 0025/0200 VUs  0m16.0s/1m5s  0359.30 iters/s
+
+running (0m17.0s), 0025/0200 VUs, 3268 complete and 0 interrupted iterations
+concurrency_spike   [  26% ] 0025/0200 VUs  0m17.0s/1m5s  0385.99 iters/s
+
+running (0m18.0s), 0027/0200 VUs, 3665 complete and 0 interrupted iterations
+concurrency_spike   [  28% ] 0027/0200 VUs  0m18.0s/1m5s  0412.63 iters/s
+
+running (0m19.0s), 0031/0200 VUs, 4087 complete and 0 interrupted iterations
+concurrency_spike   [  29% ] 0031/0200 VUs  0m19.0s/1m5s  0439.30 iters/s
+
+running (0m20.0s), 0031/0200 VUs, 4540 complete and 0 interrupted iterations
+concurrency_spike   [  31% ] 0031/0200 VUs  0m20.0s/1m5s  0465.99 iters/s
+
+running (0m21.0s), 0032/0200 VUs, 5018 complete and 0 interrupted iterations
+concurrency_spike   [  32% ] 0032/0200 VUs  0m21.0s/1m5s  0492.64 iters/s
+
+running (0m22.0s), 0036/0200 VUs, 5520 complete and 0 interrupted iterations
+concurrency_spike   [  34% ] 0036/0200 VUs  0m22.0s/1m5s  0519.31 iters/s
+
+running (0m23.0s), 0036/0200 VUs, 6052 complete and 0 interrupted iterations
+concurrency_spike   [  35% ] 0036/0200 VUs  0m23.0s/1m5s  0545.94 iters/s
+
+running (0m24.0s), 0038/0200 VUs, 6610 complete and 0 interrupted iterations
+concurrency_spike   [  37% ] 0038/0200 VUs  0m24.0s/1m5s  0572.64 iters/s
+
+running (0m25.0s), 0040/0200 VUs, 7194 complete and 0 interrupted iterations
+concurrency_spike   [  38% ] 0040/0200 VUs  0m25.0s/1m5s  0599.31 iters/s
+
+running (0m26.0s), 0041/0200 VUs, 7806 complete and 0 interrupted iterations
+concurrency_spike   [  40% ] 0041/0200 VUs  0m26.0s/1m5s  0625.99 iters/s
+
+running (0m27.0s), 0044/0200 VUs, 8442 complete and 0 interrupted iterations
+concurrency_spike   [  42% ] 0044/0200 VUs  0m27.0s/1m5s  0652.65 iters/s
+
+running (0m28.0s), 0048/0200 VUs, 9104 complete and 0 interrupted iterations
+concurrency_spike   [  43% ] 0048/0200 VUs  0m28.0s/1m5s  0679.31 iters/s
+
+running (0m29.0s), 0047/0200 VUs, 9798 complete and 0 interrupted iterations
+concurrency_spike   [  45% ] 0047/0200 VUs  0m29.0s/1m5s  0705.99 iters/s
+
+running (0m30.0s), 0048/0200 VUs, 10516 complete and 0 interrupted iterations
+concurrency_spike   [  46% ] 0048/0200 VUs  0m30.0s/1m5s  0732.65 iters/s
+
+running (0m31.0s), 0050/0200 VUs, 11260 complete and 0 interrupted iterations
+concurrency_spike   [  48% ] 0050/0200 VUs  0m31.0s/1m5s  0759.32 iters/s
+
+running (0m32.0s), 0051/0200 VUs, 12032 complete and 0 interrupted iterations
+concurrency_spike   [  49% ] 0051/0200 VUs  0m32.0s/1m5s  0785.99 iters/s
+
+running (0m33.0s), 0056/0200 VUs, 12827 complete and 0 interrupted iterations
+concurrency_spike   [  51% ] 0056/0200 VUs  0m33.0s/1m5s  0812.68 iters/s
+
+running (0m34.0s), 0056/0200 VUs, 13652 complete and 0 interrupted iterations
+concurrency_spike   [  52% ] 0056/0200 VUs  0m34.0s/1m5s  0839.32 iters/s
+
+running (0m35.0s), 0058/0200 VUs, 14503 complete and 0 interrupted iterations
+concurrency_spike   [  54% ] 0058/0200 VUs  0m35.0s/1m5s  0865.99 iters/s
+
+running (0m36.0s), 0192/0200 VUs, 15248 complete and 0 interrupted iterations
+concurrency_spike   [  55% ] 0192/0200 VUs  0m36.0s/1m5s  0892.65 iters/s
+
+running (0m37.0s), 0064/0231 VUs, 16241 complete and 0 interrupted iterations
+concurrency_spike   [  57% ] 0064/0231 VUs  0m37.0s/1m5s  0919.29 iters/s
+
+running (0m38.0s), 0067/0231 VUs, 17172 complete and 0 interrupted iterations
+concurrency_spike   [  58% ] 0067/0231 VUs  0m38.0s/1m5s  0946.00 iters/s
+
+running (0m39.0s), 0065/0231 VUs, 18133 complete and 0 interrupted iterations
+concurrency_spike   [  60% ] 0065/0231 VUs  0m39.0s/1m5s  0972.65 iters/s
+
+running (0m40.0s), 0065/0231 VUs, 19119 complete and 0 interrupted iterations
+concurrency_spike   [  62% ] 0065/0231 VUs  0m40.0s/1m5s  0999.32 iters/s
+
+running (0m41.0s), 0065/0231 VUs, 20119 complete and 0 interrupted iterations
+concurrency_spike   [  63% ] 0065/0231 VUs  0m41.0s/1m5s  1000.00 iters/s
+
+running (0m42.0s), 0071/0231 VUs, 21114 complete and 0 interrupted iterations
+concurrency_spike   [  65% ] 0071/0231 VUs  0m42.0s/1m5s  1000.00 iters/s
+
+running (0m43.0s), 0076/0231 VUs, 22108 complete and 0 interrupted iterations
+concurrency_spike   [  66% ] 0076/0231 VUs  0m43.0s/1m5s  1000.00 iters/s
+
+running (0m44.0s), 0219/0234 VUs, 22962 complete and 0 interrupted iterations
+concurrency_spike   [  68% ] 0219/0234 VUs  0m44.0s/1m5s  1000.00 iters/s
+
+running (0m45.0s), 0464/0477 VUs, 23418 complete and 0 interrupted iterations
+concurrency_spike   [  69% ] 0464/0477 VUs  0m45.0s/1m5s  1000.00 iters/s
+
+running (0m46.0s), 0525/0549 VUs, 24270 complete and 0 interrupted iterations
+concurrency_spike   [  71% ] 0525/0549 VUs  0m46.0s/1m5s  1000.00 iters/s
+
+running (0m47.0s), 0544/0561 VUs, 25237 complete and 0 interrupted iterations
+concurrency_spike   [  72% ] 0544/0561 VUs  0m47.0s/1m5s  1000.00 iters/s
+time="2026-11-26T11:19:34Z" level=warning msg="Request Failed" error="Post \"http://api.<OCI_PUBLIC_IP>.sslip.io/api/v1/events/simulate\": request timeout"
+time="2026-11-26T11:19:34Z" level=warning msg="Request Failed" error="Post \"http://api.<OCI_PUBLIC_IP>.sslip.io/api/v1/events/simulate\": request timeout"
+time="2026-11-26T11:19:35Z" level=warning msg="Request Failed" error="Post \"http://api.<OCI_PUBLIC_IP>.sslip.io/api/v1/events/simulate\": request timeout"
+
+running (0m48.0s), 0374/0632 VUs, 26317 complete and 0 interrupted iterations
+concurrency_spike   [  74% ] 0374/0632 VUs  0m48.0s/1m5s  1000.00 iters/s
+
+running (0m49.0s), 0072/0632 VUs, 27618 complete and 0 interrupted iterations
+concurrency_spike   [  75% ] 0072/0632 VUs  0m49.0s/1m5s  1000.00 iters/s
+
+running (0m50.0s), 0069/0632 VUs, 28621 complete and 0 interrupted iterations
+concurrency_spike   [  77% ] 0070/0632 VUs  0m50.0s/1m5s  1000.00 iters/s
+time="2026-11-26T11:19:37Z" level=warning msg="Request Failed" error="Post \"http://api.<OCI_PUBLIC_IP>.sslip.io/api/v1/events/simulate\": request timeout"
+
+running (0m51.0s), 0073/0632 VUs, 29617 complete and 0 interrupted iterations
+concurrency_spike   [  78% ] 0073/0632 VUs  0m51.0s/1m5s  1000.00 iters/s
+
+running (0m52.0s), 0070/0632 VUs, 30621 complete and 0 interrupted iterations
+concurrency_spike   [  80% ] 0070/0632 VUs  0m52.0s/1m5s  1000.00 iters/s
+
+running (0m53.0s), 0071/0632 VUs, 31620 complete and 0 interrupted iterations
+concurrency_spike   [  82% ] 0071/0632 VUs  0m53.0s/1m5s  1000.00 iters/s
+
+running (0m54.0s), 0066/0632 VUs, 32625 complete and 0 interrupted iterations
+concurrency_spike   [  83% ] 0066/0632 VUs  0m54.0s/1m5s  1000.00 iters/s
+
+running (0m55.0s), 0070/0632 VUs, 33621 complete and 0 interrupted iterations
+concurrency_spike   [  85% ] 0070/0632 VUs  0m55.0s/1m5s  1000.00 iters/s
+
+running (0m56.0s), 0061/0632 VUs, 34582 complete and 0 interrupted iterations
+concurrency_spike   [  86% ] 0061/0632 VUs  0m56.0s/1m5s  0902.61 iters/s
+
+running (0m57.0s), 0055/0632 VUs, 35441 complete and 0 interrupted iterations
+concurrency_spike   [  88% ] 0055/0632 VUs  0m57.0s/1m5s  0802.56 iters/s
+
+running (0m58.0s), 0049/0632 VUs, 36199 complete and 0 interrupted iterations
+concurrency_spike   [  89% ] 0049/0632 VUs  0m58.0s/1m5s  0702.64 iters/s
+
+running (0m59.0s), 0042/0632 VUs, 36859 complete and 0 interrupted iterations
+concurrency_spike   [  91% ] 0042/0632 VUs  0m59.0s/1m5s  0602.58 iters/s
+
+running (1m00.0s), 0035/0632 VUs, 37418 complete and 0 interrupted iterations
+concurrency_spike   [  92% ] 0035/0632 VUs  1m00.0s/1m5s  0502.69 iters/s
+
+running (1m01.0s), 0026/0632 VUs, 37880 complete and 0 interrupted iterations
+concurrency_spike   [  94% ] 0026/0632 VUs  1m01.0s/1m5s  0402.62 iters/s
+
+running (1m02.0s), 0019/0632 VUs, 38240 complete and 0 interrupted iterations
+concurrency_spike   [  95% ] 0019/0632 VUs  1m02.0s/1m5s  0302.49 iters/s
+
+running (1m03.0s), 0013/0632 VUs, 38498 complete and 0 interrupted iterations
+concurrency_spike   [  97% ] 0013/0632 VUs  1m03.0s/1m5s  0202.73 iters/s
+
+running (1m04.0s), 0008/0632 VUs, 38656 complete and 0 interrupted iterations
+concurrency_spike   [  98% ] 0008/0632 VUs  1m04.0s/1m5s  0102.47 iters/s
+
+running (1m05.0s), 0000/0632 VUs, 38716 complete and 0 interrupted iterations
+concurrency_spike   [ 100% ] 0000/0632 VUs  1m05.0s/1m5s  0007.07 iters/s
+
+
+  █ THRESHOLDS 
+
+    checks
+    ✗ 'rate>0.95' rate=50.00%
+
+    fast_fail_duration_ms
+    ✗ 'p(95)<150' p(95)=473ms
+
+    http_req_duration
+    ✗ 'p(95)<250' p(95)=463.86ms
+    ✗ 'p(99)<400' p(99)=666.24ms
+
+    server_processing_time_ms
+    ✗ 'p(95)<15' p(95)=463.75ms
+
+
+  █ TOTAL RESULTS 
+
+    checks_total.......: 77418  1191.024892/s
+    checks_succeeded...: 50.00% 38712 out of 77418
+    checks_failed......: 49.99% 38706 out of 77418
+
+    ✓ status is 200/202 committed
+    ✓ status is 429 fast-failed
+    ✗ fast-fail server computation under 15ms
+      ↳  0% — ✓ 0 / ✗ 38702
+    ✗ unexpected status
+      ↳  0% — ✓ 0 / ✗ 4
+
+    CUSTOM
+    admission_committed_total......: 10     0.153843/s
+    admission_fast_fail_total......: 38702  595.404756/s
+    committed_duration_ms..........: avg=333.6ms  min=235ms    med=337ms    max=511ms    p(90)=393.99ms p(95)=452.49ms
+    fast_fail_duration_ms..........: avg=109.32ms min=37ms     med=69ms     max=2.77s    p(90)=258.9ms  p(95)=473ms   
+    server_processing_time_ms......: avg=105.73ms min=0s       med=69.04ms  max=742.87ms p(90)=254.78ms p(95)=463.75ms
+
+    HTTP
+    http_req_duration..............: avg=105.82ms min=0s       med=69.12ms  max=742.98ms p(90)=254.88ms p(95)=463.86ms
+      { expected_response:true }...: avg=244.4ms  min=193.33ms med=241.74ms max=282.53ms p(90)=277.7ms  p(95)=280.11ms
+    http_req_failed................: 99.97% 38706 out of 38716
+    http_reqs......................: 38716  595.620136/s
+
+    EXECUTION
+    dropped_iterations.............: 533    8.199854/s
+    iteration_duration.............: avg=120.16ms min=47.68ms  med=79.72ms  max=3.01s    p(90)=269.91ms p(95)=484.03ms
+    iterations.....................: 38716  595.620136/s
+    vus............................: 0      min=0              max=544
+    vus_max........................: 632    min=200            max=632
+
+    NETWORK
+    data_received..................: 6.3 MB 97 kB/s
+    data_sent......................: 27 MB  412 kB/s
+
+
+
+
+running (1m05.0s), 0000/0632 VUs, 38716 complete and 0 interrupted iterations
+concurrency_spike ✓ [ 100% ] 0000/0632 VUs  1m5s  0007.07 iters/s
+time="2026-11-26T11:19:52Z" level=error msg="thresholds on metrics 'checks, fast_fail_duration_ms, http_req_duration, server_processing_time_ms' have been crossed"

@@ -384,36 +384,35 @@ AI가 일방적으로 미사여구를 지어내지 않고, **실제 엔지니어
   - 미사용 `Workflows` Table 선언 제거(`net: -15 lines`) 및 Worker 메트릭 모듈 분리(`workerMetricsModule`)로 단위 테스트 하네스 확립.
 
 #### 3. 도출된 엣지케이스 & 방어 체계
-- **Thundering Herd 45,210건 동시 요청 실측 방어**:
-  - k6 1,000 RPS 벤치마크 결과, 45,200건의 탈락 요청이 4.12ms(P99) 이내에 429로 초고속 차단되었으며, DB 커넥션 풀(`HikariCP max 10`)과 CPU 사용률(5% 미만)이 완벽히 안정 유지됨.
+- **Thundering Herd 38,716건 동시 요청 실측 방어 (2026-11-26 SSOT)**:
+  - k6 1,000 RPS 벤치마크 결과, `38,702건(99.96%)`의 초과·중복 요청이 1차 Redis Lua 관문에서 429/409로 차단되었고, 2차 통과 `10건`(`SCARD=10`, 초과 0건)과 PostgreSQL 연결 총 7개(`active=1, idle=6`)가 안정 유지됨.
 - **컨테이너 보안 하드닝 (CIS Kubernetes Benchmark 준수)**:
   - `api-service`, `bot-service`, `workflow-worker` 전 파드에 비루트 사용자(`UID 10001`), `allowPrivilegeEscalation: false`, `capabilities.drop: [ALL]`을 강제하여 컨테이너 탈옥 위험 원천 격리.
 
 #### 4. 정량적 엔지니어링 지표
-- **테스트 커버리지**: `EventSimulationRoutesTest` (5종), `WorkerMetricsAndHealthTest` (2종) 포함 전체 멀티모듈 24개 테스트 100% 통과 (`BUILD SUCCESSFUL in 10s`).
-- **부하 성능 실측치**: k6 1,000 RPS 주입 시 초과 요청 Fast-Fail 평균 1.82ms / P99 4.12ms, Overselling Zero (정원 10개 엄격 준수).
-- **인프라 비용 효율**: AWS EKS 대비 클러스터 유지비 85% 이상 절감 (소형 단일 노드 구동 검증).
+- **테스트 커버리지**: `EventSimulationRoutesTest` (5종), `WorkerMetricsAndHealthTest` (2종) 포함 전체 멀티모듈 단위·통합 테스트 통과.
+- **부하 성능 실측치**: OCI 2-Node K3s 1,000 RPS 주입 시 총 `38,716건` 중 `38,702건` Fast-Fail 차단, `10건` 확정, 타임아웃 `4건(0.010%)`, Overselling Zero (정원 `SCARD=10` 엄격 준수, 원본 로그 [`deploy/load-test/results/`](../deploy/load-test/results/)).
+- **인프라 비용 효율**: AWS EKS 대비 클러스터 유지비 85% 이상 절감 (OCI Always Free 2-Node 구동 검증).
 
-#### 5. 보안 하드닝 전/후 실 인프라 벤치마크 비교 (Baseline vs Hardened)
+#### 5. 보안 하드닝 반영 OCI 2-Node K3s 원본 실측 검증 (Helm Release v5, 2026-11-26 SSOT)
 
-22건의 심층 보안 감사 패치(WSS 테넌트 격리, 2-Tier 멱등 락 롤백, Discord 액션 멱등성, K8s Pod 루트 파일시스템 읽기 전용화 등)를 반영하고 K3s 실 인프라(Helm Release 5)에 배포한 후, k6 1,000 RPS 분산 동시성 벤치마크를 재실측하여 보안 하드닝이 런타임 성능 및 동시성에 미친 영향을 정량 비교 분석함.
+보안 하드닝(`readOnlyRootFilesystem: true` + `/tmp` emptyDir 전 파드 적용, Helm Release 5)이 배포된 OCI 2-Node K3s 실 인프라(`http://api.<OCI_PUBLIC_IP>.sslip.io`, Traefik 80 포트 직결, Cloudflare 미경유)에 대해 k6 1,000 RPS 분산 동시성 벤치마크 및 사후 물리 채증을 수행하고 원본 로그를 레포지토리에 고정함.
 
-##### 5.1 실 인프라 정량 벤치마크 비교 대조표 (OCI 2-Node K3s, 1,000 RPS)
+##### 5.1 실 인프라 정량 벤치마크 실측표 (OCI 2-Node K3s, 1,000 RPS)
 
-| 지표 항목 (Metric) | Baseline (마일스톤 7 기준군) | Hardened (22건 보안 패치 실측군) | 차이 및 엔지니어링 분석 (Analysis) |
-| :--- | :---: | :---: | :--- |
-| **인프라 런타임** | OCI 2-Node K3s (Helm v4) | **OCI 2-Node K3s (Helm v5)** | `readOnlyRootFilesystem: true` + `/tmp` emptyDir 전 파드 적용 |
-| **테스트 시나리오** | 1,000 RPS 버스트 (65초) | **1,000 RPS 버스트 (65초)** | 동일 k6 워크로드 프로파일 (`k6-concurrency-benchmark.js`) |
-| **총 인입 요청 수** | 39,249건 | **39,209건** | WAN 네트워크 패킷 유실 0건, 전량 정상 수락 |
-| **1차 관문 Fast-Fail 차단율** | 99.97% (39,239건 차단 / 10건 확정) | **99.97% (39,199건 차단 / 10건 확정)** | Redis Lua 관문 차단 무결성 100% 동일 유지 |
-| **서버 내부 Fast-Fail 연산 (TTFB)** | **평균 1.84ms / P95 3.02ms** | **평균 1.88ms / P95 3.12ms** | 헤더 위조 검증/상수시간 비교 오버헤드 < 0.1ms (영향 미미) |
-| **클라이언트 P90 레이턴시 (WAN)** | 35.80ms | **74.87ms** | Traefik 보안 헤더 및 OCI WAN 인터넷 라우팅 지터 수용 |
-| **클라이언트 P95 레이턴시 (WAN)** | 42.88ms | **77.55ms** | 물리적 해저 케이블 RTT(~36ms) 감안 시 80ms 이내 초안정 방어 |
-| **클라이언트 P99 레이턴시 (WAN)** | 53.94ms | **182.30ms** | 스파이크 피크 시에도 SLA 한도(400ms) 대비 54% 안전 마진 확보 |
-| **DB 커넥션 풀 점유율** | HikariCP 최대 10개 유지 (고갈 0) | **HikariCP 최대 10개 유지 (고갈 0)** | 실측: Active 1, Idle 6으로 RDB 트랜잭션 풀 고갈 원천 차단 |
-| **Overselling (초과 발급)** | **0건 (Zero)** | **0건 (Zero - 무결성 100%)** | `SCARD` 정원 10건 완벽 일치, 초과 발급 원천 봉쇄 |
-| **Redis Streams 적체 (Lag)** | 0건 (즉각 소진) | **0건 (즉각 소진, XLEN 10)** | 10건의 확정 트랜잭션만 스트림 유입되어 워커 노드 부하 제로 |
-| **컨테이너 파일시스템 격리** | `readOnlyRootFilesystem: false` | **`readOnlyRootFilesystem: true`** | CIS Benchmark Level 1 준수, 4개 파드 전체 루트 변조 원천 차단 |
+| 지표 항목 (Metric) | OCI 2-Node K3s (Helm v5 원본 실측) | 근거 및 엔지니어링 분석 (Analysis) |
+| :--- | :---: | :--- |
+| **인프라 런타임** | OCI 2-Node K3s (Helm v5, ARM64) | `readOnlyRootFilesystem: true` + `/tmp` emptyDir 전 파드 적용 (`01-preflight.txt`) |
+| **테스트 시나리오** | `ramping-arrival-rate` 1,000 RPS (65초) | `k6-concurrency-benchmark.js` (`NETWORK_ENV=cloud`, `02-k6-1000rps-summary.json`) |
+| **총 인입 요청 수** | **`38,716건` (`595.62/s`, 피크 `1,000/s`)** | `dropped_iterations: 533`, 3초 타임아웃 오류 `4건(0.010%)` |
+| **1차 관문 Fast-Fail 차단율** | **`99.96%` (`38,702건` 차단 / `10건` 확정)** | Redis Lua 관문 차단 무결성 100% 유지 |
+| **클라이언트 관측 TTFB (WAN)** | **`avg 105.73ms / med 69.04ms / P95 463.75ms`** | 한국-오사카 WAN RTT(`min 37ms`) 및 단일 API 파드 피크 큐잉 포함 |
+| **클라이언트 P95 / P99 (WAN)** | **`P95 463.87ms / P99 666.24ms`** | 단일 `api-service` 파드(`replicas: 1`) 큐잉으로 k6 임계치 초과 (`EXIT_CODE=99`) |
+| **DB 커넥션 풀 점유율** | **PostgreSQL 연결 총 7개 (`active=1, idle=6`)** | `HikariCP max 10` 미만 유지 및 풀 고갈 0건 (`03-post-evidence.txt`) |
+| **Overselling (초과 발급)** | **`0건` (Redis `SCARD = 10`)** | `quota:tenant_sre_20261126201825:2026-11-26:players` 정원 10건 완벽 일치 |
+| **Redis Streams 적체** | **`XLEN = 10`** (`stream:events:tenant_sre_...`) | 10건의 확정 이벤트만 스트림 유입; 시뮬레이션 테넌트 미등록으로 워커 RDB 적재 `0건` |
+| **KEDA 워커 스케일아웃** | **미실증 (`replicas: 2` 유지)** | `stream:events:default` `lag=229` 발생 시 `pending=0` 유지로 `TARGETS: 0/100` 판정 (`04-keda-scaleout-evidence.txt`) |
+| **컨테이너 파일시스템 격리** | **`readOnlyRootFilesystem: true`** | CIS Benchmark Level 1 준수, 4개 파드 전체 루트 변조 원천 차단 |
 
 ##### 5.2 4대 아키텍처 하드닝 실측 검증 상세 분석
 
@@ -429,9 +428,9 @@ AI가 일방적으로 미사여구를 지어내지 않고, **실제 엔지니어
      - DB `minecraft_instances` 상태가 WSS 수명주기에 따라 `ONLINE` 전이 및 정상 종료 시 `OFFLINE` 복귀 확인.
    - 테넌트 격리 로직(`SessionRegistry.kt`, `commands:minecraft:<tenantId>`)은 Trunk-based 배포 규정(`AGENTS.md` 3.4/3.5)에 따라 Git 태그 기반 CD 승인 후 GHCR 릴리스 이미지로 완결됨을 확인.
 
-3. **2-Tier 동시성 무결성 & 멱등 락 롤백 (`workflow-worker`)**:
-   - 1,000 RPS 버스트 주입 시 39,209건 중 오직 10건만 2차 RDBMS 트랜잭션 풀로 안전하게 진입하여 확정 처리됨.
-   - Redis Streams 적체 랙이 0으로 유지되어 KEDA 오토스케일링이 불필요한 파드 스케일아웃(FinOps 비용 낭비)을 유발하지 않고 안정적 최소 레플리카(2대)를 유지함.
+3. **2-Tier 동시성 무결성 & KEDA 실측 한계 분석 (`workflow-worker`)**:
+   - 1,000 RPS 버스트 주입 시 `38,716건` 중 오직 `10건`만 2차 관문을 통과(`SCARD=10`)해 Redis Streams로 유입됨.
+   - 별도 KEDA 부하 검증(`04-keda-scaleout-evidence.txt`)에서 `stream:events:default`에 `229건`을 적체(`lag=229`)시켰으나, `scaledobject-worker.yaml`의 기준이 미확인 수령(PEL) 기준인 `pendingEntriesCount: "100"`으로 설정되어 `pending=0` 상태로 HPA가 `0/100`을 반환, 실제 `2 -> N` 스케일아웃은 미실증됨을 정직하게 기록함.
 
 4. **Discord 액션 컨슈머 멱등성 (`bot-service`)**:
    - `idemp:discord:action:<correlationId>` 중복 실행 방지 락 구조를 확립하여, 메시지 브로드캐스트 재시도 시에도 디스코드 중복 알림 및 중복 실행이 원천 차단됨.

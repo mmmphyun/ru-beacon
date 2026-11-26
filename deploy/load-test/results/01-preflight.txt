@@ -1,0 +1,68 @@
+=== TIMESTAMP (UTC / KST) ===
+2026-11-26 20:18:19 KST
+=== NODES ===
+NAME              STATUS   ROLES           AGE   VERSION        INTERNAL-IP   EXTERNAL-IP   OS-IMAGE             KERNEL-VERSION               CONTAINER-RUNTIME
+rubeacon-node-1   Ready    control-plane   43d   v1.36.5+k3s1   10.0.0.210    <none>        Ubuntu 24.04.5 LTS   6.17.0-1020-oracle (arm64)   containerd://2.3.4-k3s1.36
+rubeacon-node-2   Ready    worker          43d   v1.36.5+k3s1   10.0.0.235    <none>        Ubuntu 24.04.5 LTS   6.17.0-1020-oracle (arm64)   containerd://2.3.4-k3s1.36
+=== PODS (ru-beacon) ===
+NAME                                READY   STATUS    RESTARTS      AGE    IP           NODE              NOMINATED NODE   READINESS GATES
+ru-beacon-api-55967f5d4c-6t88v      1/1     Running   0             6m3s   10.42.1.21   rubeacon-node-2   <none>           <none>
+ru-beacon-bot-858c56cf47-wtr8c      1/1     Running   1 (12d ago)   15d    10.42.1.16   rubeacon-node-2   <none>           <none>
+ru-beacon-web-7875b6b8f6-j95zj      1/1     Running   0             42d    10.42.0.15   rubeacon-node-1   <none>           <none>
+ru-beacon-worker-7578cb595c-nhcpn   1/1     Running   0             9d     10.42.0.19   rubeacon-node-1   <none>           <none>
+ru-beacon-worker-7578cb595c-whcfb   1/1     Running   0             9d     10.42.1.18   rubeacon-node-2   <none>           <none>
+=== PODS (database) ===
+NAME                                   READY   STATUS    RESTARTS   AGE   IP           NODE              NOMINATED NODE   READINESS GATES
+postgres-postgresql-7ff5647b68-472dz   1/1     Running   0          43d   10.42.0.11   rubeacon-node-1   <none>           <none>
+redis-master-7969b4d8d6-trx8s          1/1     Running   0          43d   10.42.0.10   rubeacon-node-1   <none>           <none>
+=== INGRESS ===
+NAME                CLASS     HOSTS                                                         ADDRESS                 PORTS   AGE
+ru-beacon-ingress   traefik   api.<OCI_PUBLIC_IP>.sslip.io,dashboard.<OCI_PUBLIC_IP>.sslip.io   10.0.0.210,10.0.0.235   80      43d
+=== KEDA ===
+NAME                                           SCALETARGETKIND      SCALETARGETNAME    MIN   MAX   TRIGGERS        AUTHENTICATION   READY   ACTIVE   FALLBACK   PAUSED    AGE
+scaledobject.keda.sh/ru-beacon-worker-scaler   apps/v1.Deployment   ru-beacon-worker   2     6     redis-streams                    True    False    False      Unknown   43d
+
+NAME                                                                   REFERENCE                     TARGETS       MINPODS   MAXPODS   REPLICAS   AGE
+horizontalpodautoscaler.autoscaling/keda-hpa-ru-beacon-worker-scaler   Deployment/ru-beacon-worker   0/100 (avg)   2         6         2          43d
+=== HELM RELEASES (Secrets) ===
+NAME                              TYPE                 DATA   AGE
+sh.helm.release.v1.ru-beacon.v1   helm.sh/release.v1   1      43d
+sh.helm.release.v1.ru-beacon.v2   helm.sh/release.v1   1      43d
+sh.helm.release.v1.ru-beacon.v3   helm.sh/release.v1   1      43d
+sh.helm.release.v1.ru-beacon.v4   helm.sh/release.v1   1      43d
+sh.helm.release.v1.ru-beacon.v5   helm.sh/release.v1   1      42d
+=== DEPLOYMENTS ===
+NAME               IMAGE                                      REPLICAS
+ru-beacon-api      ghcr.io/mmmphyun/ru-beacon-api:latest      1
+ru-beacon-bot      ghcr.io/mmmphyun/ru-beacon-bot:latest      1
+ru-beacon-web      ghcr.io/mmmphyun/ru-beacon-web:latest      1
+ru-beacon-worker   ghcr.io/mmmphyun/ru-beacon-worker:latest   2
+=== CONFIGMAP (ru-beacon-config) ===
+apiVersion: v1
+data:
+  DATABASE_URL: jdbc:postgresql://postgres-postgresql.database.svc.cluster.local:5432/rubeacon
+  DATABASE_USER: rubeacon_app
+  ENABLE_SIMULATION: "false"
+  ENVIRONMENT: production
+  REDIS_HOST: redis-master.database.svc.cluster.local
+  REDIS_PORT: "6379"
+  TZ: Asia/Seoul
+kind: ConfigMap
+metadata:
+  annotations:
+    meta.helm.sh/release-name: ru-beacon
+    meta.helm.sh/release-namespace: ru-beacon
+  creationTimestamp: "2026-10-14T02:03:19Z"
+  labels:
+    app.kubernetes.io/instance: ru-beacon
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: ru-beacon
+  name: ru-beacon-config
+  namespace: ru-beacon
+  resourceVersion: "3822092"
+  uid: 1d63da27-6866-408f-87e1-3da55e6944b0
+=== TARGET URL PROBE (/healthz) ===
+Target: http://api.<OCI_PUBLIC_IP>.sslip.io
+HTTP/1.1 405 Method Not Allowed
+Content-Length: 0
+Date: Thu, 26 Nov 2026 11:18:23 GMT
