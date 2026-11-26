@@ -368,12 +368,12 @@ AI가 일방적으로 미사여구를 지어내지 않고, **실제 엔지니어
 - **오토스케일링 지표: CPU/메모리 HPA vs KEDA Redis Streams Consumer Lag 기반 이벤트 오토스케일링**
   - *기각한 대안*: Kubernetes 표준 CPU 70% 기반 HorizontalPodAutoscaler (HPA).
   - *기각 이유*: Kotlin 코루틴 기반 Worker는 논블로킹 I/O로 동작하여, 큐에 이벤트가 10,000건 적체되어도 CPU 사용률이 30%를 넘지 않음. CPU 지표가 큐 지연을 포착하지 못하는 "메트릭 맹점(Lag Detection Blindness)"으로 인해 장애가 발생해도 스케일 아웃이 누락됨.
-  - *채택 이유*: KEDA CRD(`ScaledObject`)를 도입하여 Redis Streams 컨슈머 랙(`lagThreshold: 100`)을 15초 주기로 감지, 큐 적체 발생 즉시 Pod를 2대에서 10대까지 0초 지연으로 증설하여 실시간 처리 SLA를 방어.
+  - *채택 이유*: KEDA CRD(`ScaledObject`)를 도입하여 Redis Streams 컨슈머 랙(`lagThreshold: 100`)을 15초 주기로 감지, 큐 적체 발생 즉시 Pod를 2대에서 최대 6대까지 증설하도록 설계함(실측 미발생 원인은 §5.2 참조).
 - **동시성 스파이크 방어: 순수 비동기 큐잉(SRP) vs Ingress 2-Tier Admission Fast-Fail**
   - *기각한 대안*: Ingress의 완전한 관심사 분리를 위해 모든 이벤트를 무조건 Redis Streams에 밀어넣는 완전 비동기 큐잉.
   - *기각 이유*: 1,000 RPS 선착순 이벤트 시 99.9%의 탈락자 이벤트까지 큐를 점유하여 메모리 급증(OOM) 및 컨슈머 랙 폭증을 야기하고 워커 노드 비용을 낭비함.
   - *채택 이유 및 방어 설계*:
-    - Ingress 진입부(`POST /api/v1/events/simulate`)에서 Redis Lua 1차 관문을 단 1회 왕복(`O(1)`) 실행하여 초과 요청을 5ms 미만(평균 1.82ms)에 `429 Too Many Requests`로 즉시 Fast-Fail 차단.
+    - Ingress 진입부(`POST /api/v1/events/simulate`)에서 Redis Lua 1차 관문을 단 1회 왕복(`O(1)`) 실행하여 초과 요청을 RDBMS 진입 전 인메모리에서 `429 Too Many Requests`로 즉시 Fast-Fail 차단.
     - 결합도 증가 위험은 **Traffic Admission(관문 통제)과 Business Execution(비즈니스 실행)의 엄격한 역할 분리**로 제어하고, Redis 장애 시 **Fail-Open(무중단 통과)**으로 후선 DB 트랜잭션이 안전하게 수용하도록 이중 방어선 구축.
 
 #### 2. AI 통제 및 거버넌스 (Human-in-the-Loop)
