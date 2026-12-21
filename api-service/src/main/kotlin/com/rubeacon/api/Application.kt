@@ -9,9 +9,11 @@ import com.rubeacon.api.routes.auditLogRoutes
 import com.rubeacon.api.routes.authRoutes
 import com.rubeacon.api.routes.eventSimulationRoutes
 import com.rubeacon.api.routes.minecraftWebSocketRoutes
+import com.rubeacon.api.routes.panelAndChatRoutes
 import com.rubeacon.api.routes.tenantRoutes
 import com.rubeacon.api.routes.workflowRoutes
 import com.rubeacon.api.service.AccountLinkService
+import com.rubeacon.api.service.DiscordBotRestService
 import com.rubeacon.api.service.InstanceAuthService
 import com.rubeacon.api.service.SessionRegistry
 import com.zaxxer.hikari.HikariConfig
@@ -103,6 +105,7 @@ fun Application.module(
         jedis = jedis,
         sessionSecret = sessionSecret.ifBlank { "ru-beacon-local-dev-session" }
     ),
+    botRestService: DiscordBotRestService = DiscordBotRestService(jedis),
     rateLimiter: TokenBucketRateLimiter = TokenBucketRateLimiter(jedis),
     tenantRateLimitCapacity: Long = 50L,
     tenantRateLimitRefillRate: Double = 20.0,
@@ -219,6 +222,7 @@ fun Application.module(
         accountLinkRoutes(accountLinkService, authService, rateLimiter)
         workflowRoutes(oauthService, redisPublisher)
         tenantRoutes(authService, oauthService)
+        panelAndChatRoutes(oauthService, botRestService, redisPublisher, jedis)
         if (enableSimulation) {
             eventSimulationRoutes(jedis, redisPublisher)
         }

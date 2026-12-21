@@ -153,5 +153,15 @@ class RedisEventPublisher(private val jedis: JedisPooled) {
         val key = RedisNamespaces.instanceHeartbeatKey(instanceId)
         jedis.del(key)
     }
+
+    /**
+     * Discord 액션(버튼 패널 게시 등)을 stream:discord:actions 스트림에 발행함.
+     */
+    suspend fun publishDiscordAction(fields: Map<String, String>): String = withContext(Dispatchers.IO) {
+        val params = XAddParams.xAddParams()
+            .maxLen(RedisNamespaces.STREAM_MAX_LEN)
+            .approximateTrimming()
+        jedis.xadd(RedisNamespaces.STREAM_DISCORD_ACTIONS, params, fields).toString()
+    }
 }
 
