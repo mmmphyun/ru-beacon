@@ -12,8 +12,21 @@ import com.rubeacon.api.routes.DeployWorkflowRequest
 import com.rubeacon.api.routes.IssueInstanceTokenRequest
 import com.rubeacon.api.routes.OnboardingRequest
 import com.rubeacon.api.routes.RollbackWorkflowRequest
+import com.rubeacon.api.routes.ToggleWorkflowRequest
+import com.rubeacon.api.routes.UpdateWorkflowRequest
+import com.rubeacon.common.redis.RedisNamespaces
+import io.ktor.client.request.delete
 import io.ktor.client.request.get
+import io.ktor.client.request.patch
 import io.ktor.client.request.post
+import io.ktor.client.request.put
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
+import redis.clients.jedis.JedisPubSub
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
@@ -410,5 +423,94 @@ class WorkflowRoutesTest : BaseIntegrationTest() {
             )))
         }
         assertEquals(HttpStatusCode.BadRequest, createRes.status)
+    }
+
+    @Test
+    fun `워크플로우 수정·토글·삭제가 동작하고 상태 변경 시 pubsub_workflow_invalidate를 발행해야 한다`() = testApplication {
+        val received = CompletableDeferred<String>()
+        val subJob = CoroutineScope(Dispatchers.IO).launch {
+            jedis.subscribe(object : JedisPubSub() {
+                override fun onMessage(channel: String?, message: String?) {
+                    if (channel == RedisNamespaces.PUBSUB_WORKFLOW_INVALIDATE && message != null) {
+                        received.complete(message)
+                        unsubscribe()
+                    }
+                }
+            }, RedisNamespaces.PUBSUB_WORKFLOW_INVALIDATE)
+        }
+        delay(150)
+
+        application {
+            module(database = database, jedis = jedis)
+        }
+        val client = createClient {}
+
+        val validDag = """{"version":1,"trigger":{"id":"t1","event_type":"minecraft.player.level_up"},"nodes":[]}"""
+        val wfId = Json.parseToJsonElement(
+            client.post("/api/v1/workflows") {
+                contentType(ContentType.Application.Json)
+                setBody(Json.encodeToString(CreateWorkflowRequest(tenantId, "원본", "설명", validDag)))
+            }.bodyAsText()
+        ).jsonObject["workflowId"]!!.jsonPrimitive.content
+
+        // PUT 수정 + 활성화
+        val updateRes = client.put("/api/v1/workflows/$wfId") {
+            contentType(ContentType.Application.Json)
+            setBody(Json.encodeToString(UpdateWorkflowRequest(name = "수정됨", definition = validDag, activate = true)))
+        }
+        assertEquals(HttpStatusCode.OK, updateRes.status)
+        val invalidateMsg = withTimeout(5000) { received.await() }
+        assertTrue(invalidateMsg.contains(wfId))
+
+        // PATCH 비활성화
+        val offRes = client.patch("/api/v1/workflows/$wfId/toggle") {
+            contentType(ContentType.Application.Json)
+            setBody(Json.encodeToString(ToggleWorkflowRequest(active = false)))
+        }
+        assertEquals(HttpStatusCode.OK, offRes.status)
+        assertEquals("INACTIVE", Json.parseToJsonElement(offRes.bodyAsText()).jsonObject["status"]!!.jsonPrimitive.content)
+
+        // PATCH 재활성화
+        val onRes = client.patch("/api/v1/workflows/$wfId/toggle") {
+            contentType(ContentType.Application.Json)
+            setBody(Json.encodeToString(ToggleWorkflowRequest(active = true)))
+        }
+        assertEquals(HttpStatusCode.OK, onRes.status)
+        assertEquals("ACTIVE", Json.parseToJsonElement(onRes.bodyAsText()).jsonObject["status"]!!.jsonPrimitive.content)
+
+        // DELETE 삭제
+        val delRes = client.delete("/api/v1/workflows/$wfId")
+        assertEquals(HttpStatusCode.OK, delRes.status)
+        assertEquals(HttpStatusCode.NotFound, client.get("/api/v1/workflows/$wfId").status)
+        subJob.cancel()
+    }
+
+    @Test
+    fun `무료 티어 활성 워크플로우 10개 한도 초과 시 11번째 배포는 409 WORKFLOW_QUOTA_EXCEEDED를 반환해야 한다`() = testApplication {
+        application {
+            module(database = database, jedis = jedis)
+        }
+        val client = createClient {}
+        val validDag = """{"version":1,"trigger":{"id":"t1","event_type":"minecraft.player.level_up"},"nodes":[]}"""
+
+        repeat(10) { i ->
+            val id = Json.parseToJsonElement(
+                client.post("/api/v1/workflows") {
+                    contentType(ContentType.Application.Json)
+                    setBody(Json.encodeToString(CreateWorkflowRequest(tenantId, "WF-$i", definition = validDag)))
+                }.bodyAsText()
+            ).jsonObject["workflowId"]!!.jsonPrimitive.content
+            assertEquals(HttpStatusCode.OK, client.post("/api/v1/workflows/$id/deploy").status)
+        }
+
+        val eleventhId = Json.parseToJsonElement(
+            client.post("/api/v1/workflows") {
+                contentType(ContentType.Application.Json)
+                setBody(Json.encodeToString(CreateWorkflowRequest(tenantId, "WF-11", definition = validDag)))
+            }.bodyAsText()
+        ).jsonObject["workflowId"]!!.jsonPrimitive.content
+        val overRes = client.post("/api/v1/workflows/$eleventhId/deploy")
+        assertEquals(HttpStatusCode.Conflict, overRes.status)
+        assertTrue(overRes.bodyAsText().contains("WORKFLOW_QUOTA_EXCEEDED"))
     }
 }

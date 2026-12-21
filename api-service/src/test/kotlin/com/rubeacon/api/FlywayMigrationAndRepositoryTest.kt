@@ -1,6 +1,9 @@
 package com.rubeacon.api
 
 import com.rubeacon.api.db.AccountLinks
+import com.rubeacon.api.db.ChatRelayConfigs
+import com.rubeacon.api.db.DiscordPanels
+import com.rubeacon.api.db.FunnelEvents
 import com.rubeacon.api.db.MinecraftInstances
 import com.rubeacon.api.db.MinecraftNetworks
 import com.rubeacon.api.db.Tenants
@@ -206,6 +209,44 @@ class FlywayMigrationAndRepositoryTest : BaseIntegrationTest() {
             val link = AccountLinks.selectAll().where { AccountLinks.minecraftUuid eq playerUuid }.single()
             assertEquals("ACTIVE", link[AccountLinks.status])
             assertEquals(originalOwner, link[AccountLinks.discordUserId])
+        }
+    }
+
+    @Test
+    fun `Flyway V3 테이블(funnel_events, chat_relay_configs, discord_panels)이 정상 생성되어 CRUD가 동작해야 한다`() {
+        val tenantId = "tenant_v3_test"
+        transaction(database) {
+            Tenants.insert {
+                it[id] = tenantId
+                it[name] = "V3 테스트 테넌트"
+                it[discordGuildId] = "guild_v3_test"
+            }
+            FunnelEvents.insert {
+                it[id] = "fnl_01"
+                it[sessionId] = "sess_01"
+                it[stage] = "LANDING_VIEW"
+                it[FunnelEvents.tenantId] = tenantId
+                it[metadata] = """{"ref":"direct"}"""
+            }
+            ChatRelayConfigs.insert {
+                it[ChatRelayConfigs.tenantId] = tenantId
+                it[enabled] = true
+                it[discordChannelId] = "123456789012345678"
+            }
+            DiscordPanels.insert {
+                it[id] = "pnl_01"
+                it[DiscordPanels.tenantId] = tenantId
+                it[channelId] = "123456789012345678"
+                it[title] = "출석 패널"
+                it[buttons] = """[{"custom_id":"attend","label":"출석"}]"""
+            }
+
+            assertEquals(1, FunnelEvents.selectAll().where { FunnelEvents.id eq "fnl_01" }.count())
+            assertEquals(true, ChatRelayConfigs.selectAll().where { ChatRelayConfigs.tenantId eq tenantId }.single()[ChatRelayConfigs.enabled])
+            assertEquals("출석 패널", DiscordPanels.selectAll().where { DiscordPanels.id eq "pnl_01" }.single()[DiscordPanels.title])
+            FunnelEvents.deleteAll()
+            ChatRelayConfigs.deleteAll()
+            DiscordPanels.deleteAll()
         }
     }
 }

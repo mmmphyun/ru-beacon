@@ -152,3 +152,50 @@ object AuditLogs : Table("audit_logs") {
     override val primaryKey = PrimaryKey(id)
 }
 
+/**
+ * 공개 베타 6단계 비식별 퍼널 이벤트 테이블 (V3).
+ */
+object FunnelEvents : Table("funnel_events") {
+    val id = varchar("id", 64)
+    val sessionId = varchar("session_id", 64)
+    val stage = varchar("stage", 32)
+    val tenantId = reference("tenant_id", Tenants.id, onDelete = ReferenceOption.SET_NULL).nullable()
+    val metadata = jsonb<String>("metadata", { it }, { it })
+    val createdAt = timestampWithTimeZone("created_at").clientDefault { OffsetDateTime.now() }
+
+    override val primaryKey = PrimaryKey(id)
+}
+
+/**
+ * 테넌트별 마인크래프트 ↔ Discord 양방향 채팅 릴레이 설정 테이블 (V3).
+ */
+object ChatRelayConfigs : Table("chat_relay_configs") {
+    val tenantId = reference("tenant_id", Tenants.id, onDelete = ReferenceOption.CASCADE)
+    val enabled = bool("enabled").default(false)
+    val discordChannelId = varchar("discord_channel_id", 32).nullable()
+    val mcFormat = varchar("mc_format", 128).default("[Discord] {author}: {message}")
+    val discordFormat = varchar("discord_format", 128).default("**[{author}]** {message}")
+    val updatedAt = timestampWithTimeZone("updated_at").clientDefault { OffsetDateTime.now() }
+
+    override val primaryKey = PrimaryKey(tenantId)
+}
+
+/**
+ * Discord 버튼/모달 인터랙션 패널 정의 테이블 (V3).
+ */
+object DiscordPanels : Table("discord_panels") {
+    val id = varchar("id", 64)
+    val tenantId = reference("tenant_id", Tenants.id, onDelete = ReferenceOption.CASCADE)
+    val channelId = varchar("channel_id", 32)
+    val messageId = varchar("message_id", 32).nullable()
+    val title = varchar("title", 256)
+    val description = text("description").default("")
+    val embedColor = integer("embed_color").default(5793266)
+    val buttons = jsonb<String>("buttons", { it }, { it })
+    val modalSchema = jsonb<String>("modal_schema", { it }, { it }).nullable()
+    val createdAt = timestampWithTimeZone("created_at").clientDefault { OffsetDateTime.now() }
+    val updatedAt = timestampWithTimeZone("updated_at").clientDefault { OffsetDateTime.now() }
+
+    override val primaryKey = PrimaryKey(id)
+}
+

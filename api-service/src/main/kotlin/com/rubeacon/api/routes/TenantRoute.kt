@@ -68,7 +68,11 @@ data class TenantDetailDto(
 
 private val logger = LoggerFactory.getLogger("TenantRoute")
 
-fun Route.tenantRoutes(authService: InstanceAuthService, oauthService: com.rubeacon.api.auth.DiscordOAuthService) {
+fun Route.tenantRoutes(
+    authService: InstanceAuthService,
+    oauthService: com.rubeacon.api.auth.DiscordOAuthService,
+    maxInstancesPerTenant: Int = 2
+) {
     route("/api/v1/tenants") {
         // 온보딩 (테넌트 초기 생성 및 2FA 정책, 기본 네트워크 설정)
         post("/onboarding") {
@@ -244,10 +248,14 @@ fun Route.tenantRoutes(authService: InstanceAuthService, oauthService: com.rubea
             val networkId = req.networkId ?: ("net_" + req.tenantId)
             val now = OffsetDateTime.now()
 
-            val isConflict = transaction {
+            val outcome = transaction {
                 val existing = MinecraftInstances.selectAll().where { MinecraftInstances.id eq req.instanceId }.singleOrNull()
                 if (existing != null && existing[MinecraftInstances.tenantId] != req.tenantId) {
-                    true
+                    "CONFLICT"
+                } else if (existing == null &&
+                    MinecraftInstances.selectAll().where { MinecraftInstances.tenantId eq req.tenantId }.count() >= maxInstancesPerTenant
+                ) {
+                    "QUOTA_EXCEEDED"
                 } else {
                     if (existing != null) {
                         MinecraftInstances.update({ MinecraftInstances.id eq req.instanceId }) {
@@ -272,12 +280,22 @@ fun Route.tenantRoutes(authService: InstanceAuthService, oauthService: com.rubea
                             it[updatedAt] = now
                         }
                     }
-                    false
+                    "OK"
                 }
             }
 
-            if (isConflict) {
+            if (outcome == "CONFLICT") {
                 call.respond(HttpStatusCode.Conflict, mapOf("error" to "해당 인스턴스 ID는 이미 다른 테넌트에서 사용 중입니다."))
+                return@post
+            }
+            if (outcome == "QUOTA_EXCEEDED") {
+                call.respond(
+                    HttpStatusCode.Conflict,
+                    mapOf(
+                        "error" to "INSTANCE_QUOTA_EXCEEDED",
+                        "message" to "무료 티어 연결 가능 인스턴스 한도(${maxInstancesPerTenant}대)를 초과했습니다."
+                    )
+                )
                 return@post
             }
 

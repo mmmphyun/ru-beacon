@@ -217,7 +217,7 @@ fun Application.module(
             dailyEventQuotaLimit = dailyEventQuotaLimit
         )
         accountLinkRoutes(accountLinkService, authService, rateLimiter)
-        workflowRoutes(oauthService)
+        workflowRoutes(oauthService, redisPublisher)
         tenantRoutes(authService, oauthService)
         if (enableSimulation) {
             eventSimulationRoutes(jedis, redisPublisher)

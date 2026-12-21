@@ -89,6 +89,19 @@ class RedisEventPublisher(private val jedis: JedisPooled) {
     }
 
     /**
+     * 워크플로우 배포·수정·토글·삭제 시 모든 workflow-worker 로컬 캐시 무효화를 브로드캐스트함.
+     * 반드시 DB 트랜잭션 커밋 이후 외부에서 호출해야 함.
+     */
+    fun publishWorkflowInvalidate(tenantId: String, workflowId: String) {
+        try {
+            val payload = """{"tenant_id":"$tenantId","workflow_id":"$workflowId"}"""
+            jedis.publish(RedisNamespaces.PUBSUB_WORKFLOW_INVALIDATE, payload)
+        } catch (e: Exception) {
+            log.warn("워크플로우 캐시 무효화 Pub/Sub 발행 실패: tenantId={}, workflowId={}, error={}", tenantId, workflowId, e.message)
+        }
+    }
+
+    /**
      * 마인크래프트 인스턴스에서 회신된 명령어 실행 결과를 결과 스트림(`stream:commands:result`)에 발행함.
      *
      * @param requestId 실행 요청 ID

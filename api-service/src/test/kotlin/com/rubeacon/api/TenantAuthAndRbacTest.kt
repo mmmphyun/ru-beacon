@@ -396,4 +396,47 @@ class TenantAuthAndRbacTest : BaseIntegrationTest() {
         }
         assertEquals(HttpStatusCode.BadRequest, badModeRes.status)
     }
+
+    @Test
+    fun `무료 티어 인스턴스 2대 한도 초과 시 신규 발급은 409 INSTANCE_QUOTA_EXCEEDED이고 기존 재발급은 허용되어야 한다`() = testApplication {
+        val oauthService = DiscordOAuthService(jedis)
+        val ownerUser = "user_quota_owner"
+        jedis.setex("rubeacon:discord:user:$ownerUser:guilds", 300, Json.encodeToString(listOf(
+            DiscordGuildInfo(id = guildA, name = "알파 서버", isOwner = true)
+        )))
+        application {
+            module(database = database, jedis = jedis, oauthService = oauthService)
+        }
+        val client = createClient { install(HttpCookies) }
+        System.setProperty("DEV_MOCK_AUTH", "true")
+        client.post("/api/v1/auth/dev-mock-login") {
+            contentType(ContentType.Application.Json)
+            setBody(Json.encodeToString(DevMockLoginRequest(discordUserId = ownerUser, username = "QuotaOwner")))
+        }
+        System.setProperty("DEV_MOCK_AUTH", "false")
+
+        // 2대 신규 발급 성공
+        repeat(2) { i ->
+            val res = client.post("/api/v1/instances/token") {
+                contentType(ContentType.Application.Json)
+                setBody(Json.encodeToString(IssueInstanceTokenRequest(tenantA, "inst_q_$i", "서버 $i")))
+            }
+            assertEquals(HttpStatusCode.Created, res.status)
+        }
+
+        // 3번째 신규 발급 차단
+        val thirdRes = client.post("/api/v1/instances/token") {
+            contentType(ContentType.Application.Json)
+            setBody(Json.encodeToString(IssueInstanceTokenRequest(tenantA, "inst_q_2", "서버 2")))
+        }
+        assertEquals(HttpStatusCode.Conflict, thirdRes.status)
+        assertTrue(thirdRes.bodyAsText().contains("INSTANCE_QUOTA_EXCEEDED"))
+
+        // 기존 인스턴스 토큰 재발급 허용
+        val reissueRes = client.post("/api/v1/instances/token") {
+            contentType(ContentType.Application.Json)
+            setBody(Json.encodeToString(IssueInstanceTokenRequest(tenantA, "inst_q_0", "서버 0 갱신")))
+        }
+        assertEquals(HttpStatusCode.Created, reissueRes.status)
+    }
 }

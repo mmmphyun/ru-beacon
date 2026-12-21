@@ -6,14 +6,18 @@ import com.rubeacon.api.auth.resolveUserSession
 import com.rubeacon.api.db.Tenants
 import com.rubeacon.api.db.WorkflowVersions
 import com.rubeacon.api.db.Workflows
+import com.rubeacon.api.redis.RedisEventPublisher
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.call
 import io.ktor.server.request.receive
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
+import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
+import io.ktor.server.routing.patch
 import io.ktor.server.routing.post
+import io.ktor.server.routing.put
 import io.ktor.server.routing.route
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -23,8 +27,10 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.jetbrains.exposed.sql.SortOrder
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.andWhere
+import org.jetbrains.exposed.sql.deleteWhere
 import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.transactions.transaction
@@ -54,6 +60,20 @@ data class DeployWorkflowRequest(
 @Serializable
 data class RollbackWorkflowRequest(
     val targetVersion: Int
+)
+
+@Serializable
+data class UpdateWorkflowRequest(
+    val name: String? = null,
+    val description: String? = null,
+    val definition: String? = null,
+    val activate: Boolean = false
+)
+
+@Serializable
+data class ToggleWorkflowRequest(
+    val active: Boolean,
+    val version: Int? = null
 )
 
 @Serializable
@@ -221,7 +241,21 @@ private fun ApplicationCall.hasWorkflowTenantAccess(tenantId: String, oauthServi
     return isOwner || hasAdminRole
 }
 
-fun Route.workflowRoutes(oauthService: DiscordOAuthService) {
+private fun countOtherActiveWorkflows(tenantId: String, excludeWorkflowId: String): Long = transaction {
+    Workflows.selectAll()
+        .where {
+            (Workflows.tenantId eq tenantId) and
+                (Workflows.id neq excludeWorkflowId) and
+                Workflows.activeVersion.isNotNull()
+        }
+        .count()
+}
+
+fun Route.workflowRoutes(
+    oauthService: DiscordOAuthService,
+    redisPublisher: RedisEventPublisher? = null,
+    maxActiveWorkflowsPerTenant: Int = 10
+) {
     route("/api/v1/workflows") {
         // 목록 조회
         get {
@@ -481,9 +515,22 @@ fun Route.workflowRoutes(oauthService: DiscordOAuthService) {
             }
 
             val targetVer = targetVerRow[WorkflowVersions.version]
+            val tenantId = wf[Workflows.tenantId]
+
+            if (countOtherActiveWorkflows(tenantId, workflowId) >= maxActiveWorkflowsPerTenant) {
+                call.respond(
+                    HttpStatusCode.Conflict,
+                    mapOf(
+                        "error" to "WORKFLOW_QUOTA_EXCEEDED",
+                        "message" to "무료 티어 활성 워크플로우 한도(${maxActiveWorkflowsPerTenant}개)를 초과했습니다."
+                    )
+                )
+                return@post
+            }
 
             // 3. 상태 전이 및 activeVersion 원자적 갱신
             switchActiveWorkflowVersion(workflowId, targetVer, now)
+            redisPublisher?.publishWorkflowInvalidate(tenantId, workflowId)
 
             logger.info("[Workflow] Deployed workflowId={}, version={}", workflowId, targetVer)
             call.respond(HttpStatusCode.OK, WorkflowActionResponse(
@@ -491,6 +538,203 @@ fun Route.workflowRoutes(oauthService: DiscordOAuthService) {
                 activeVersion = targetVer,
                 status = "ACTIVE"
             ))
+        }
+
+        // 워크플로우 메타/정의 수정
+        put("/{id}") {
+            val workflowId = call.parameters["id"] ?: return@put call.respond(HttpStatusCode.BadRequest)
+            val wf = transaction { Workflows.selectAll().where { Workflows.id eq workflowId }.singleOrNull() }
+            if (wf == null) {
+                call.respond(HttpStatusCode.NotFound, mapOf("error" to "Workflow not found"))
+                return@put
+            }
+            val tenantId = wf[Workflows.tenantId]
+            if (!call.hasWorkflowTenantAccess(tenantId, oauthService)) {
+                call.respond(HttpStatusCode.Forbidden, mapOf("error" to "해당 워크플로우를 수정할 권한이 없습니다."))
+                return@put
+            }
+
+            val req = call.receive<UpdateWorkflowRequest>()
+            if (req.definition != null) {
+                if (parseWorkflowJson(req.definition) == null) {
+                    call.respond(
+                        HttpStatusCode.BadRequest,
+                        mapOf("error" to "MALFORMED_JSON", "message" to "Workflow definition is empty or invalid JSON")
+                    )
+                    return@put
+                }
+                if (req.activate) {
+                    val cycle = detectCycle(req.definition)
+                    if (cycle != null) {
+                        call.respond(
+                            HttpStatusCode.BadRequest,
+                            CycleErrorResponse(
+                                error = "WORKFLOW_CYCLE_DETECTED",
+                                message = "Workflow contains cyclic loop in DAG",
+                                cycleNodes = cycle
+                            )
+                        )
+                        return@put
+                    }
+                    if (countOtherActiveWorkflows(tenantId, workflowId) >= maxActiveWorkflowsPerTenant) {
+                        call.respond(
+                            HttpStatusCode.Conflict,
+                            mapOf(
+                                "error" to "WORKFLOW_QUOTA_EXCEEDED",
+                                "message" to "무료 티어 활성 워크플로우 한도(${maxActiveWorkflowsPerTenant}개)를 초과했습니다."
+                            )
+                        )
+                        return@put
+                    }
+                }
+            }
+
+            val now = OffsetDateTime.now()
+            val updatedVersion = transaction {
+                Workflows.update({ Workflows.id eq workflowId }) {
+                    if (req.name != null) it[name] = req.name
+                    if (req.description != null) it[description] = req.description
+                    it[updatedAt] = now
+                }
+                if (req.definition != null) {
+                    val maxVer = WorkflowVersions.selectAll()
+                        .where { WorkflowVersions.workflowId eq workflowId }
+                        .maxOfOrNull { it[WorkflowVersions.version] } ?: 0
+                    val nextVer = maxVer + 1
+                    WorkflowVersions.insert {
+                        it[id] = "wfv_" + UUID.randomUUID().toString().replace("-", "").take(16)
+                        it[this.workflowId] = workflowId
+                        it[this.tenantId] = tenantId
+                        it[version] = nextVer
+                        it[status] = "DRAFT"
+                        it[definition] = req.definition
+                        it[publishedAt] = null
+                        it[createdAt] = now
+                    }
+                    nextVer
+                } else {
+                    null
+                }
+            }
+
+            var activeVer = wf[Workflows.activeVersion]
+            if (updatedVersion != null && req.activate) {
+                switchActiveWorkflowVersion(workflowId, updatedVersion, now)
+                activeVer = updatedVersion
+            }
+            if (req.activate || activeVer != null) {
+                redisPublisher?.publishWorkflowInvalidate(tenantId, workflowId)
+            }
+
+            call.respond(
+                HttpStatusCode.OK,
+                WorkflowActionResponse(
+                    workflowId = workflowId,
+                    version = updatedVersion,
+                    activeVersion = activeVer,
+                    status = if (activeVer != null) "ACTIVE" else "DRAFT"
+                )
+            )
+        }
+
+        // 워크플로우 활성/비활성 토글
+        patch("/{id}/toggle") {
+            val workflowId = call.parameters["id"] ?: return@patch call.respond(HttpStatusCode.BadRequest)
+            val wf = transaction { Workflows.selectAll().where { Workflows.id eq workflowId }.singleOrNull() }
+            if (wf == null) {
+                call.respond(HttpStatusCode.NotFound, mapOf("error" to "Workflow not found"))
+                return@patch
+            }
+            val tenantId = wf[Workflows.tenantId]
+            if (!call.hasWorkflowTenantAccess(tenantId, oauthService)) {
+                call.respond(HttpStatusCode.Forbidden, mapOf("error" to "해당 워크플로우의 상태를 변경할 권한이 없습니다."))
+                return@patch
+            }
+
+            val req = call.receive<ToggleWorkflowRequest>()
+            val now = OffsetDateTime.now()
+
+            if (!req.active) {
+                transaction {
+                    WorkflowVersions.update({
+                        (WorkflowVersions.workflowId eq workflowId) and (WorkflowVersions.status eq "ACTIVE")
+                    }) {
+                        it[status] = "INACTIVE"
+                    }
+                    Workflows.update({ Workflows.id eq workflowId }) {
+                        it[activeVersion] = null
+                        it[updatedAt] = now
+                    }
+                }
+                redisPublisher?.publishWorkflowInvalidate(tenantId, workflowId)
+                call.respond(
+                    HttpStatusCode.OK,
+                    WorkflowActionResponse(workflowId = workflowId, activeVersion = null, status = "INACTIVE")
+                )
+                return@patch
+            }
+
+            val targetVerRow = transaction {
+                val query = WorkflowVersions.selectAll().where { WorkflowVersions.workflowId eq workflowId }
+                if (req.version != null) {
+                    query.andWhere { WorkflowVersions.version eq req.version }.singleOrNull()
+                } else {
+                    query.orderBy(WorkflowVersions.version, SortOrder.DESC).firstOrNull()
+                }
+            } ?: return@patch call.respond(HttpStatusCode.NotFound, mapOf("error" to "Target version not found"))
+
+            val definitionJson = targetVerRow[WorkflowVersions.definition]
+            if (parseWorkflowJson(definitionJson) == null) {
+                call.respond(HttpStatusCode.BadRequest, mapOf("error" to "MALFORMED_JSON", "message" to "Invalid workflow JSON"))
+                return@patch
+            }
+            val cycle = detectCycle(definitionJson)
+            if (cycle != null) {
+                call.respond(
+                    HttpStatusCode.BadRequest,
+                    CycleErrorResponse("WORKFLOW_CYCLE_DETECTED", "Workflow contains cyclic loop in DAG", cycle)
+                )
+                return@patch
+            }
+            if (countOtherActiveWorkflows(tenantId, workflowId) >= maxActiveWorkflowsPerTenant) {
+                call.respond(
+                    HttpStatusCode.Conflict,
+                    mapOf(
+                        "error" to "WORKFLOW_QUOTA_EXCEEDED",
+                        "message" to "무료 티어 활성 워크플로우 한도(${maxActiveWorkflowsPerTenant}개)를 초과했습니다."
+                    )
+                )
+                return@patch
+            }
+
+            val targetVer = targetVerRow[WorkflowVersions.version]
+            switchActiveWorkflowVersion(workflowId, targetVer, now)
+            redisPublisher?.publishWorkflowInvalidate(tenantId, workflowId)
+            call.respond(
+                HttpStatusCode.OK,
+                WorkflowActionResponse(workflowId = workflowId, activeVersion = targetVer, status = "ACTIVE")
+            )
+        }
+
+        // 워크플로우 삭제
+        delete("/{id}") {
+            val workflowId = call.parameters["id"] ?: return@delete call.respond(HttpStatusCode.BadRequest)
+            val wf = transaction { Workflows.selectAll().where { Workflows.id eq workflowId }.singleOrNull() }
+            if (wf == null) {
+                call.respond(HttpStatusCode.NotFound, mapOf("error" to "Workflow not found"))
+                return@delete
+            }
+            val tenantId = wf[Workflows.tenantId]
+            if (!call.hasWorkflowTenantAccess(tenantId, oauthService)) {
+                call.respond(HttpStatusCode.Forbidden, mapOf("error" to "해당 워크플로우를 삭제할 권한이 없습니다."))
+                return@delete
+            }
+
+            transaction {
+                Workflows.deleteWhere { Workflows.id eq workflowId }
+            }
+            redisPublisher?.publishWorkflowInvalidate(tenantId, workflowId)
+            call.respond(HttpStatusCode.OK, WorkflowActionResponse(workflowId = workflowId, status = "DELETED"))
         }
 
         // 워크플로우 롤백 (ROLLBACK)
@@ -541,7 +785,20 @@ fun Route.workflowRoutes(oauthService: DiscordOAuthService) {
                 return@post
             }
 
+            val tenantId = wf[Workflows.tenantId]
+            if (countOtherActiveWorkflows(tenantId, workflowId) >= maxActiveWorkflowsPerTenant) {
+                call.respond(
+                    HttpStatusCode.Conflict,
+                    mapOf(
+                        "error" to "WORKFLOW_QUOTA_EXCEEDED",
+                        "message" to "무료 티어 활성 워크플로우 한도(${maxActiveWorkflowsPerTenant}개)를 초과했습니다."
+                    )
+                )
+                return@post
+            }
+
             switchActiveWorkflowVersion(workflowId, req.targetVersion, now)
+            redisPublisher?.publishWorkflowInvalidate(tenantId, workflowId)
 
             logger.info("[Workflow] Rolled back workflowId={}, targetVersion={}", workflowId, req.targetVersion)
             call.respond(HttpStatusCode.OK, WorkflowActionResponse(
