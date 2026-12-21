@@ -472,4 +472,106 @@ class DistributedSessionAndCommandRoutingIntegrationTest : BaseIntegrationTest()
         consumerJob.cancel()
         scope.cancel()
     }
+
+    @Test
+    fun `DISCORD_DELIVERED targetInstance 불일치 시 동일 테넌트 타 세션으로 오 브로드캐스트하지 않아야 한다`() = testApplication {
+        val tenantId = "tenant_target_iso"
+        val networkId = "net_target_iso"
+        val localInst = "inst_local_iso"
+        val rawToken = "iso-secret-token"
+        registerTestInstance(tenantId, networkId, localInst, rawToken)
+
+        val sessionRegistry = SessionRegistry()
+        val scope = CoroutineScope(Dispatchers.IO)
+        val consumerJob = sessionRegistry.startBroadcastSubscriber(jedis, scope)
+        val deadline = System.currentTimeMillis() + 5000
+        while (!sessionRegistry.isBroadcastSubscribed() && System.currentTimeMillis() < deadline) delay(50)
+
+        application {
+            module(database = database, jedis = jedis, authService = authService, sessionRegistry = sessionRegistry, startRedisCommandConsumer = false)
+        }
+        val client = createClient { install(WebSockets) }
+        client.webSocket("/ws/minecraft/v1", request = {
+            header(TransportConstants.HEADER_TENANT_ID, tenantId)
+            header(TransportConstants.HEADER_INSTANCE_ID, localInst)
+            header(TransportConstants.HEADER_INSTANCE_TOKEN, rawToken)
+        }) {
+            send(Frame.Text(RuBeaconJson.default.encodeToString(WebSocketFrame.ping("trc_init"))))
+            incoming.receive()
+
+            // 다른 인스턴스를 지정해 발행 -> 로컬 세션은 수신하지 않아야 함
+            val wrongAck = com.rubeacon.common.transport.DiscordDeliveredBroadcastMessage(
+                tenantId = tenantId,
+                instanceId = "inst_other_pod_only",
+                payload = com.rubeacon.common.transport.DiscordDeliveredPayload(
+                    eventId = "evt_wrong", eventType = "t", playerName = "P", messageId = "1",
+                    channelName = "#c", occurredAt = "2026-12-22T00:00:00Z", confirmedAt = "2026-12-22T00:00:00Z",
+                    rttMs = 1L, summary = "wrong"
+                )
+            )
+            jedis.publish(RedisNamespaces.PUBSUB_DISCORD_DELIVERED, RuBeaconJson.default.encodeToString(wrongAck))
+
+            // 정상 채팅 릴레이(DISCORD_TO_MC)를 이어서 발행 -> 첫 수신 프레임이 CHAT_RELAY면 오 브로드캐스트 없음
+            val chatMsg = com.rubeacon.common.transport.ChatRelayBroadcastMessage(
+                tenantId = tenantId,
+                instanceId = localInst,
+                payload = com.rubeacon.common.transport.ChatRelayPayload(
+                    direction = "DISCORD_TO_MC", author = "Mod", message = "Hello MC"
+                )
+            )
+            jedis.publish(RedisNamespaces.PUBSUB_CHAT_RELAY, RuBeaconJson.default.encodeToString(chatMsg))
+
+            val inc = withTimeout(5000) { incoming.receive() }
+            assertTrue(inc is Frame.Text)
+            val received = RuBeaconJson.default.decodeFromString<WebSocketFrame>(inc.readText())
+            assertEquals(Opcode.CHAT_RELAY, received.op)
+            assertEquals("Hello MC", received.decodePayload<com.rubeacon.common.transport.ChatRelayPayload>().message)
+            close()
+        }
+        sessionRegistry.stopBroadcastSubscriber()
+        consumerJob.cancel()
+        scope.cancel()
+    }
+
+    @Test
+    fun `RedisCommandConsumer 로컬 직송 시 tenantId가 불일치하는 명령을 차단해야 한다`() = testApplication {
+        val tenantA = "tenant_iso_cmd_a"
+        val instA = "inst_iso_cmd_a"
+        registerTestInstance(tenantA, "net_iso_cmd_a", instA, "iso-cmd-token")
+
+        val sessionRegistry = SessionRegistry()
+        val consumer = RedisCommandConsumer(jedis, sessionRegistry, consumerId = "iso-consumer")
+
+        application {
+            module(database = database, jedis = jedis, authService = authService, sessionRegistry = sessionRegistry, startRedisCommandConsumer = false)
+        }
+        val client = createClient { install(WebSockets) }
+        client.webSocket("/ws/minecraft/v1", request = {
+            header(TransportConstants.HEADER_TENANT_ID, tenantA)
+            header(TransportConstants.HEADER_INSTANCE_ID, instA)
+            header(TransportConstants.HEADER_INSTANCE_TOKEN, "iso-cmd-token")
+        }) {
+            send(Frame.Text(RuBeaconJson.default.encodeToString(WebSocketFrame.ping("trc_init"))))
+            incoming.receive()
+
+            jedis.xadd(
+                RedisNamespaces.STREAM_COMMANDS_REQUEST,
+                XAddParams.xAddParams().maxLen(1000L).approximateTrimming(),
+                mapOf(
+                    "request_id" to "req_evil",
+                    "tenant_id" to "tenant_other_attacker",
+                    "instance_id" to instA,
+                    "command" to "say HACK",
+                    "correlation_id" to "corr_evil"
+                )
+            )
+            assertEquals(1, consumer.processBatch(count = 1))
+
+            send(Frame.Text(RuBeaconJson.default.encodeToString(WebSocketFrame.ping("trc_verify"))))
+            val next = withTimeout(5000) { incoming.receive() }
+            assertTrue(next is Frame.Text)
+            assertEquals(Opcode.PONG, RuBeaconJson.default.decodeFromString<WebSocketFrame>(next.readText()).op)
+            close()
+        }
+    }
 }

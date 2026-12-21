@@ -21,6 +21,7 @@ import io.ktor.server.testing.testApplication
 import io.ktor.websocket.Frame
 import io.ktor.websocket.close
 import io.ktor.websocket.readText
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonObject
@@ -240,8 +241,10 @@ class WebSocketIngressAndRedisIntegrationTest : BaseIntegrationTest() {
             install(WebSockets)
         }
 
-        val streamKey = RedisNamespaces.eventsStream(tenantId)
+        val streamKey = RedisNamespaces.STREAM_EVENTS_ALL
         jedis.del(streamKey) // 기존 스트림 정리
+        jedis.del("ratelimit:ws:$tenantId")
+        jedis.del(RedisNamespaces.dailyEventQuotaKey(tenantId, java.time.LocalDate.now(java.time.ZoneOffset.UTC).toString()))
 
         client.webSocket("/ws/minecraft/v1", request = {
             header(TransportConstants.HEADER_TENANT_ID, tenantId)
@@ -281,10 +284,11 @@ class WebSocketIngressAndRedisIntegrationTest : BaseIntegrationTest() {
             close()
         }
 
-        // Redis Streams 검증
+        // 공유 스트림 stream:events:all 검증
         val streamEntries = jedis.xrange(streamKey, "-", "+")
         assertEquals(1, streamEntries.size)
         val entry = streamEntries.first()
+        assertEquals(tenantId, entry.fields["tenant_id"])
         val payloadInRedis = entry.fields["payload"]
         assertNotNull(payloadInRedis)
         assertTrue(payloadInRedis.contains("minecraft.player.level_up"))
@@ -505,5 +509,199 @@ class WebSocketIngressAndRedisIntegrationTest : BaseIntegrationTest() {
 
         // 정리
         jedis.del(RedisNamespaces.instanceHeartbeatKey(aliveInstanceId))
+    }
+
+    @Test
+    fun `WSS 프레임 레이트리밋 초과 시 초과 EVENT 프레임이 드롭되어야 한다`() = testApplication {
+        val tenantId = "tenant_ws_rl_01"
+        val networkId = "net_ws_rl_01"
+        val instanceId = "inst_ws_rl_01"
+        val rawToken = "ws-rl-token"
+        transaction(database) {
+            Tenants.insert {
+                it[id] = tenantId
+                it[name] = "WSS RL"
+                it[discordGuildId] = "guild_ws_rl_01"
+            }
+            MinecraftNetworks.insert {
+                it[id] = networkId
+                it[this.tenantId] = tenantId
+                it[name] = "RL Net"
+            }
+            MinecraftInstances.insert {
+                it[id] = instanceId
+                it[this.networkId] = networkId
+                it[this.tenantId] = tenantId
+                it[instanceType] = "BACKEND"
+                it[name] = "RL Inst"
+                it[tokenHash] = authService.hashToken(rawToken)
+                it[status] = "OFFLINE"
+            }
+        }
+        jedis.del(RedisNamespaces.STREAM_EVENTS_ALL)
+        jedis.del("ratelimit:ws:$tenantId")
+
+        application {
+            module(
+                database = database,
+                jedis = jedis,
+                authService = authService,
+                sessionRegistry = sessionRegistry,
+                wsFrameRateLimitCapacity = 2L,
+                wsFrameRateLimitRefillRate = 0.0
+            )
+        }
+        val client = createClient { install(WebSockets) }
+        client.webSocket("/ws/minecraft/v1", request = {
+            header(TransportConstants.HEADER_TENANT_ID, tenantId)
+            header(TransportConstants.HEADER_INSTANCE_ID, instanceId)
+            header(TransportConstants.HEADER_INSTANCE_TOKEN, rawToken)
+        }) {
+            repeat(3) { i ->
+                val env = EventEnvelope(
+                    eventId = "evt_rl_$i", eventType = "minecraft.block.break", source = "minecraft",
+                    sourceInstanceId = instanceId, tenantId = tenantId, occurredAt = "2026-12-22T00:00:00Z",
+                    receivedAt = "2026-12-22T00:00:00Z", correlationId = "corr_rl_$i", idempotencyKey = "idem_rl_$i",
+                    payload = buildJsonObject { put("i", i) }
+                )
+                send(Frame.Text(RuBeaconJson.default.encodeToString(WebSocketFrame.event(env))))
+            }
+            send(Frame.Text(RuBeaconJson.default.encodeToString(WebSocketFrame.ping("trc_rl_sync"))))
+            withTimeout(5000) { incoming.receive() }
+            close()
+        }
+        assertEquals(2, jedis.xrange(RedisNamespaces.STREAM_EVENTS_ALL, "-", "+").size)
+    }
+
+    @Test
+    fun `테넌트 일일 이벤트 쿼터 초과 시 EVENT 드롭 및 Redis TTL이 설정되어야 한다`() = testApplication {
+        val tenantId = "tenant_ws_quota_01"
+        val networkId = "net_ws_quota_01"
+        val instanceId = "inst_ws_quota_01"
+        val rawToken = "ws-quota-token"
+        transaction(database) {
+            Tenants.insert {
+                it[id] = tenantId
+                it[name] = "WSS Quota"
+                it[discordGuildId] = "guild_ws_quota_01"
+            }
+            MinecraftNetworks.insert {
+                it[id] = networkId
+                it[this.tenantId] = tenantId
+                it[name] = "Quota Net"
+            }
+            MinecraftInstances.insert {
+                it[id] = instanceId
+                it[this.networkId] = networkId
+                it[this.tenantId] = tenantId
+                it[instanceType] = "BACKEND"
+                it[name] = "Quota Inst"
+                it[tokenHash] = authService.hashToken(rawToken)
+                it[status] = "OFFLINE"
+            }
+        }
+        val quotaKey = RedisNamespaces.dailyEventQuotaKey(tenantId, java.time.LocalDate.now(java.time.ZoneOffset.UTC).toString())
+        jedis.del(RedisNamespaces.STREAM_EVENTS_ALL)
+        jedis.del(quotaKey)
+        jedis.del("ratelimit:ws:$tenantId")
+
+        application {
+            module(
+                database = database,
+                jedis = jedis,
+                authService = authService,
+                sessionRegistry = sessionRegistry,
+                dailyEventQuotaLimit = 2L
+            )
+        }
+        val client = createClient { install(WebSockets) }
+        client.webSocket("/ws/minecraft/v1", request = {
+            header(TransportConstants.HEADER_TENANT_ID, tenantId)
+            header(TransportConstants.HEADER_INSTANCE_ID, instanceId)
+            header(TransportConstants.HEADER_INSTANCE_TOKEN, rawToken)
+        }) {
+            repeat(3) { i ->
+                val env = EventEnvelope(
+                    eventId = "evt_q_$i", eventType = "minecraft.block.break", source = "minecraft",
+                    sourceInstanceId = instanceId, tenantId = tenantId, occurredAt = "2026-12-22T00:00:00Z",
+                    receivedAt = "2026-12-22T00:00:00Z", correlationId = "corr_q_$i", idempotencyKey = "idem_q_$i",
+                    payload = buildJsonObject { put("i", i) }
+                )
+                send(Frame.Text(RuBeaconJson.default.encodeToString(WebSocketFrame.event(env))))
+            }
+            send(Frame.Text(RuBeaconJson.default.encodeToString(WebSocketFrame.ping("trc_q_sync"))))
+            withTimeout(5000) { incoming.receive() }
+            close()
+        }
+        assertEquals(2, jedis.xrange(RedisNamespaces.STREAM_EVENTS_ALL, "-", "+").size)
+        assertTrue(jedis.ttl(quotaKey) > 0, "일일 쿼터 키에는 반드시 TTL이 설정되어야 합니다")
+    }
+
+    @Test
+    fun `Opcode CHAT_RELAY 수신 시 멘션 이스케이프 후 PUBSUB_CHAT_RELAY로 발행되어야 한다`() = testApplication {
+        val tenantId = "tenant_ws_chat_01"
+        val networkId = "net_ws_chat_01"
+        val instanceId = "inst_ws_chat_01"
+        val rawToken = "ws-chat-token"
+        transaction(database) {
+            Tenants.insert {
+                it[id] = tenantId
+                it[name] = "WSS Chat"
+                it[discordGuildId] = "guild_ws_chat_01"
+            }
+            MinecraftNetworks.insert {
+                it[id] = networkId
+                it[this.tenantId] = tenantId
+                it[name] = "Chat Net"
+            }
+            MinecraftInstances.insert {
+                it[id] = instanceId
+                it[this.networkId] = networkId
+                it[this.tenantId] = tenantId
+                it[instanceType] = "BACKEND"
+                it[name] = "Chat Inst"
+                it[tokenHash] = authService.hashToken(rawToken)
+                it[status] = "OFFLINE"
+            }
+        }
+        val received = kotlinx.coroutines.CompletableDeferred<com.rubeacon.common.transport.ChatRelayBroadcastMessage>()
+        val subJob = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).let { subScope ->
+            subScope.launch {
+                jedis.subscribe(object : redis.clients.jedis.JedisPubSub() {
+                    override fun onMessage(channel: String?, message: String?) {
+                        if (channel == RedisNamespaces.PUBSUB_CHAT_RELAY && message != null) {
+                            received.complete(RuBeaconJson.default.decodeFromString(message))
+                            unsubscribe()
+                        }
+                    }
+                }, RedisNamespaces.PUBSUB_CHAT_RELAY)
+            }
+        }
+        kotlinx.coroutines.delay(150)
+
+        application {
+            module(database = database, jedis = jedis, authService = authService, sessionRegistry = sessionRegistry)
+        }
+        val client = createClient { install(WebSockets) }
+        client.webSocket("/ws/minecraft/v1", request = {
+            header(TransportConstants.HEADER_TENANT_ID, tenantId)
+            header(TransportConstants.HEADER_INSTANCE_ID, instanceId)
+            header(TransportConstants.HEADER_INSTANCE_TOKEN, rawToken)
+        }) {
+            val chat = com.rubeacon.common.transport.ChatRelayPayload(
+                direction = "MC_TO_DISCORD",
+                author = "Steve",
+                message = "안녕 @everyone @here"
+            )
+            send(Frame.Text(RuBeaconJson.default.encodeToString(WebSocketFrame.chatRelay(chat, "trc_chat"))))
+            val msg = withTimeout(5000) { received.await() }
+            assertEquals(tenantId, msg.tenantId)
+            assertEquals(instanceId, msg.instanceId)
+            assertEquals("MC_TO_DISCORD", msg.payload.direction)
+            assertTrue(!msg.payload.message.contains("@everyone"), "@everyone 멘션은 이스케이프되어야 합니다")
+            assertTrue(!msg.payload.message.contains("@here"), "@here 멘션은 이스케이프되어야 합니다")
+            close()
+        }
+        subJob.cancel()
     }
 }

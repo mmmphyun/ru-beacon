@@ -108,6 +108,9 @@ fun Application.module(
     tenantRateLimitRefillRate: Double = 20.0,
     ipRateLimitCapacity: Long = 20L,
     ipRateLimitRefillRate: Double = 10.0,
+    wsFrameRateLimitCapacity: Long = 20L,
+    wsFrameRateLimitRefillRate: Double = 20.0,
+    dailyEventQuotaLimit: Long = 5_000L,
     meterRegistry: PrometheusMeterRegistry = PrometheusMeterRegistry(PrometheusConfig.DEFAULT).apply {
         ClassLoaderMetrics().bindTo(this)
         JvmMemoryMetrics().bindTo(this)
@@ -204,7 +207,15 @@ fun Application.module(
         }
         authRoutes(oauthService)
         auditLogRoutes(oauthService)
-        minecraftWebSocketRoutes(authService, sessionRegistry, redisPublisher)
+        minecraftWebSocketRoutes(
+            authService = authService,
+            sessionRegistry = sessionRegistry,
+            redisPublisher = redisPublisher,
+            rateLimiter = rateLimiter,
+            wsFrameRateLimitCapacity = wsFrameRateLimitCapacity,
+            wsFrameRateLimitRefillRate = wsFrameRateLimitRefillRate,
+            dailyEventQuotaLimit = dailyEventQuotaLimit
+        )
         accountLinkRoutes(accountLinkService, authService, rateLimiter)
         workflowRoutes(oauthService)
         tenantRoutes(authService, oauthService)

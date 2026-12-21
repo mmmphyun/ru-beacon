@@ -3,7 +3,9 @@ package com.rubeacon.api.routes
 import com.rubeacon.api.redis.RedisEventPublisher
 import com.rubeacon.api.service.InstanceAuthService
 import com.rubeacon.api.service.SessionRegistry
+import com.rubeacon.api.service.TokenBucketRateLimiter
 import com.rubeacon.common.serialization.RuBeaconJson
+import com.rubeacon.common.transport.ChatRelayPayload
 import com.rubeacon.common.transport.CommandResponsePayload
 import com.rubeacon.common.transport.Opcode
 import com.rubeacon.common.transport.TransportConstants
@@ -15,6 +17,13 @@ import io.ktor.websocket.Frame
 import io.ktor.websocket.close
 import io.ktor.websocket.readText
 import kotlinx.serialization.encodeToString
+import org.slf4j.LoggerFactory
+
+private val wsLog = LoggerFactory.getLogger("MinecraftWebSocketRoute")
+
+private fun sanitizeDiscordMentions(text: String): String =
+    text.replace("@everyone", "@\u200Beveryone")
+        .replace("@here", "@\u200Bhere")
 
 /**
  * 마인크래프트 플러그인용 외부 WSS 인그레스 엔드포인트 라우트.
@@ -28,7 +37,11 @@ import kotlinx.serialization.encodeToString
 fun Route.minecraftWebSocketRoutes(
     authService: InstanceAuthService,
     sessionRegistry: SessionRegistry,
-    redisPublisher: RedisEventPublisher
+    redisPublisher: RedisEventPublisher,
+    rateLimiter: TokenBucketRateLimiter? = null,
+    wsFrameRateLimitCapacity: Long = 20L,
+    wsFrameRateLimitRefillRate: Double = 20.0,
+    dailyEventQuotaLimit: Long = 5_000L
 ) {
     webSocket(TransportConstants.WS_PATH_MINECRAFT_V1) {
         val tenantId = call.request.headers[TransportConstants.HEADER_TENANT_ID]
@@ -77,9 +90,45 @@ fun Route.minecraftWebSocketRoutes(
                     }
 
                     Opcode.EVENT -> {
-                        // 수신된 비즈니스 이벤트를 Redis Streams로 발행하되, 일시적 Redis 장애 시에도 WSS 세션을 유지하도록 예외 격리
+                        // 수신된 비즈니스 이벤트를 WSS 레이트리밋(20/s)·일일 쿼터(5,000/일) 검증 후 공유 스트림으로 발행
+                        val wsAllowed = rateLimiter?.check(
+                            key = "ratelimit:ws:$tenantId",
+                            capacity = wsFrameRateLimitCapacity,
+                            refillRatePerSec = wsFrameRateLimitRefillRate
+                        )?.allowed ?: true
+                        if (!wsAllowed) {
+                            wsLog.warn("WSS 프레임 레이트리밋 초과 드롭: tenantId={}, instanceId={}", tenantId, instanceId)
+                            continue
+                        }
                         try {
+                            if (!redisPublisher.tryConsumeDailyEventQuota(tenantId, dailyEventQuotaLimit)) {
+                                wsLog.warn("테넌트 일일 이벤트 쿼터 초과 드롭: tenantId={}, limit={}", tenantId, dailyEventQuotaLimit)
+                                continue
+                            }
                             redisPublisher.publishEvent(tenantId, wsFrame.payload.toString())
+                        } catch (_: Exception) {
+                            // 장애 격리: 세션 파괴 방지
+                        }
+                    }
+
+                    Opcode.CHAT_RELAY -> {
+                        val wsAllowed = rateLimiter?.check(
+                            key = "ratelimit:ws:$tenantId",
+                            capacity = wsFrameRateLimitCapacity,
+                            refillRatePerSec = wsFrameRateLimitRefillRate
+                        )?.allowed ?: true
+                        if (!wsAllowed) {
+                            wsLog.warn("WSS 채팅 릴레이 레이트리밋 초과 드롭: tenantId={}, instanceId={}", tenantId, instanceId)
+                            continue
+                        }
+                        try {
+                            val chatPayload = wsFrame.decodePayload<ChatRelayPayload>()
+                            val sanitized = chatPayload.copy(
+                                direction = "MC_TO_DISCORD",
+                                instanceId = instanceId,
+                                message = sanitizeDiscordMentions(chatPayload.message).take(1000)
+                            )
+                            redisPublisher.publishChatRelay(tenantId, instanceId, sanitized)
                         } catch (_: Exception) {
                             // 장애 격리: 세션 파괴 방지
                         }

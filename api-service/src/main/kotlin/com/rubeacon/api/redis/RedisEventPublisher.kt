@@ -1,33 +1,91 @@
 package com.rubeacon.api.redis
 
 import com.rubeacon.common.redis.RedisNamespaces
+import com.rubeacon.common.serialization.RuBeaconJson
+import com.rubeacon.common.transport.ChatRelayBroadcastMessage
+import com.rubeacon.common.transport.ChatRelayPayload
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import org.slf4j.LoggerFactory
 import redis.clients.jedis.JedisPooled
 import redis.clients.jedis.params.XAddParams
+import java.time.LocalDate
+import java.time.ZoneOffset
 
 /**
- * 수신된 비즈니스 이벤트를 테넌트 전용 Redis Streams로 발행하는 프로듀서.
- * docs/TRANSPORT_PROTOCOL_SPEC.md §2.3 메모리 보호 정책(MAXLEN ~ 10000)을 강제함.
+ * 수신된 비즈니스 이벤트를 공유 Redis Streams(`stream:events:all`)로 발행하는 프로듀서.
+ * DEC-087에 따라 MAXLEN ~ 50,000 상한 및 일일 이벤트 하드 쿼터를 적용함.
  */
 class RedisEventPublisher(private val jedis: JedisPooled) {
+    private val log = LoggerFactory.getLogger(RedisEventPublisher::class.java)
+
+    companion object {
+        private val LUA_DAILY_QUOTA = """
+            local current = redis.call('INCR', KEYS[1])
+            if current == 1 then
+                redis.call('EXPIRE', KEYS[1], ARGV[2])
+            end
+            if current > tonumber(ARGV[1]) then
+                return 0
+            end
+            return 1
+        """.trimIndent()
+    }
 
     /**
-     * 테넌트 스트림(`stream:events:{tenant_id}`)에 직렬화된 이벤트를 발행함.
-     *
-     * @param tenantId 이벤트 소유 테넌트 ID
-     * @param payloadJson EventEnvelope JSON 문자열
-     * @return Redis Stream Entry ID (예: "1710000000000-0")
+     * 공유 이벤트 스트림(`stream:events:all`)에 직렬화된 이벤트를 발행함.
+     * EventEnvelope.tenant_id 및 스트림 필드 tenant_id로 논리 격리함.
      */
     suspend fun publishEvent(tenantId: String, payloadJson: String): String = withContext(Dispatchers.IO) {
-        val streamKey = RedisNamespaces.eventsStream(tenantId)
         val params = XAddParams.xAddParams()
-            .maxLen(RedisNamespaces.STREAM_MAX_LEN)
+            .maxLen(RedisNamespaces.STREAM_EVENTS_ALL_MAX_LEN)
             .approximateTrimming()
 
-        val fields = mapOf("payload" to payloadJson)
-        val entryId = jedis.xadd(streamKey, params, fields)
+        val fields = mapOf(
+            "tenant_id" to tenantId,
+            "payload" to payloadJson
+        )
+        val entryId = jedis.xadd(RedisNamespaces.STREAM_EVENTS_ALL, params, fields)
         entryId.toString()
+    }
+
+    /**
+     * 테넌트 일일 인입 이벤트 하드 쿼터를 원자적으로 차감함 (기본 5,000건/일, UTC 기준, TTL 26시간).
+     * Redis 일시 장애 시 Fail-Open으로 통과함.
+     */
+    suspend fun tryConsumeDailyEventQuota(
+        tenantId: String,
+        dailyLimit: Long = 5_000L
+    ): Boolean = withContext(Dispatchers.IO) {
+        val key = RedisNamespaces.dailyEventQuotaKey(tenantId, LocalDate.now(ZoneOffset.UTC).toString())
+        try {
+            val allowed = jedis.eval(
+                LUA_DAILY_QUOTA,
+                listOf(key),
+                listOf(dailyLimit.toString(), RedisNamespaces.DAILY_EVENT_QUOTA_TTL_SECONDS.toString())
+            ) as Long
+            allowed == 1L
+        } catch (e: Exception) {
+            log.warn("일일 이벤트 쿼터 Redis 조회 실패 (Fail-Open 통과): tenantId={}, error={}", tenantId, e.message)
+            true
+        }
+    }
+
+    /**
+     * 마인크래프트 ↔ Discord 양방향 채팅 릴레이 메시지를 Pub/Sub으로 발행함.
+     */
+    suspend fun publishChatRelay(
+        tenantId: String,
+        instanceId: String?,
+        payload: ChatRelayPayload
+    ): Unit = withContext(Dispatchers.IO) {
+        val msg = ChatRelayBroadcastMessage(
+            tenantId = tenantId,
+            instanceId = instanceId,
+            payload = payload
+        )
+        jedis.publish(RedisNamespaces.PUBSUB_CHAT_RELAY, RuBeaconJson.default.encodeToString(msg))
     }
 
     /**

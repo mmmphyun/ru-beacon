@@ -2,6 +2,7 @@ package com.rubeacon.api.service
 
 import com.rubeacon.common.redis.RedisNamespaces
 import com.rubeacon.common.serialization.RuBeaconJson
+import com.rubeacon.common.transport.ChatRelayBroadcastMessage
 import com.rubeacon.common.transport.CommandBroadcastMessage
 import com.rubeacon.common.transport.CommandRequestPayload
 import com.rubeacon.common.transport.DiscordDeliveredBroadcastMessage
@@ -10,9 +11,12 @@ import io.ktor.server.websocket.DefaultWebSocketServerSession
 import io.ktor.websocket.CloseReason
 import io.ktor.websocket.Frame
 import io.ktor.websocket.close
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import org.slf4j.LoggerFactory
@@ -30,6 +34,8 @@ class SessionRegistry {
 
     @Volatile
     private var pubSub: JedisPubSub? = null
+    @Volatile
+    private var stopped: Boolean = false
     private var subscriberJob: Job? = null
 
     /**
@@ -56,6 +62,12 @@ class SessionRegistry {
      * 특정 인스턴스 세션이 로컬에 존재하는지 확인함.
      */
     fun hasSession(instanceId: String): Boolean = sessions.containsKey(instanceId)
+
+    /**
+     * 특정 인스턴스 세션이 로컬에 존재하며 지정 테넌트와 일치하는지 확인함.
+     */
+    fun hasSessionForTenant(instanceId: String, tenantId: String?): Boolean =
+        sessions.containsKey(instanceId) && (tenantId.isNullOrBlank() || instanceTenants[instanceId] == tenantId)
 
     /**
      * 특정 인스턴스의 활성 세션 객체를 조회함.
@@ -108,73 +120,124 @@ class SessionRegistry {
         get() = sessions.keys
 
     /**
-     * Redis Pub/Sub 브로드캐스트 채널을 구독하여 다른 Pod에서 전달된 명령을 로컬 세션으로 라우팅함.
+     * Redis Pub/Sub 브로드캐스트 채널을 구독하여 다른 Pod에서 전달된 명령·ACK·채팅을 로컬 세션으로 라우팅함.
+     * 연결 단절 시 지수 백오프(1s - 30s)로 자동 재연결함.
      */
     fun startBroadcastSubscriber(jedis: JedisPooled, scope: CoroutineScope): Job {
-        val ps = object : JedisPubSub() {
-            override fun onMessage(channel: String?, message: String?) {
-                if (message.isNullOrBlank()) return
+        stopped = false
+        val job = scope.launch(Dispatchers.IO) {
+            var backoffMs = 1_000L
+            while (isActive && !stopped) {
+                val ps = object : JedisPubSub() {
+                    override fun onSubscribe(channel: String?, subscribedChannels: Int) {
+                        backoffMs = 1_000L
+                    }
 
-                if (channel == RedisNamespaces.PUBSUB_DISCORD_DELIVERED) {
-                    scope.launch {
-                        try {
-                            val deliveryMsg = RuBeaconJson.default.decodeFromString<DiscordDeliveredBroadcastMessage>(message)
-                            val frame = WebSocketFrame.discordDelivered(
-                                payload = deliveryMsg.payload,
-                                traceId = deliveryMsg.payload.eventId
-                            )
-                            val targetInstance = deliveryMsg.instanceId
-                            if (targetInstance != null && sessions.containsKey(targetInstance)) {
-                                send(targetInstance, frame)
-                            } else {
-                                for ((id, tId) in instanceTenants) {
-                                    if (tId == deliveryMsg.tenantId) {
-                                        send(id, frame)
+                    override fun onMessage(channel: String?, message: String?) {
+                        if (message.isNullOrBlank()) return
+
+                        when (channel) {
+                            RedisNamespaces.PUBSUB_DISCORD_DELIVERED -> {
+                                scope.launch {
+                                    try {
+                                        val deliveryMsg = RuBeaconJson.default.decodeFromString<DiscordDeliveredBroadcastMessage>(message)
+                                        val frame = WebSocketFrame.discordDelivered(
+                                            payload = deliveryMsg.payload,
+                                            traceId = deliveryMsg.payload.eventId
+                                        )
+                                        val targetInstance = deliveryMsg.instanceId
+                                        if (!targetInstance.isNullOrBlank()) {
+                                            if (hasSessionForTenant(targetInstance, deliveryMsg.tenantId)) {
+                                                send(targetInstance, frame)
+                                            }
+                                        } else {
+                                            for ((id, tId) in instanceTenants) {
+                                                if (tId == deliveryMsg.tenantId) {
+                                                    send(id, frame)
+                                                }
+                                            }
+                                        }
+                                    } catch (e: Exception) {
+                                        log.warn("DISCORD_DELIVERED 브로드캐스트 수신 처리 실패: {}", e.message)
                                     }
                                 }
                             }
-                        } catch (e: Exception) {
-                            log.warn("DISCORD_DELIVERED 브로드캐스트 수신 처리 실패: {}", e.message)
-                        }
-                    }
-                    return
-                }
 
-                if (channel != RedisNamespaces.PUBSUB_COMMANDS_BROADCAST) return
-                scope.launch {
-                    try {
-                        val broadcast = RuBeaconJson.default.decodeFromString<CommandBroadcastMessage>(message)
-                        val frame = WebSocketFrame.commandReq(
-                            payload = CommandRequestPayload(
-                                requestId = broadcast.requestId,
-                                command = broadcast.command,
-                                args = broadcast.args
-                            ),
-                            traceId = broadcast.correlationId ?: broadcast.requestId
-                        )
-                        if (broadcast.instanceId == "all") {
-                            for (id in sessions.keys) {
-                                if (broadcast.tenantId == null || instanceTenants[id] == broadcast.tenantId) {
-                                    send(id, frame)
+                            RedisNamespaces.PUBSUB_CHAT_RELAY -> {
+                                scope.launch {
+                                    try {
+                                        val chatMsg = RuBeaconJson.default.decodeFromString<ChatRelayBroadcastMessage>(message)
+                                        if (chatMsg.payload.direction != "DISCORD_TO_MC") return@launch
+                                        val frame = WebSocketFrame.chatRelay(
+                                            payload = chatMsg.payload,
+                                            traceId = "chat_${System.currentTimeMillis()}"
+                                        )
+                                        val targetInstance = chatMsg.instanceId
+                                        if (!targetInstance.isNullOrBlank()) {
+                                            if (hasSessionForTenant(targetInstance, chatMsg.tenantId)) {
+                                                send(targetInstance, frame)
+                                            }
+                                        } else {
+                                            for ((id, tId) in instanceTenants) {
+                                                if (tId == chatMsg.tenantId) {
+                                                    send(id, frame)
+                                                }
+                                            }
+                                        }
+                                    } catch (e: Exception) {
+                                        log.warn("CHAT_RELAY 브로드캐스트 수신 처리 실패: {}", e.message)
+                                    }
                                 }
                             }
-                        } else if (sessions.containsKey(broadcast.instanceId)) {
-                            if (broadcast.tenantId == null || instanceTenants[broadcast.instanceId] == broadcast.tenantId) {
-                                send(broadcast.instanceId, frame)
+
+                            RedisNamespaces.PUBSUB_COMMANDS_BROADCAST -> {
+                                scope.launch {
+                                    try {
+                                        val broadcast = RuBeaconJson.default.decodeFromString<CommandBroadcastMessage>(message)
+                                        val frame = WebSocketFrame.commandReq(
+                                            payload = CommandRequestPayload(
+                                                requestId = broadcast.requestId,
+                                                command = broadcast.command,
+                                                args = broadcast.args
+                                            ),
+                                            traceId = broadcast.correlationId ?: broadcast.requestId
+                                        )
+                                        if (broadcast.instanceId == "all") {
+                                            for (id in sessions.keys) {
+                                                if (broadcast.tenantId == null || instanceTenants[id] == broadcast.tenantId) {
+                                                    send(id, frame)
+                                                }
+                                            }
+                                        } else if (hasSessionForTenant(broadcast.instanceId, broadcast.tenantId)) {
+                                            send(broadcast.instanceId, frame)
+                                        }
+                                    } catch (e: Exception) {
+                                        log.warn("브로드캐스트 명령 수신 처리 실패: {}", e.message)
+                                    }
+                                }
                             }
                         }
-                    } catch (e: Exception) {
-                        log.warn("브로드캐스트 명령 수신 처리 실패: {}", e.message)
                     }
                 }
-            }
-        }
-        pubSub = ps
-        val job = scope.launch(Dispatchers.IO) {
-            try {
-                jedis.subscribe(ps, RedisNamespaces.PUBSUB_COMMANDS_BROADCAST, RedisNamespaces.PUBSUB_DISCORD_DELIVERED)
-            } catch (_: Exception) {
-                // 구독 종료
+                pubSub = ps
+                try {
+                    jedis.subscribe(
+                        ps,
+                        RedisNamespaces.PUBSUB_COMMANDS_BROADCAST,
+                        RedisNamespaces.PUBSUB_DISCORD_DELIVERED,
+                        RedisNamespaces.PUBSUB_CHAT_RELAY
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (!stopped && isActive) {
+                        log.warn("Pub/Sub 구독 단절, {}ms 후 재연결 시도: {}", backoffMs, e.message)
+                    }
+                }
+                if (!stopped && isActive) {
+                    delay(backoffMs)
+                    backoffMs = (backoffMs * 2).coerceAtMost(30_000L)
+                }
             }
         }
         subscriberJob = job
@@ -185,6 +248,7 @@ class SessionRegistry {
      * Pub/Sub 브로드캐스트 구독을 해제하고 백그라운드 작업을 중단함.
      */
     fun stopBroadcastSubscriber() {
+        stopped = true
         try {
             pubSub?.unsubscribe()
         } catch (_: Exception) {}

@@ -98,14 +98,19 @@ class RedisCommandConsumer(
                 traceId = correlationId
             )
 
+            val tenantId = fields["tenant_id"]
             if (instanceId != "all" && sessionRegistry.hasSession(instanceId)) {
-                // 1. 대상 인스턴스 세션이 로컬에 존재: 즉시 WebSocket 전송
-                sessionRegistry.send(instanceId, frame)
+                // 1. 대상 인스턴스 세션이 로컬에 존재: 테넌트 격리 검증 후 즉시 WebSocket 전송
+                if (sessionRegistry.hasSessionForTenant(instanceId, tenantId)) {
+                    sessionRegistry.send(instanceId, frame)
+                } else {
+                    log.warn("로컬 세션 테넌트 불일치 명령 차단: instanceId={}, requestTenantId={}", instanceId, tenantId)
+                }
             } else {
                 // 2. 로컬에 미존재하거나 "all" 전체 대상: Pub/Sub 브로드캐스트
                 val broadcast = CommandBroadcastMessage(
                     instanceId = instanceId,
-                    tenantId = fields["tenant_id"],
+                    tenantId = tenantId,
                     requestId = requestId,
                     command = command,
                     correlationId = correlationId
