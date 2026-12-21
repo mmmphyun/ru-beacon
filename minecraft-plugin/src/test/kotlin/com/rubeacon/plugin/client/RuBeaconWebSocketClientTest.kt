@@ -1,6 +1,7 @@
 package com.rubeacon.plugin.client
 
 import com.rubeacon.common.serialization.RuBeaconJson
+import com.rubeacon.common.transport.ChatRelayPayload
 import com.rubeacon.common.transport.CommandRequestPayload
 import com.rubeacon.common.transport.CommandResponsePayload
 import com.rubeacon.common.transport.Opcode
@@ -183,6 +184,48 @@ class RuBeaconWebSocketClientTest {
             val pongFrame = serverIncomingFrames.receive()
             assertEquals(Opcode.PONG, pongFrame.op)
             assertEquals("trc_ping_test_99", pongFrame.traceId)
+        }
+
+        client.close()
+    }
+
+    @Test
+    fun `서버가 CHAT_RELAY 프레임을 전송하면 chatRelayHandler가 페이로드를 수신해야 한다`() = runBlocking {
+        val config = RuBeaconConfig(
+            serverUrl = "ws://127.0.0.1:$serverPort/ws/minecraft/v1",
+            tenantId = "tenant_test_03",
+            networkId = "net_test_03",
+            instanceId = "inst_test_03",
+            instanceToken = "token_secret_789",
+            pingIntervalMs = 10000L
+        )
+        val receivedRelay = CompletableDeferred<ChatRelayPayload>()
+
+        val client = RuBeaconWebSocketClient(
+            config = config,
+            scope = clientScope,
+            logger = Logger.getLogger("TestChatRelayClient"),
+            commandHandler = { payload, _ ->
+                CommandResponsePayload(payload.requestId, true, "OK")
+            },
+            chatRelayHandler = { payload ->
+                receivedRelay.complete(payload)
+            }
+        )
+
+        client.start()
+
+        withTimeout(5000) {
+            val expected = ChatRelayPayload(
+                direction = "DISCORD_TO_MC",
+                author = "DiscordUser",
+                message = "반갑습니다",
+                channelId = "123456789012345678"
+            )
+            serverOutgoingFrames.send(WebSocketFrame.chatRelay(payload = expected, traceId = "trc_chat_relay_01"))
+
+            val actual = receivedRelay.await()
+            assertEquals(expected, actual)
         }
 
         client.close()

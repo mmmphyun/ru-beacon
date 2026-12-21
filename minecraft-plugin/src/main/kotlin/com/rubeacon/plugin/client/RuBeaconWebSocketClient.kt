@@ -1,6 +1,7 @@
 package com.rubeacon.plugin.client
 
 import com.rubeacon.common.serialization.RuBeaconJson
+import com.rubeacon.common.transport.ChatRelayPayload
 import com.rubeacon.common.transport.CommandRequestPayload
 import com.rubeacon.common.transport.CommandResponsePayload
 import com.rubeacon.common.transport.DiscordDeliveredPayload
@@ -49,6 +50,7 @@ class RuBeaconWebSocketClient(
     private val logger: Logger,
     private val commandHandler: suspend (CommandRequestPayload, String) -> CommandResponsePayload,
     private val discordDeliveredHandler: ((DiscordDeliveredPayload) -> Unit)? = null,
+    private val chatRelayHandler: ((ChatRelayPayload) -> Unit)? = null,
     private val httpClient: HttpClient = HttpClient(CIO) {
         install(WebSockets)
     }
@@ -212,6 +214,14 @@ class RuBeaconWebSocketClient(
                         discordDeliveredHandler?.invoke(payload)
                     } catch (e: Exception) {
                         logger.warning("[RuBeacon] DISCORD_DELIVERED 페이로드 파싱 실패: ${e.message}")
+                    }
+                }
+                Opcode.CHAT_RELAY -> {
+                    try {
+                        val payload = frame.decodePayload<ChatRelayPayload>()
+                        chatRelayHandler?.invoke(payload)
+                    } catch (e: Exception) {
+                        logger.warning("[RuBeacon] CHAT_RELAY 페이로드 파싱 실패: ${e.message}")
                     }
                 }
             }
