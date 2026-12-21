@@ -45,13 +45,13 @@
 
 ### Phase 1: 보안 · 인증 · 공유 스트림 계약 · 다중화 API 기반
 
-- [ ] **1.1 `:common` 모듈 (`jvmTarget = 17` 및 v0.2.0 계약 확장)**
+- [x] **1.1 `:common` 모듈 (`jvmTarget = 17` 및 v0.2.0 계약 확장)**
   - `common/build.gradle.kts`: Kotlin/Java 바이트코드 타겟 17로 하향.
   - `RedisNamespaces.kt`: `STREAM_EVENTS_ALL = "stream:events:all"`, `PUBSUB_WORKFLOW_INVALIDATE = "pubsub:workflow:invalidate"`, `PUBSUB_CHAT_RELAY = "pubsub:chat:relay"`, `GROUP_WORKER = "worker-group"`.
   - `WebSocketFrame.kt`: `Opcode.CHAT_RELAY` 추가, `DiscordDeliveredPayload`에 Rich Embed 스타일 메타(`embedTitle`, `embedColor`, `embedFields`, `channelName`, `rttMs`, `messageId`) 확장.
   - 테스트: `common/src/test/...` 직렬화 및 호환성 검증.
 
-- [ ] **1.2 `api-service` 세션 보안 · 헬스 · OAuth 영구 403 수정**
+- [x] **1.2 `api-service` 세션 보안 · 헬스 · OAuth 영구 403 수정**
   - `Application.kt`: `AutoHeadResponse` 설치(`HEAD /healthz` 200), `RU_BEACON_SESSION` 쿠키 `SessionTransportTransformerMessageAuthentication(SESSION_SECRET)` HMAC 서명 강제.
   - `DiscordOAuthService.kt`: OAuth Access Token 암호화 보관(또는 Bot REST 기반 길드·역할 조회)으로 15분 캐시 만료 영구 403 제거 및 `hasAdminRole` 정상화.
   - `TenantRoute.kt`: `POST /api/v1/tenants/onboarding` 기존 `tenantId` 소유권 검증 추가(탈취 차단).
@@ -59,14 +59,14 @@
   - `InstanceAuthService.kt`: `reapStaleInstances` 트랜잭션 순도 교정(Redis `exists` 조회를 DB 트랜잭션 외부로 분리).
   - 테스트: `TenantAuthAndRbacTest`, `AccountLinkRoutesTest`, `MetricsAndHealthRoutesTest`.
 
-- [ ] **1.3 `api-service` 다중 파드 세션 안전성 · 공유 스트림 · 무료 티어 쿼터**
+- [x] **1.3 `api-service` 다중 파드 세션 안전성 · 공유 스트림 · 무료 티어 쿼터**
   - `SessionRegistry.kt`: `jedis.subscribe` 자동 재연결 루프(지수 백오프) 추가, `targetInstance != null`일 때 타 세션으로 오 브로드캐스트하는 `else` 버그 수정.
   - `RedisCommandConsumer.kt`: 로컬 세션 직송 경로에 `tenantId` 일치 검증 추가.
   - `MinecraftWebSocketRoute.kt`: `stream:events:all` 발행(`MAXLEN ~ 50000`), `Opcode.CHAT_RELAY` 양방향 브릿지, WSS 프레임 레이트 리밋(20/s) + 테넌트 일일 5,000 이벤트 하드 쿼터(Redis `INCR` + 자정 TTL).
   - `TokenBucketRateLimiter.kt`: Redis 예외 시 Fail-Open 정책과 코드 구현 일치화(`DEC-079`).
   - 테스트: `DistributedSessionAndCommandRoutingIntegrationTest`, `WebSocketIngressAndRedisIntegrationTest`, `RateLimitingIntegrationTest`.
 
-- [ ] **1.4 `api-service` DB V3 마이그레이션 · 워크플로우 CRUD · 패널/퍼널/피드백 API**
+- [x] **1.4 `api-service` DB V3 마이그레이션 · 워크플로우 CRUD · 패널/퍼널/피드백 API**
   - `V3__beta_funnel_chat_and_panel.sql` (`api-service` 및 `workflow-worker` 양쪽 동기화 — 누락된 `V2` 포함): `funnel_events`, `chat_relay_configs`, `discord_panels` 테이블 생성.
   - `WorkflowRoute.kt`: `PUT /api/v1/workflows/{id}`, `PATCH /api/v1/workflows/{id}/toggle`, `DELETE /api/v1/workflows/{id}` 추가, 활성 워크플로우 **10개** 쿼터 검증, `TenantRoute` 인스턴스 **2대** 쿼터 검증, 배포·수정·토글·삭제 시 `pubsub:workflow:invalidate` 발행.
   - 신규 라우트: Discord 채널/역할 목록 조회(Bot REST 캐시), `POST /api/v1/panels/publish`(패널 DB 저장 + `stream:discord:actions` 게시), `POST /api/v1/telemetry/funnel`(6단계 비식별 기록) & `/admin` 집계, `POST /api/v1/feedback`(Discord `#베타-피드백` 웹후크 전달), `GET/PUT /api/v1/tenants/{id}/chat-relay`.

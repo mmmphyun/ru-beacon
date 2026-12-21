@@ -10,15 +10,20 @@ import com.rubeacon.api.routes.authRoutes
 import com.rubeacon.api.routes.eventSimulationRoutes
 import com.rubeacon.api.routes.minecraftWebSocketRoutes
 import com.rubeacon.api.routes.panelAndChatRoutes
+import com.rubeacon.api.routes.telemetryAndFeedbackRoutes
 import com.rubeacon.api.routes.tenantRoutes
 import com.rubeacon.api.routes.workflowRoutes
 import com.rubeacon.api.service.AccountLinkService
 import com.rubeacon.api.service.DiscordBotRestService
 import com.rubeacon.api.service.InstanceAuthService
 import com.rubeacon.api.service.SessionRegistry
+import com.rubeacon.common.redis.RedisNamespaces
 import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
 import com.rubeacon.api.service.TokenBucketRateLimiter
+import io.micrometer.core.instrument.Counter
+import io.micrometer.core.instrument.Gauge
+import io.micrometer.core.instrument.MeterRegistry
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.ApplicationCallPipeline
@@ -64,9 +69,14 @@ import redis.clients.jedis.JedisPooled
 import javax.sql.DataSource
 
 /**
- * HikariCP 커넥션 풀을 생성함.
+ * HikariCP 커넥션 풀을 생성함 (meterRegistry 전달 시 풀 메트릭 자동 바인딩).
  */
-fun createDataSource(jdbcUrl: String, user: String, pass: String): DataSource {
+fun createDataSource(
+    jdbcUrl: String,
+    user: String,
+    pass: String,
+    meterRegistry: MeterRegistry? = null
+): DataSource {
     val config = HikariConfig().apply {
         this.jdbcUrl = jdbcUrl
         this.username = user
@@ -74,6 +84,9 @@ fun createDataSource(jdbcUrl: String, user: String, pass: String): DataSource {
         this.maximumPoolSize = 10
         this.minimumIdle = 2
         this.driverClassName = "org.postgresql.Driver"
+        if (meterRegistry != null) {
+            this.metricRegistry = meterRegistry
+        }
     }
     return HikariDataSource(config)
 }
@@ -147,6 +160,20 @@ fun Application.module(
         registry = meterRegistry
     }
 
+    val httpRateLimitRejected = Counter.builder("rubeacon_rate_limit_rejected_total")
+        .tag("layer", "http")
+        .register(meterRegistry)
+    val wsRateLimitRejected = Counter.builder("rubeacon_rate_limit_rejected_total")
+        .tag("layer", "ws")
+        .register(meterRegistry)
+    val dailyQuotaBlocked = Counter.builder("rubeacon_daily_quota_blocked_total")
+        .register(meterRegistry)
+    Gauge.builder("rubeacon_ws_active_sessions", sessionRegistry) { it.activeCount.toDouble() }
+        .register(meterRegistry)
+    Gauge.builder("rubeacon_dlq_entries", jedis) {
+        runCatching { it.xlen(RedisNamespaces.STREAM_EVENTS_DLQ).toDouble() }.getOrDefault(0.0)
+    }.register(meterRegistry)
+
     install(WebSockets) {
         maxFrameSize = 256 * 1024 // 256KB (일반 NBT/이벤트 수용 및 비인가 대용량 DoS 방어 안전 마진)
     }
@@ -192,6 +219,7 @@ fun Application.module(
         call.response.header("X-RateLimit-Remaining", result.remainingTokens.toString())
 
         if (!result.allowed) {
+            httpRateLimitRejected.increment()
             call.response.header("Retry-After", result.retryAfterSeconds.toString())
             call.respondText(
                 text = "Too Many Requests: Rate limit exceeded. Try again in ${result.retryAfterSeconds}s",
@@ -217,12 +245,15 @@ fun Application.module(
             rateLimiter = rateLimiter,
             wsFrameRateLimitCapacity = wsFrameRateLimitCapacity,
             wsFrameRateLimitRefillRate = wsFrameRateLimitRefillRate,
-            dailyEventQuotaLimit = dailyEventQuotaLimit
+            dailyEventQuotaLimit = dailyEventQuotaLimit,
+            onWsRateLimited = { wsRateLimitRejected.increment() },
+            onDailyQuotaBlocked = { dailyQuotaBlocked.increment() }
         )
         accountLinkRoutes(accountLinkService, authService, rateLimiter)
         workflowRoutes(oauthService, redisPublisher)
         tenantRoutes(authService, oauthService)
         panelAndChatRoutes(oauthService, botRestService, redisPublisher, jedis)
+        telemetryAndFeedbackRoutes(botRestService, rateLimiter)
         if (enableSimulation) {
             eventSimulationRoutes(jedis, redisPublisher)
         }
@@ -270,13 +301,20 @@ fun main() {
 
     log.info("API Service 기동 중... (Port: {}, DB: {}, Redis: {}:{})", port, jdbcUrl, redisHost, redisPort)
 
-    val dataSource = createDataSource(jdbcUrl, dbUser, dbPass)
+    val meterRegistry = PrometheusMeterRegistry(PrometheusConfig.DEFAULT).apply {
+        ClassLoaderMetrics().bindTo(this)
+        JvmMemoryMetrics().bindTo(this)
+        JvmGcMetrics().bindTo(this)
+        ProcessorMetrics().bindTo(this)
+        JvmThreadMetrics().bindTo(this)
+    }
+    val dataSource = createDataSource(jdbcUrl, dbUser, dbPass, meterRegistry)
     runFlyway(dataSource)
     val database = Database.connect(dataSource)
     val jedis = JedisPooled(redisHost, redisPort)
 
     embeddedServer(Netty, port = port, host = "0.0.0.0") {
-        module(database, jedis)
+        module(database = database, jedis = jedis, meterRegistry = meterRegistry)
     }.start(wait = true)
 }
 

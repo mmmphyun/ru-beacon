@@ -41,7 +41,9 @@ fun Route.minecraftWebSocketRoutes(
     rateLimiter: TokenBucketRateLimiter? = null,
     wsFrameRateLimitCapacity: Long = 20L,
     wsFrameRateLimitRefillRate: Double = 20.0,
-    dailyEventQuotaLimit: Long = 5_000L
+    dailyEventQuotaLimit: Long = 5_000L,
+    onWsRateLimited: () -> Unit = {},
+    onDailyQuotaBlocked: () -> Unit = {}
 ) {
     webSocket(TransportConstants.WS_PATH_MINECRAFT_V1) {
         val tenantId = call.request.headers[TransportConstants.HEADER_TENANT_ID]
@@ -97,11 +99,13 @@ fun Route.minecraftWebSocketRoutes(
                             refillRatePerSec = wsFrameRateLimitRefillRate
                         )?.allowed ?: true
                         if (!wsAllowed) {
+                            onWsRateLimited()
                             wsLog.warn("WSS 프레임 레이트리밋 초과 드롭: tenantId={}, instanceId={}", tenantId, instanceId)
                             continue
                         }
                         try {
                             if (!redisPublisher.tryConsumeDailyEventQuota(tenantId, dailyEventQuotaLimit)) {
+                                onDailyQuotaBlocked()
                                 wsLog.warn("테넌트 일일 이벤트 쿼터 초과 드롭: tenantId={}, limit={}", tenantId, dailyEventQuotaLimit)
                                 continue
                             }
