@@ -219,5 +219,78 @@ class WebSocketFrameSerializationTest {
         assertEquals("paper_demo_01", decodedBroadcast.instanceId)
         assertEquals("123456789012345678", decodedBroadcast.payload.messageId)
     }
+
+    @Test
+    fun `DiscordDeliveredPayload는 Embed 메타 직렬화와 구버전 JSON 하위 호환을 모두 지원한다`() {
+        val payload = DiscordDeliveredPayload(
+            eventId = "evt_embed_01",
+            eventType = "minecraft.player.level_up",
+            playerName = "Steve",
+            messageId = "123456789012345678",
+            channelName = "#알림",
+            occurredAt = "2026-12-22T00:00:00Z",
+            confirmedAt = "2026-12-22T00:00:00.080Z",
+            rttMs = 80L,
+            summary = "레벨 30 달성",
+            embedTitle = "레벨업 알림",
+            embedColor = 0x57F287,
+            embedFields = listOf(EmbedFieldDto(name = "레벨", value = "30", inline = true))
+        )
+        val encoded = json.encodeToString(WebSocketFrame.discordDelivered(payload, traceId = "trc_embed_01"))
+        val decoded = json.decodeFromString<WebSocketFrame>(encoded).decodePayload<DiscordDeliveredPayload>()
+        assertEquals("레벨업 알림", decoded.embedTitle)
+        assertEquals(0x57F287, decoded.embedColor)
+        assertEquals(1, decoded.embedFields.size)
+        assertEquals("30", decoded.embedFields[0].value)
+
+        val legacyJson = """
+        {
+          "event_id": "evt_legacy",
+          "event_type": "minecraft.block.break",
+          "player_name": "Alex",
+          "message_id": "987654321098765432",
+          "channel_name": "#로그",
+          "occurred_at": "2026-12-22T00:00:00Z",
+          "confirmed_at": "2026-12-22T00:00:00.100Z",
+          "rtt_ms": 100,
+          "summary": "구버전 페이로드"
+        }
+        """.trimIndent()
+        val legacyDecoded = json.decodeFromString<DiscordDeliveredPayload>(legacyJson)
+        assertEquals(null, legacyDecoded.embedTitle)
+        assertEquals(null, legacyDecoded.embedColor)
+        assertTrue(legacyDecoded.embedFields.isEmpty())
+    }
+
+    @Test
+    fun `CHAT_RELAY 프레임 및 ChatRelayBroadcastMessage 직렬화와 역직렬화가 정상 동작한다`() {
+        val payload = ChatRelayPayload(
+            direction = "MC_TO_DISCORD",
+            author = "Steve",
+            message = "안녕하세요",
+            channelId = "123456789012345678",
+            instanceId = "inst_survival_01"
+        )
+        val frame = WebSocketFrame.chatRelay(payload = payload, traceId = "trc_chat_01", timestamp = 1757318900000L)
+        val decodedFrame = json.decodeFromString<WebSocketFrame>(json.encodeToString(frame))
+        assertEquals(Opcode.CHAT_RELAY, decodedFrame.op)
+        assertEquals(payload, decodedFrame.decodePayload<ChatRelayPayload>())
+
+        val broadcast = ChatRelayBroadcastMessage(
+            tenantId = "tenant_alpha",
+            instanceId = "inst_survival_01",
+            payload = payload
+        )
+        val decodedBroadcast = json.decodeFromString<ChatRelayBroadcastMessage>(json.encodeToString(broadcast))
+        assertEquals(broadcast, decodedBroadcast)
+    }
+
+    @Test
+    fun `common 모듈 클래스 파일은 Java 17 바이트코드 major version 61로 컴파일된다`() {
+        val classPath = WebSocketFrame::class.java.name.replace('.', '/') + ".class"
+        val bytes = WebSocketFrame::class.java.classLoader.getResourceAsStream(classPath)!!.use { it.readBytes() }
+        val majorVersion = ((bytes[6].toInt() and 0xFF) shl 8) or (bytes[7].toInt() and 0xFF)
+        assertEquals(61, majorVersion, "Java 17 바이트코드 major version은 61이어야 합니다")
+    }
 }
 

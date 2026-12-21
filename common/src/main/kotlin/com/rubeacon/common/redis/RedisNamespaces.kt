@@ -5,6 +5,9 @@ package com.rubeacon.common.redis
  * docs/TRANSPORT_PROTOCOL_SPEC.md §2 참조.
  */
 object RedisNamespaces {
+    const val STREAM_EVENTS_ALL = "stream:events:all"
+    const val STREAM_EVENTS_ALL_MAX_LEN = 50_000L
+    const val STREAM_EVENTS_DLQ = "stream:events:dlq"
     const val STREAM_COMMANDS_REQUEST = "stream:commands:request"
     const val STREAM_COMMANDS_RESULT = "stream:commands:result"
     const val STREAM_DISCORD_ACTIONS = "stream:discord:actions"
@@ -12,12 +15,15 @@ object RedisNamespaces {
     const val PUBSUB_HEARTBEAT = "pubsub:heartbeat"
     const val PUBSUB_COMMANDS_BROADCAST = "pubsub:commands:broadcast"
     const val PUBSUB_DISCORD_DELIVERED = "pubsub:discord:delivered"
+    const val PUBSUB_WORKFLOW_INVALIDATE = "pubsub:workflow:invalidate"
+    const val PUBSUB_CHAT_RELAY = "pubsub:chat:relay"
 
     const val GROUP_WORKER = "worker-group"
     const val GROUP_API_INGRESS = "api-ingress-group"
     const val GROUP_BOT = "bot-group"
 
     const val STREAM_MAX_LEN = 10_000L
+    const val DAILY_EVENT_QUOTA_TTL_SECONDS = 93_600L
 
     /**
      * 특정 테넌트 전용 비즈니스 이벤트 스트림 키 반환.
@@ -29,6 +35,17 @@ object RedisNamespaces {
      * 특정 테넌트 전용 인게임-디스코드 양방향 채팅 Pub/Sub 채널 키 반환.
      */
     fun chatChannel(tenantId: String): String = "pubsub:chat:$tenantId"
+
+    /**
+     * 무료 티어 일일 인입 이벤트 하드 쿼터 카운터 키 반환 (UTC yyyy-MM-dd 기준).
+     */
+    fun dailyEventQuotaKey(tenantId: String, date: String): String = "quota:events:$tenantId:$date"
+
+    /**
+     * 플레이어·워크플로우 단위 도배 방지 쿨타임 키 반환.
+     */
+    fun workflowCooldownKey(tenantId: String, workflowId: String, actorId: String): String =
+        "cooldown:$tenantId:$workflowId:$actorId"
 
     const val HEARTBEAT_TTL_SECONDS = 60L
 

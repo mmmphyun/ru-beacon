@@ -32,7 +32,10 @@ enum class Opcode {
     PONG,
 
     @SerialName("DISCORD_DELIVERED")
-    DISCORD_DELIVERED
+    DISCORD_DELIVERED,
+
+    @SerialName("CHAT_RELAY")
+    CHAT_RELAY
 }
 
 /**
@@ -140,8 +143,31 @@ data class WebSocketFrame(
             timestamp = timestamp,
             json = json
         )
+
+        fun chatRelay(
+            payload: ChatRelayPayload,
+            traceId: String,
+            timestamp: Long = System.currentTimeMillis(),
+            json: Json = RuBeaconJson.default
+        ): WebSocketFrame = of(
+            op = Opcode.CHAT_RELAY,
+            traceId = traceId,
+            payload = payload,
+            timestamp = timestamp,
+            json = json
+        )
     }
 }
+
+/**
+ * Discord Rich Embed 필드 메타데이터 (인게임 3x2 지도 월 1:1 동기화용).
+ */
+@Serializable
+data class EmbedFieldDto(
+    val name: String,
+    val value: String,
+    val inline: Boolean = false
+)
 
 /**
  * 디스코드 메시지 전송 성공 후 마인크래프트 클라이언트로 역전송되는 확정(ACK) 페이로드.
@@ -166,7 +192,33 @@ data class DiscordDeliveredPayload(
     @SerialName("occurred_at") val occurredAt: String,
     @SerialName("confirmed_at") val confirmedAt: String,
     @SerialName("rtt_ms") val rttMs: Long,
-    val summary: String
+    val summary: String,
+    @SerialName("embed_title") val embedTitle: String? = null,
+    @SerialName("embed_color") val embedColor: Int? = null,
+    @SerialName("embed_fields") val embedFields: List<EmbedFieldDto> = emptyList()
+)
+
+/**
+ * 마인크래프트 ↔ Discord 양방향 채팅 릴레이 전송 페이로드.
+ */
+@Serializable
+data class ChatRelayPayload(
+    val direction: String,
+    val author: String,
+    val message: String,
+    @SerialName("channel_id") val channelId: String? = null,
+    @SerialName("instance_id") val instanceId: String? = null,
+    @SerialName("avatar_url") val avatarUrl: String? = null
+)
+
+/**
+ * 다중 API Pod 및 bot-service 간 채팅 릴레이 Redis Pub/Sub 메시지.
+ */
+@Serializable
+data class ChatRelayBroadcastMessage(
+    @SerialName("tenant_id") val tenantId: String,
+    @SerialName("instance_id") val instanceId: String? = null,
+    val payload: ChatRelayPayload
 )
 
 /**
