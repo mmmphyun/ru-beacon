@@ -75,14 +75,39 @@ fun Route.tenantRoutes(authService: InstanceAuthService, oauthService: com.rubea
             val req = call.receive<OnboardingRequest>()
             val now = OffsetDateTime.now()
 
+            if (req.policyMode !in setOf("DISABLED", "MONITOR", "ENFORCE")) {
+                call.respond(HttpStatusCode.BadRequest, mapOf("error" to "유효하지 않은 policyMode입니다: ${req.policyMode}"))
+                return@post
+            }
+
             val session = call.resolveUserSession()
             if (session == null && !AuthConfig.isDevMockAuth) {
                 call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "온보딩을 진행하려면 먼저 로그인이 필요합니다."))
                 return@post
             }
 
+            val existingTenant = transaction {
+                Tenants.selectAll().where { Tenants.id eq req.tenantId }.singleOrNull()
+            }
+            val guildOwnerTenant = transaction {
+                Tenants.selectAll().where { Tenants.discordGuildId eq req.discordGuildId }.singleOrNull()
+            }
+            if (guildOwnerTenant != null && guildOwnerTenant[Tenants.id] != req.tenantId) {
+                call.respond(HttpStatusCode.Conflict, mapOf("error" to "이미 다른 테넌트에 연결된 Discord 길드입니다."))
+                return@post
+            }
+
             if (!AuthConfig.isDevMockAuth && session != null) {
                 val cachedGuilds = oauthService.getCachedUserGuilds(session.discordUserId)
+                // 기존 테넌트 덮어쓰기 탈취 차단: 기존 테넌트가 바인딩된 길드의 소유자 검증
+                if (existingTenant != null) {
+                    val existingGuildId = existingTenant[Tenants.discordGuildId]
+                    val existingGuild = cachedGuilds.find { it.id == existingGuildId }
+                    if (existingGuild == null || !existingGuild.isOwner) {
+                        call.respond(HttpStatusCode.Forbidden, mapOf("error" to "기존 테넌트 소유자만 설정을 변경할 수 있습니다."))
+                        return@post
+                    }
+                }
                 val guild = cachedGuilds.find { it.id == req.discordGuildId }
                 if (guild == null || !guild.isOwner) {
                     call.respond(HttpStatusCode.Forbidden, mapOf("error" to "Discord 서버의 소유자(Owner)만 온보딩을 진행할 수 있습니다."))
@@ -91,8 +116,7 @@ fun Route.tenantRoutes(authService: InstanceAuthService, oauthService: com.rubea
             }
 
             transaction {
-                val exists = Tenants.selectAll().where { Tenants.id eq req.tenantId }.count() > 0
-                if (!exists) {
+                if (existingTenant == null) {
                     Tenants.insert {
                         it[id] = req.tenantId
                         it[name] = req.name

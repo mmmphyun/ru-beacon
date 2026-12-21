@@ -474,18 +474,30 @@ class WebSocketIngressAndRedisIntegrationTest : BaseIntegrationTest() {
                 it[tokenHash] = authService.hashToken("token-alive")
                 it[status] = "ONLINE"
             }
+            MinecraftInstances.insert {
+                it[id] = "inst_dead_02"
+                it[this.networkId] = networkId
+                it[this.tenantId] = tenantId
+                it[instanceType] = "BACKEND"
+                it[name] = "고아 서버 2"
+                it[tokenHash] = authService.hashToken("token-dead-2")
+                it[status] = "ONLINE"
+            }
         }
 
-        // aliveInstanceId만 Redis presence 등록 (deadInstanceId는 키 없음)
+        // aliveInstanceId만 Redis presence 등록 (deadInstanceId, inst_dead_02는 키 없음)
         jedis.setex(RedisNamespaces.instanceHeartbeatKey(aliveInstanceId), 60, System.currentTimeMillis().toString())
 
-        // 리퍼 실행
+        // 리퍼 실행 (DB SELECT -> Redis exists -> 배치 DB UPDATE)
         val reaped = authService.reapStaleInstances(jedis)
-        assertEquals(1, reaped)
+        assertEquals(2, reaped)
 
         transaction(database) {
             val dead = MinecraftInstances.selectAll().where { MinecraftInstances.id eq deadInstanceId }.single()
             assertEquals("STALE", dead[MinecraftInstances.status])
+
+            val dead2 = MinecraftInstances.selectAll().where { MinecraftInstances.id eq "inst_dead_02" }.single()
+            assertEquals("STALE", dead2[MinecraftInstances.status])
 
             val alive = MinecraftInstances.selectAll().where { MinecraftInstances.id eq aliveInstanceId }.single()
             assertEquals("ONLINE", alive[MinecraftInstances.status])

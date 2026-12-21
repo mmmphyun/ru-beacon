@@ -205,7 +205,7 @@ fun Application.module(
         authRoutes(oauthService)
         auditLogRoutes(oauthService)
         minecraftWebSocketRoutes(authService, sessionRegistry, redisPublisher)
-        accountLinkRoutes(accountLinkService)
+        accountLinkRoutes(accountLinkService, authService, rateLimiter)
         workflowRoutes(oauthService)
         tenantRoutes(authService, oauthService)
         if (enableSimulation) {

@@ -1,5 +1,6 @@
 package com.rubeacon.api
 
+import com.rubeacon.api.auth.DevMockLoginRequest
 import com.rubeacon.api.db.AccountLinks
 import com.rubeacon.api.db.MinecraftInstances
 import com.rubeacon.api.db.MinecraftNetworks
@@ -8,7 +9,11 @@ import com.rubeacon.api.db.Workflows
 import com.rubeacon.api.routes.ApiResponse
 import com.rubeacon.api.routes.LinkRequestDto
 import com.rubeacon.api.routes.VerifyRequestDto
+import com.rubeacon.api.service.InstanceAuthService
 import com.rubeacon.common.serialization.RuBeaconJson
+import com.rubeacon.common.transport.TransportConstants
+import io.ktor.client.plugins.cookies.HttpCookies
+import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
@@ -143,5 +148,120 @@ class AccountLinkRoutesTest : BaseIntegrationTest() {
         assertEquals(HttpStatusCode.Conflict, res2.status)
         val linkRes2 = RuBeaconJson.default.decodeFromString<ApiResponse>(res2.bodyAsText())
         kotlin.test.assertFalse(linkRes2.success)
+    }
+
+    @Test
+    fun `verify 엔드포인트는 인증 가드(미인증 401, 타인 세션 403, 내부 시크릿·인스턴스 토큰 200)와 속도 제한(429)을 강제해야 한다`() = testApplication {
+        val tenantId = "tenant_verify_guard"
+        val networkId = "net_verify_guard"
+        val instanceId = "inst_verify_guard"
+        val rawInstanceToken = "inst-token-verify-guard"
+        val internalSecret = "test-internal-service-secret"
+        val authService = InstanceAuthService()
+
+        transaction(database) {
+            Tenants.insert {
+                it[id] = tenantId
+                it[name] = "Verify 가드 테넌트"
+                it[discordGuildId] = "777666555444333222"
+            }
+            MinecraftNetworks.insert {
+                it[id] = networkId
+                it[this.tenantId] = tenantId
+                it[name] = "기본 네트워크"
+            }
+            MinecraftInstances.insert {
+                it[id] = instanceId
+                it[this.networkId] = networkId
+                it[this.tenantId] = tenantId
+                it[instanceType] = "BACKEND"
+                it[name] = "인스턴스 1"
+                it[tokenHash] = authService.hashToken(rawInstanceToken)
+                it[status] = "ONLINE"
+            }
+        }
+
+        System.setProperty("INTERNAL_SERVICE_SECRET", internalSecret)
+        application {
+            module(database = database, jedis = jedis, authService = authService)
+        }
+
+        val client = createClient { install(HttpCookies) }
+        val playerUuid1 = UUID.randomUUID().toString()
+        val playerUuid2 = UUID.randomUUID().toString()
+
+        // 1. 연동 코드 발급 (DEV_MOCK_AUTH=true)
+        val req1 = LinkRequestDto(tenantId, "discord_owner_1", playerUuid1, "Steve")
+        val code1 = RuBeaconJson.default.decodeFromString<ApiResponse>(
+            client.post("/api/v1/accounts/link/request") {
+                contentType(ContentType.Application.Json)
+                setBody(RuBeaconJson.default.encodeToString(req1))
+            }.bodyAsText()
+        ).code!!
+
+        val req2 = LinkRequestDto(tenantId, "discord_owner_2", playerUuid2, "Alex")
+        val code2 = RuBeaconJson.default.decodeFromString<ApiResponse>(
+            client.post("/api/v1/accounts/link/request") {
+                contentType(ContentType.Application.Json)
+                setBody(RuBeaconJson.default.encodeToString(req2))
+            }.bodyAsText()
+        ).code!!
+
+        // 타인 세션 미리 발급
+        client.post("/api/v1/auth/dev-mock-login") {
+            contentType(ContentType.Application.Json)
+            setBody(RuBeaconJson.default.encodeToString(DevMockLoginRequest(discordUserId = "discord_stranger", username = "Stranger")))
+        }
+
+        System.setProperty("DEV_MOCK_AUTH", "false")
+        try {
+            // 2. 세션/토큰/시크릿 없는 요청 -> 401
+            val unauthClient = createClient {}
+            val unauthRes = unauthClient.post("/api/v1/accounts/link/verify") {
+                contentType(ContentType.Application.Json)
+                setBody(RuBeaconJson.default.encodeToString(VerifyRequestDto(tenantId, playerUuid1, code1)))
+            }
+            assertEquals(HttpStatusCode.Unauthorized, unauthRes.status)
+
+            // 3. 타인 세션으로 검증 시도 -> 403
+            val forbiddenRes = client.post("/api/v1/accounts/link/verify") {
+                contentType(ContentType.Application.Json)
+                setBody(RuBeaconJson.default.encodeToString(VerifyRequestDto(tenantId, playerUuid1, code1)))
+            }
+            assertEquals(HttpStatusCode.Forbidden, forbiddenRes.status)
+
+            // 4. 내부 서비스 시크릿으로 검증 -> 200
+            val internalRes = unauthClient.post("/api/v1/accounts/link/verify") {
+                contentType(ContentType.Application.Json)
+                header("X-Internal-Service-Secret", internalSecret)
+                setBody(RuBeaconJson.default.encodeToString(VerifyRequestDto(tenantId, playerUuid1, code1)))
+            }
+            assertEquals(HttpStatusCode.OK, internalRes.status)
+
+            // 5. 유효 인스턴스 토큰으로 검증 -> 200
+            val instanceRes = unauthClient.post("/api/v1/accounts/link/verify") {
+                contentType(ContentType.Application.Json)
+                header(TransportConstants.HEADER_INSTANCE_ID, instanceId)
+                header(TransportConstants.HEADER_INSTANCE_TOKEN, rawInstanceToken)
+                setBody(RuBeaconJson.default.encodeToString(VerifyRequestDto(tenantId, playerUuid2, code2)))
+            }
+            assertEquals(HttpStatusCode.OK, instanceRes.status)
+
+            // 6. 동일 UUID에 대해 6회 연속 호출 -> 429 Too Many Requests
+            val rateUuid = UUID.randomUUID().toString()
+            jedis.del("ratelimit:account-verify:$tenantId:$rateUuid")
+            var lastStatus = HttpStatusCode.OK
+            repeat(6) {
+                lastStatus = unauthClient.post("/api/v1/accounts/link/verify") {
+                    contentType(ContentType.Application.Json)
+                    header("X-Internal-Service-Secret", internalSecret)
+                    setBody(RuBeaconJson.default.encodeToString(VerifyRequestDto(tenantId, rateUuid, "BADCOD")))
+                }.status
+            }
+            assertEquals(HttpStatusCode.TooManyRequests, lastStatus)
+        } finally {
+            System.clearProperty("INTERNAL_SERVICE_SECRET")
+            System.setProperty("DEV_MOCK_AUTH", "true")
+        }
     }
 }

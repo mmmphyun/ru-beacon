@@ -3,17 +3,22 @@ package com.rubeacon.api.routes
 import com.rubeacon.api.auth.AuthConfig
 import com.rubeacon.api.auth.resolveUserSession
 import com.rubeacon.api.service.AccountLinkService
+import com.rubeacon.api.service.InstanceAuthService
 import com.rubeacon.api.service.LinkResult
+import com.rubeacon.api.service.TokenBucketRateLimiter
 import com.rubeacon.api.service.VerifyResult
+import com.rubeacon.common.transport.TransportConstants
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.call
 import io.ktor.server.request.receive
+import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import java.security.MessageDigest
 import java.util.UUID
 
 @Serializable
@@ -42,7 +47,11 @@ data class ApiResponse(
 /**
  * 디스코드 유저와 마인크래프트 플레이어 간 계정 연동 요청 및 6자리 인증코드 검증 REST API.
  */
-fun Route.accountLinkRoutes(accountLinkService: AccountLinkService) {
+fun Route.accountLinkRoutes(
+    accountLinkService: AccountLinkService,
+    authService: InstanceAuthService = InstanceAuthService(),
+    rateLimiter: TokenBucketRateLimiter? = null
+) {
     route("/api/v1/accounts/link") {
         post("/request") {
             val session = call.resolveUserSession()
@@ -118,9 +127,55 @@ fun Route.accountLinkRoutes(accountLinkService: AccountLinkService) {
                 return@post
             }
 
-            when (accountLinkService.verifyCode(req.tenantId, uuid, req.code)) {
+            if (rateLimiter != null) {
+                val limitResult = rateLimiter.check(
+                    key = "ratelimit:account-verify:${req.tenantId}:${req.minecraftUuid}",
+                    capacity = 5L,
+                    refillRatePerSec = 5.0 / 60.0
+                )
+                if (!limitResult.allowed) {
+                    call.response.header("Retry-After", limitResult.retryAfterSeconds.toString())
+                    call.respond(
+                        HttpStatusCode.TooManyRequests,
+                        ApiResponse(success = false, message = "인증 코드 검증 요청이 너무 많습니다. 잠시 후 다시 시도하세요")
+                    )
+                    return@post
+                }
+            }
+
+            var expectedDiscordUserId: String? = null
+            if (!AuthConfig.isDevMockAuth) {
+                val internalSecretHeader = call.request.headers["X-Internal-Service-Secret"]
+                val isInternalService = !internalSecretHeader.isNullOrBlank() &&
+                    AuthConfig.internalServiceSecret.isNotBlank() &&
+                    MessageDigest.isEqual(
+                        internalSecretHeader.toByteArray(Charsets.UTF_8),
+                        AuthConfig.internalServiceSecret.toByteArray(Charsets.UTF_8)
+                    )
+
+                val instanceId = call.request.headers[TransportConstants.HEADER_INSTANCE_ID]
+                val instanceToken = call.request.headers[TransportConstants.HEADER_INSTANCE_TOKEN]
+                val isValidInstance = !isInternalService &&
+                    !instanceId.isNullOrBlank() &&
+                    !instanceToken.isNullOrBlank() &&
+                    authService.authenticate(req.tenantId, instanceId, instanceToken)
+
+                if (!isInternalService && !isValidInstance) {
+                    val session = call.resolveUserSession()
+                    if (session == null) {
+                        call.respond(HttpStatusCode.Unauthorized, ApiResponse(success = false, message = "인증이 필요합니다"))
+                        return@post
+                    }
+                    expectedDiscordUserId = session.discordUserId
+                }
+            }
+
+            when (accountLinkService.verifyCode(req.tenantId, uuid, req.code, expectedDiscordUserId)) {
                 VerifyResult.Success -> {
                     call.respond(HttpStatusCode.OK, ApiResponse(success = true, message = "계정 연동이 완료되었습니다"))
+                }
+                VerifyResult.Forbidden -> {
+                    call.respond(HttpStatusCode.Forbidden, ApiResponse(success = false, message = "본인의 연동 요청만 인증할 수 있습니다"))
                 }
                 VerifyResult.Expired -> {
                     call.respond(HttpStatusCode.Gone, ApiResponse(success = false, message = "인증 코드가 만료되었습니다"))

@@ -28,6 +28,7 @@ sealed interface VerifyResult {
     data object InvalidCode : VerifyResult
     data object NotFound : VerifyResult
     data object TooManyAttempts : VerifyResult
+    data object Forbidden : VerifyResult
 }
 
 /**
@@ -127,7 +128,12 @@ class AccountLinkService {
     /**
      * 마인크래프트 인게임에서 입력한 인증 코드를 검증하고 ACTIVE 상태로 전환함.
      */
-    fun verifyCode(tenantId: String, minecraftUuid: UUID, code: String): VerifyResult = transaction {
+    fun verifyCode(
+        tenantId: String,
+        minecraftUuid: UUID,
+        code: String,
+        expectedDiscordUserId: String? = null
+    ): VerifyResult = transaction {
         val link = AccountLinks
             .selectAll()
             .where {
@@ -136,6 +142,10 @@ class AccountLinkService {
                         (AccountLinks.status eq "PENDING")
             }
             .singleOrNull() ?: return@transaction VerifyResult.NotFound
+
+        if (expectedDiscordUserId != null && link[AccountLinks.discordUserId] != expectedDiscordUserId) {
+            return@transaction VerifyResult.Forbidden
+        }
 
         val linkId = link[AccountLinks.id]
         val failedAttempts = link[AccountLinks.failedAttempts]

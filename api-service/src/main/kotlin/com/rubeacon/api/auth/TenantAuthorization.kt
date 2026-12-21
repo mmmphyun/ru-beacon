@@ -37,6 +37,9 @@ object AuthConfig {
 
     val platformAdminSecret: String
         get() = System.getenv("PLATFORM_ADMIN_SECRET") ?: System.getProperty("PLATFORM_ADMIN_SECRET") ?: ""
+
+    val internalServiceSecret: String
+        get() = System.getenv("INTERNAL_SERVICE_SECRET") ?: System.getProperty("INTERNAL_SERVICE_SECRET") ?: ""
 }
 
 /**

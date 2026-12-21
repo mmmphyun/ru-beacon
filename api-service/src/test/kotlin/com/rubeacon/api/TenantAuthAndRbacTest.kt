@@ -16,6 +16,7 @@ import com.rubeacon.api.db.MinecraftInstances
 import com.rubeacon.api.db.MinecraftNetworks
 import com.rubeacon.api.db.Tenants
 import com.rubeacon.api.routes.IssueInstanceTokenRequest
+import com.rubeacon.api.routes.OnboardingRequest
 import io.ktor.client.plugins.cookies.HttpCookies
 import io.ktor.client.request.get
 import io.ktor.client.request.post
@@ -341,5 +342,58 @@ class TenantAuthAndRbacTest : BaseIntegrationTest() {
         } finally {
             mockServer.stop(0)
         }
+    }
+
+    @Test
+    fun `온보딩 덮어쓰기 탈취 시도는 403 Forbidden이고 타 테넌트 길드 중복은 409 Conflict로 차단되어야 한다`() = testApplication {
+        val oauthService = DiscordOAuthService(jedis)
+        val attackerUser = "user_attacker_guild"
+        val attackerGuild = "guild_attacker_999"
+        jedis.setex("rubeacon:discord:user:$attackerUser:guilds", 300, Json.encodeToString(listOf(
+            DiscordGuildInfo(id = attackerGuild, name = "공격자 서버", isOwner = true)
+        )))
+
+        application {
+            module(database = database, jedis = jedis, oauthService = oauthService)
+        }
+
+        val client = createClient { install(HttpCookies) }
+        System.setProperty("DEV_MOCK_AUTH", "true")
+        client.post("/api/v1/auth/dev-mock-login") {
+            contentType(ContentType.Application.Json)
+            setBody(Json.encodeToString(DevMockLoginRequest(discordUserId = attackerUser, username = "Attacker")))
+        }
+        System.setProperty("DEV_MOCK_AUTH", "false")
+
+        val hijackRes = client.post("/api/v1/tenants/onboarding") {
+            contentType(ContentType.Application.Json)
+            setBody(Json.encodeToString(OnboardingRequest(
+                tenantId = tenantA,
+                name = "탈취 시도",
+                discordGuildId = attackerGuild
+            )))
+        }
+        assertEquals(HttpStatusCode.Forbidden, hijackRes.status)
+
+        val dupGuildRes = client.post("/api/v1/tenants/onboarding") {
+            contentType(ContentType.Application.Json)
+            setBody(Json.encodeToString(OnboardingRequest(
+                tenantId = "tenant_new_dup",
+                name = "길드 중복",
+                discordGuildId = guildA
+            )))
+        }
+        assertEquals(HttpStatusCode.Conflict, dupGuildRes.status)
+
+        val badModeRes = client.post("/api/v1/tenants/onboarding") {
+            contentType(ContentType.Application.Json)
+            setBody(Json.encodeToString(OnboardingRequest(
+                tenantId = "tenant_bad_mode",
+                name = "잘못된 모드",
+                discordGuildId = attackerGuild,
+                policyMode = "INVALID"
+            )))
+        }
+        assertEquals(HttpStatusCode.BadRequest, badModeRes.status)
     }
 }
