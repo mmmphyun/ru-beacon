@@ -167,20 +167,21 @@ class SessionRegistry {
                                 scope.launch {
                                     try {
                                         val chatMsg = RuBeaconJson.default.decodeFromString<ChatRelayBroadcastMessage>(message)
-                                        if (chatMsg.payload.direction != "DISCORD_TO_MC") return@launch
-                                        val frame = WebSocketFrame.chatRelay(
-                                            payload = chatMsg.payload,
-                                            traceId = "chat_${System.currentTimeMillis()}"
-                                        )
-                                        val targetInstance = chatMsg.instanceId
-                                        if (!targetInstance.isNullOrBlank()) {
-                                            if (hasSessionForTenant(targetInstance, chatMsg.tenantId)) {
-                                                send(targetInstance, frame)
-                                            }
-                                        } else {
-                                            for ((id, tId) in instanceTenants) {
-                                                if (tId == chatMsg.tenantId) {
-                                                    send(id, frame)
+                                        if (chatMsg.payload.direction == "DISCORD_TO_MC") {
+                                            val frame = WebSocketFrame.chatRelay(
+                                                payload = chatMsg.payload,
+                                                traceId = "chat_${System.currentTimeMillis()}"
+                                            )
+                                            val targetInstance = chatMsg.instanceId
+                                            if (!targetInstance.isNullOrBlank()) {
+                                                if (hasSessionForTenant(targetInstance, chatMsg.tenantId)) {
+                                                    send(targetInstance, frame)
+                                                }
+                                            } else {
+                                                for ((id, tId) in instanceTenants) {
+                                                    if (tId == chatMsg.tenantId) {
+                                                        send(id, frame)
+                                                    }
                                                 }
                                             }
                                         }

@@ -52,6 +52,7 @@ class WorkflowRoutesTest : BaseIntegrationTest() {
 
     @BeforeEach
     fun clearData() {
+        jedis.del("ratelimit:ip:localhost")
         transaction(database) {
             WorkflowVersions.deleteAll()
             Workflows.deleteAll()
@@ -488,7 +489,7 @@ class WorkflowRoutesTest : BaseIntegrationTest() {
     @Test
     fun `무료 티어 활성 워크플로우 10개 한도 초과 시 11번째 배포는 409 WORKFLOW_QUOTA_EXCEEDED를 반환해야 한다`() = testApplication {
         application {
-            module(database = database, jedis = jedis)
+            module(database = database, jedis = jedis, ipRateLimitCapacity = 100L)
         }
         val client = createClient {}
         val validDag = """{"version":1,"trigger":{"id":"t1","event_type":"minecraft.player.level_up"},"nodes":[]}"""
