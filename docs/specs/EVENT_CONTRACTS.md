@@ -1,25 +1,24 @@
-# Ru-Beacon 이벤트 계약
+# Ru-Beacon 이벤트 계약 (v0.2.0 SSOT)
 
 ## 1. 목적
 
-Ru-Beacon 서비스와 전용 Minecraft 모듈 사이의 이벤트 형식·전달 보장·중복 처리 기준을 정의한다. 이벤트별 상세 기능은 [PRODUCT_REQUIREMENTS.md](./PRODUCT_REQUIREMENTS.md), 서비스 구조는 [REENGINEERING_ARCHITECTURE_BLUEPRINT.md](./REENGINEERING_ARCHITECTURE_BLUEPRINT.md)를 따른다.
+Ru-Beacon 중앙 서비스(`api-service`, `bot-service`, `workflow-worker`)와 전용 Minecraft 플러그인 사이의 이벤트 형식, 전달 보장, 중복 방지·쿨타임·스로틀링 및 Redis/WSS 전송 계약을 정의한다. 기능 범위는 [`PRODUCT_REQUIREMENTS.md`](../product/PRODUCT_REQUIREMENTS.md), 엔진 실행 규격은 [`WORKFLOW_ENGINE_SPEC.md`](./WORKFLOW_ENGINE_SPEC.md)를 따른다.
 
 ## 2. 식별자 모델
 
 ```text
-Tenant/Workspace
-└── Minecraft Network
-    ├── Proxy Instance
-    └── Backend Instance
+Tenant/Workspace (tenant_id)
+├── Discord Guild (discord_guild_id -> tenant_id 매핑)
+└── Minecraft Network (minecraft_network_id)
+    └── Backend Instance (source_instance_id)
 ```
 
-- `tenant_id`: Discord Community와 Minecraft Network를 묶는 관리 범위
-- `minecraft_network_id`: 하나의 Proxy와 Backend 집합
-- `source_instance_id`: 이벤트를 발생시킨 Proxy·Backend·서비스 인스턴스
-- `event_id`: producer가 발급하는 이벤트 고유 ID
-- `correlation_id`: 하나의 사용자 동작 또는 Workflow 실행 추적
-- `causation_id`: 현재 이벤트를 만든 상위 이벤트·노드 실행
-- `idempotency_key`: 부작용 중복 실행 방지
+- `tenant_id`: Discord Community와 Minecraft Network를 묶는 격리 경계. **모든 스트림 소비·워크플로우 매칭은 `discord_guild_id`가 아닌 정규 `tenant_id`를 사용한다.**
+- `bot-service`는 Discord 인터랙션 수신 시 Redis 캐시 및 DB/API를 통해 `guild_id -> tenant_id`를 먼저 해석한 뒤 이벤트 봉투에 주입한다.
+- `event_id`: Producer가 발급하는 이벤트 고유 ID
+- `correlation_id`: 단일 사용자 동작 또는 워크플로우 실행 추적 ID
+- `causation_id`: 현재 이벤트를 유발한 상위 이벤트/노드 ID
+- `idempotency_key`: 부작용 중복 실행 방지 키
 
 ## 3. 공통 이벤트 봉투
 
@@ -33,11 +32,11 @@ Tenant/Workspace
   "source_instance_id": "backend-survival-01",
   "tenant_id": "tenant_01J...",
   "minecraft_network_id": "network_01J...",
-  "occurred_at": "2026-08-21T00:00:00Z",
-  "received_at": "2026-08-21T00:00:01Z",
+  "occurred_at": "2026-12-21T00:00:00Z",
+  "received_at": "2026-12-21T00:00:01Z",
   "correlation_id": "corr_01J...",
   "causation_id": null,
-  "idempotency_key": "tenant:workflow:event:subject",
+  "idempotency_key": "mc:lvl:uuid:30",
   "actor": {
     "type": "minecraft_player",
     "id": "minecraft-uuid"
@@ -58,154 +57,146 @@ Tenant/Workspace
 | `event_id` | 예 | Producer가 발급하는 전역 고유값 |
 | `event_type` | 예 | `source.subject.action` 형태의 안정적인 이름 |
 | `source` | 예 | `minecraft`, `discord`, `system`, `external` |
-| `source_instance_id` | 예 | 발생 인스턴스. 논리 이벤트는 system ID 사용 |
-| `tenant_id` | 예 | 모든 이벤트는 Tenant 경계를 가져야 함 |
+| `source_instance_id` | 예 | 발생 인스턴스 ID. 논리 이벤트는 서비스 ID 사용 |
+| `tenant_id` | 예 | 모든 이벤트는 정규 Tenant 경계를 가져야 함 |
 | `minecraft_network_id` | 조건부 | Minecraft 관련 이벤트는 필수 |
-| `occurred_at` | 예 | 원천 발생 시각, UTC 저장 |
-| `received_at` | 예 | Ru-Beacon 수신 시각, UTC 저장 |
-| `correlation_id` | 예 | 실행 추적용. 없으면 ingress에서 생성 |
+| `occurred_at` | 예 | 원천 발생 시각, UTC ISO-8601 |
+| `received_at` | 예 | 중앙 수신 시각, UTC ISO-8601 |
+| `correlation_id` | 예 | 실행 추적용. 없으면 Ingress에서 생성 |
 | `causation_id` | 조건부 | 파생 이벤트가 아니면 null |
 | `idempotency_key` | 예 | 부작용 실행 전에 중복 확인 |
-| `actor` | 아니오 | 시스템 이벤트는 null 가능 |
-| `subject` | 아니오 | 대상 없는 전역 이벤트는 null 가능 |
+| `actor` / `subject` | 아니오 | 시스템 이벤트는 null 가능 |
 | `schema_version` | 예 | payload 계약 버전 |
 | `payload` | 예 | 이벤트별 데이터. 봉투 필드와 중복 금지 |
 
-필드의 의미나 타입을 깨는 변경은 새 `schema_version`으로 처리한다. 호환 가능한 필드 추가는 기존 버전 소비자가 무시할 수 있어야 한다.
+호환 가능한 필드 추가는 `schema_version`을 유지하며, 의미·타입을 깨는 변경은 새 버전을 사용한다.
 
-## 4. 표준 이벤트 카탈로그
+## 4. 표준 이벤트 카탈로그 (v0.2.0)
 
 ### 4.1 Minecraft 이벤트
 
 | 이벤트 | 주요 payload |
 |---|---|
-| `minecraft.player.level_up` | UUID, 닉네임, 이전 레벨, 현재 레벨 |
-| `minecraft.player.achievement` | UUID, 닉네임, 업적 ID, 표시명 |
-| `minecraft.command.executed` | UUID, 닉네임, 명령어 식별자, 인자, 결과 |
-| `minecraft.player.joined` | UUID, 닉네임, Backend ID |
-| `minecraft.player.left` | UUID, 닉네임, Backend ID |
-| `minecraft.player.backend_changed` | UUID, 이전 Backend, 새 Backend |
-| `minecraft.instance.heartbeat` | 인스턴스 타입, 모듈 버전, 상태, 플레이어 수 |
-| `minecraft.command.result` | 요청 ID, 대상, 성공 여부, 결과 요약 |
-| `minecraft.verification.completed` | 인증 코드 ID, UUID, 닉네임, 결과 |
+| `minecraft.player.level_up` | `playerUuid`, `playerName`, `oldLevel`, `newLevel` |
+| `minecraft.player.advancement_done` | `playerUuid`, `playerName`, `advancementId` |
+| `minecraft.block.break` | `playerUuid`, `playerName`, `blockType`, `world`, `x`, `y`, `z` |
+| `minecraft.entity.kill` | `playerUuid`, `playerName`, `entityType`, `entityName`, `world` |
+| `minecraft.player.joined` | `playerUuid`, `playerName`, `world` (관리자 2FA Monitor 알림 트리거 포함) |
+| `minecraft.player.left` | `playerUuid`, `playerName`, `world` |
+| `minecraft.player.death` | `playerUuid`, `playerName`, `deathCause`, `world` |
+| `minecraft.chat.sent` | `playerUuid`, `playerName`, `message` (양방향 채팅 릴레이 — Pub/Sub 우선) |
+| `minecraft.command.result` | `requestId`, `success`, `output` |
 
 ### 4.2 Discord 이벤트
 
 | 이벤트 | 주요 payload |
 |---|---|
-| `discord.button.clicked` | 사용자 ID, 메시지 ID, custom ID, 값 |
-| `discord.modal.submitted` | 사용자 ID, 모달 ID, 입력값 |
-| `discord.command.executed` | 사용자 ID, 명령어, 인자 |
-| `discord.message.received` | 사용자 ID, 채널 ID, 메시지, 정제 결과 |
-| `discord.poll.interacted` | 사용자 ID, 메시지 ID, 선택값 |
-| `discord.guild.member_left` | 사용자 ID, Tenant ID |
-| `discord.interaction.response` | interaction ID, 결과, ephemeral 여부 |
+| `discord.button.clicked` | `user_id`, `custom_id`, `message_id`, `interaction_id` |
+| `discord.modal.submitted` | `user_id`, `custom_id`, `inputs` (필드별 맵 → `{Modal_*}` 바인딩), `interaction_id` |
+| `discord.command.executed` | `user_id`, `command`, `options`, `interaction_id` (`/verify`, `/attend` 포함) |
+| `discord.chat.sent` | `user_id`, `username`, `channel_id`, `message` (양방향 채팅 릴레이 — `@everyone`/`@here` 이스케이프) |
 
 ### 4.3 시스템 이벤트
 
 | 이벤트 | 주요 payload |
 |---|---|
-| `system.attendance.reset` | Tenant ID, 시간대, 보상일, 수량 |
-| `system.workflow.activated` | Workflow ID, version |
-| `system.external.received` | 외부 source, 원본 event type, payload reference |
-| `system.discord.connection_changed` | 상태, 오류 코드, 시각 |
-| `system.minecraft.connection_changed` | Instance ID, 상태, 오류 코드 |
-| `system.workflow.execution_failed` | Workflow ID, node ID, 원인 |
+| `system.workflow.activated` | `workflow_id`, `version` |
+| `system.workflow.execution_failed` | `workflow_id`, `node_id`, `reason` |
+| `system.discord.connection_changed` | `status`, `error_code`, `at` |
+| `system.minecraft.connection_changed` | `instance_id`, `status`, `error_code` |
 
 ## 5. 전달 보장
 
 | 이벤트 종류 | 유실 | 중복 | 순서 | 처리 방식 |
 |---|---:|---:|---:|---|
-| 채팅·상태 지표 | 허용 | 허용 | 불필요 | Pub/Sub 또는 최신값 상태 |
-| 인증·보상·관리자 명령 | 불허 | 가능 | 필요한 범위 | Streams/명령 큐 + 멱등성 |
-| Sandbox 이벤트 | 장애 시 유실 | 가능 | Workflow 기준 | 자동 재시도 없음, 실패 기록 |
-| heartbeat·presence | 허용 | 허용 | 최신값 우선 | Redis TTL 상태 |
+| 채팅·하트비트 | 허용 | 허용 | 최신값 우선 | Redis Pub/Sub / TTL |
+| 인증·보상·명령·워크플로우 | 불허 | 가능 | 필요한 범위 | Redis Streams + 멱등성 |
+| Sandbox 워크플로우 실패 | DLQ 격리 | 가능 | Workflow 기준 | 최대 3회 재시도 후 DLQ |
 
-자동 재시도는 기본적으로 사용하지 않는다. 실패는 실행 로그·감사 로그·실패 저장소에 남긴다.
+## 6. 중복 방지 · 쿨타임 · 3단 도배 방어
 
-## 6. 중복 방지와 쿨타임
+중복 방지, 쿨타임, 채널 스로틀링은 서로 다른 계층으로 분리한다.
 
-중복 방지와 쿨타임은 별도 정책이다.
-
-- 이벤트 ID가 있는 전역 이벤트: `event_id` 기준 24시간 중복 방지 TTL
-- 이벤트 ID가 없는 전역 이벤트: source·type·payload fingerprint 기준 10초 중복 방지 TTL
-- 사용자 이벤트: `tenant_id + workflow_id + event_id + subject_id` 기준
-- 쿨타임 기본값: 0초
-- 쿨타임 범위: Workflow·Trigger·Tenant 또는 사용자 scope 설정
-
-쿨타임은 서로 다른 정상 이벤트를 제한할 수 있으므로 중복 방지의 대체 수단으로 사용하지 않는다.
+- **중복 방지**:
+  - 이벤트: `idemp:event:{idempotency_key}` 24시간 TTL (`SET NX EX`).
+  - Discord 아웃바운드 액션: **`idemp:discord:action:{correlation_id}:{node_id}`** 24시간 TTL (동일 워크플로우 내 다중 메시지 노드가 서로 드롭되지 않도록 `node_id`를 포함한다).
+- **3단 도배 방어 (체험 서버 및 실유저 공용)**:
+  1. **조건 필터**: 워크플로우 `CONDITION_BRANCH`로 관심 블록/몹/버튼만 통과시킨다.
+  2. **워크플로우/플레이어 쿨타임**: `workflow-worker`가 `cooldown_seconds > 0`일 때 Redis `SET NX EX` 키(`cooldown:{tenant_id}:{workflow_id}:{actor_id}`)로 재실행을 억제한다.
+  3. **채널 스로틀링 및 429 백오프**: `bot-service`가 채널당 **5초당 4건** 상한으로 초과분을 요약 병합하고, Discord HTTP 429 응답 시 즉시 XACK 폐기하지 않고 `Retry-After` 기반 백오프 재시도를 수행한다.
 
 ## 7. 명령 요청과 결과
 
-Minecraft 명령은 이벤트와 구분되는 요청·결과 흐름으로 처리한다.
-
 ```text
-Workflow Worker / API Service
-→ Redis Streams: stream:commands:request
-→ API Service (WSS Ingress)
-→ WebSocket Frame (COMMAND_REQUEST)
-→ 대상 Backend Plugin (Paper / Velocity)
-→ BukkitScheduler 메인 틱 동기 실행
-→ WebSocket Frame (COMMAND_RESPONSE)
+Workflow Worker
+→ Redis Streams: stream:commands:request (MAXLEN ~ 10000)
+→ API Service (api-ingress-group)
+  - 로컬 세션 보유 및 tenant_id 일치 시 즉시 WSS 전송
+  - 미보유 또는 "all" 시 pubsub:commands:broadcast 발행
+→ 대상 Backend Plugin (Paper 1.20.1 - 26.x)
+  - 로컬 위험 명령어 불변 하드 차단 + allowlist/extra-blocklist 검사
+  - BukkitScheduler 메인 틱 동기 실행
+→ WebSocket Frame (COMMAND_RES)
 → API Service
 → Redis Streams: stream:commands:result
-→ Workflow Worker (결과 처리 및 감사 로그 기록)
 ```
 
-- 플레이어 명령: 플레이어가 있는 Backend Instance의 WebSocket 세션으로 전달
-- 네트워크 공지: 등록된 Backend Instance 전체 세션으로 브로드캐스트
-- `request_id`는 멱등성 키와 감사 로그 연결에 사용
-- Plugin은 DB 및 Redis에 직접 접근하지 않고 오직 WSS로만 소통
-- 명령 결과가 10초 이내에 회신되지 않으면 타임아웃 실패 처리
+- `targetInstance != null`인 명령은 해당 인스턴스 세션을 보유한 단일 API Pod만 전송한다(타 세션으로 오 브로드캐스트 금지).
+- Plugin은 DB·Redis에 직접 접근하지 않고 WSS로만 통신한다.
 
 ## 8. 출석 보상 이벤트 계약
 
-출석 보상은 수량 예약과 지급 결과를 분리한다.
-
 ```text
-discord.attendance.clicked
-→ eligibility.checked
-→ reward.reserved
+discord.button.clicked / discord.command.executed (/attend)
+→ account_links 실연동 UUID·닉네임 역조회 (미연동 시 거부)
+→ Redis Lua 원자 예약 (SISMEMBER/SCARD/SADD, TTL 48h)
+→ PostgreSQL attendance_quotas / reward_reservations 저장 (실패 시 트랜잭션 외부에서 Redis SREM 보상 롤백)
 → minecraft.command.request (via WSS)
-→ minecraft.command.result (via WSS)
 → reward.committed | reward.released
+→ Ephemeral 결과 응답
 ```
-
-- 중복 키: Tenant + 보상일 + Minecraft UUID
-- 보상 예약은 원자적으로 수행
-- 명령 성공 시 commit
-- 실패·타임아웃 시 release
-- 성공·실패 결과는 Ephemeral 응답과 감사 로그에 반영
 
 ## 9. 전송 계층 매핑 및 키 네임스페이스
 
 ### 9.1 내부 Redis 네임스페이스
-- Redis Streams (영속/신뢰성, `MAXLEN ~ 10000`):
-  - `stream:events:{tenant_id}`: Discord/Minecraft 비즈니스 이벤트 (Consumer Group: `worker-group`)
-  - `stream:commands:request`: Minecraft 명령 실행 요청 (Consumer Group: `api-ingress-group`)
-  - `stream:commands:result`: Minecraft 명령 실행 결과 (Consumer Group: `worker-group`)
-  - `stream:discord:actions`: Discord 메시지/역할/채널 변경 요청 (Consumer Group: `bot-group`)
-- Redis Pub/Sub (유실 허용 실시간):
-  - `pubsub:chat:{tenant_id}`: 양방향 채팅 릴레이
-  - `pubsub:heartbeat`: 모듈/서비스 생존 핑
+
+- **Redis Streams (영속/신뢰성)**:
+  - **`stream:events:all`** (`MAXLEN ~ 50000`, Consumer Group: `worker-group`): 모든 테넌트의 정규 이벤트를 단일 공유 스트림에 적재하고 `EventEnvelope.tenant_id`로 논리 격리한다. KEDA `ScaledObject`는 이 스트림의 **`lagCount: "50"`**을 감시해 워커를 `2 - 6`대로 탄력 확장한다.
+  - `stream:events:dlq` (`MAXLEN ~ 10000`): Poison Pill 및 `maxDeliveries` 초과 이벤트 격리.
+  - `stream:commands:request` (`MAXLEN ~ 10000`, Consumer Group: `api-ingress-group`): Minecraft 명령 실행 요청.
+  - `stream:commands:result` (`MAXLEN ~ 10000`, Consumer Group: `worker-group`): Minecraft 명령 실행 결과.
+  - `stream:discord:actions` (`MAXLEN ~ 10000`, Consumer Group: `bot-group`): Discord 메시지·Rich Embed·버튼 패널·역할 부여 요청.
+- **Redis Pub/Sub (실시간 전파/유실 허용)**:
+  - `pubsub:chat:relay`: MC ↔ Discord 양방향 채팅 릴레이.
+  - `pubsub:commands:broadcast`: 다중 API Pod 간 명령 라우팅.
+  - `pubsub:discord:delivered`: Discord REST ACK(Rich Embed 색상·제목·필드·`messageId`·`channelName`·실측 `rttMs` 포함) 역전송.
+  - `pubsub:workflow:invalidate`: 워크플로우 배포·수정·토글·삭제 시 모든 `workflow-worker` Caffeine 캐시 즉시 무효화.
+- **Redis Key / TTL (OOM 방어 `maxmemory 384mb`, `volatile-lru`)**:
+  - `presence:instance:{instance_id}`: TTL 60초 하트비트.
+  - `quota:{tenant_id}:{date}:players`: 일일 출석 선착순 Set, TTL 48시간.
+  - `quota:events:{tenant_id}:{yyyy-MM-dd}`: 무료 티어 일일 이벤트 카운터(상한 5,000건), TTL 26시간.
+  - `cooldown:{tenant_id}:{workflow_id}:{actor_id}`: 플레이어별 워크플로우 쿨타임.
+  - `ratelimit:*`: Lua 토큰 버킷(테넌트/유저/IP/WSS 프레임 20/s).
 
 ### 9.2 외부 WebSocket 프레임 구조
-외부 Minecraft Plugin과 중앙 API Service 간의 WSS 통신은 JSON 텍스트 프레임을 사용한다.
+
+`wss://api.<도메인>/ws/minecraft/v1` (SHA-256 토큰 핸드셰이크, 실패 시 Close `4003`, `maxFrameSize = 256KB`, 테넌트당 **20 frames/s** 레이트 리밋, 일일 **5,000 이벤트** 하드 쿼터).
 
 ```json
 {
-  "op": "EVENT | COMMAND_REQ | COMMAND_RES | PING | PONG",
+  "op": "EVENT | COMMAND_REQ | COMMAND_RES | DISCORD_DELIVERED | CHAT_RELAY | PING | PONG",
   "trace_id": "trc_01J...",
   "timestamp": 1757318838000,
   "payload": {}
 }
 ```
 
+- `DISCORD_DELIVERED` 페이로드는 `eventId`, `eventType`, `playerName`, `messageId`, `channelName`, `occurredAt`, `confirmedAt`, `rttMs`, `summary`, `embedTitle`, `embedColor`, `embedFields`를 포함해 인게임 3x2 지도 월과 실제 Discord Rich Embed를 1:1 스타일로 동기화한다.
+
 ## 10. 이벤트 계약 변경 규칙
 
-- 기존 필드 의미 변경 금지
-- 호환 필드 추가는 schema version 유지 가능
-- 필드 삭제·타입 변경·필수성 변경은 새 버전
-- Producer와 Consumer 계약 테스트 필수
-- 변경 이유와 영향은 `DECISION_LOG.md`에 기록
-
+- 기존 필드 의미 변경 금지.
+- 호환 필드 추가는 `schema_version` 유지 가능.
+- 필드 삭제·타입 변경·필수성 변경은 새 버전으로 분리.
+- Producer와 Consumer 계약 테스트 필수.
+- 변경 이유와 영향은 [`DECISION_LOG.md`](../DECISION_LOG.md)에 기록한다.

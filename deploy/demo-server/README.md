@@ -1,117 +1,83 @@
-# Ru-Beacon 마인크래프트 데모 서버 번들 (deploy/demo-server)
+# Ru-Beacon 라이브 체험 서버 번들 (`deploy/demo-server`)
 
 ## 1. 개요
-본 디렉터리는 Ru-Beacon 백엔드 클러스터와 분리된 독립 호스팅 환경(저가 VPS, Pterodactyl 웹 패널, 로컬 머신 등)에서 **도커 없이 즉시 구동 가능한 순수 Paper 1.20.4 쇼케이스 서버 번들**입니다.
 
-- **서버 엔진**: PaperMC 1.20.4 (Build 499, Java 21)
-- **클라이언트 접속 허용**: 1.20.4 - 1.21.x (ViaVersion 탑재로 최신 클라이언트 접속 100% 보장)
-- **네트워크 통신**: OCI 클러스터로 단방향 아웃바운드 WSS 연결 (`wss://api.rubeacon.com/ws/minecraft/v1`)
-- **인과적 디스코드 렌더러**: 디스코드 실제 전송 완료(ACK) 데이터를 Graphics2D로 인게임 지도 액자에 128x128 픽셀로 실시간 투영
+본 디렉터리는 OCI Always Free 2-Node K3s 백엔드 클러스터와 **CPU·IP가 100% 물리 분리된 외부 저가 VPS**(또는 개발 중 로컬 머신)에서 독립 구동하는 PaperMC 라이브 체험 서버 번들이다.
+
+- **호스팅 토폴로지**: 외부 VPS 독립 운영 (백엔드 클러스터 노이즈 간섭 차단 및 실제 공용 WAN → `wss://api.<도메인>/ws/minecraft/v1` 실증)
+- **플러그인 호환성**: Java 17 바이트코드 · `api-version: '1.20'` · Zero-NMS 단일 JAR (`ru-beacon-plugin.jar`) → **Paper 1.20.1 - 1.21.x - 26.x** 지원 (Paper 26.x는 서버 런타임 Java 25 필요)
+- **인과적 디스코드 렌더러**: 실제 Discord REST API 전송 완료 ACK(Rich Embed 좌측 색상 바·제목·필드·메시지 ID·실측 RTT)를 인게임 3x2 지도 액자 월에 1:1 스타일로 투영하고 `wall-state.yml`로 재시작 시 자동 복원한다.
+
+> **보안 원칙**: Git 저장소에 실제 인스턴스 토큰이나 실서버 도메인·공용 IP를 커밋하지 않는다. 반드시 `config.yml.example`을 복사해 환경변수 또는 VPS 로컬 시크릿으로 주입한다.
 
 ---
 
-## 2. 빠른 시작 (Quick Start)
+## 2. 다수 체험자 3단 도배 방어
 
-### 2.1 원클릭 셋업 스크립트 실행
-서버 구동에 필요한 Paper 1.20.4 코어 및 ViaVersion 플러그인을 자동으로 다운로드하고 빌드된 `ru-beacon-plugin.jar`를 복사합니다.
+공용 체험 채널과 Discord API를 보호하기 위해 다음 3단 방어를 기본 적용한다.
 
-- **Windows**:
-  ```powershell
-  .\setup.bat
-  ```
-- **Linux / macOS**:
+1. **조건 필터**: 흙·돌 등 일반 블록을 제외하고 지정 이벤트(예: 다이아몬드 원석 채굴, 특정 몬스터 처치, 버튼 클릭)만 알림 트리거로 통과시킨다.
+2. **플레이어 쿨타임**: `workflow-worker`가 워크플로우 `cooldown_seconds`(체험 서버 기본 5초) 기준 Redis `SET NX EX`로 동일 플레이어의 연속 격발을 억제한다.
+3. **봇 채널 스로틀링 및 429 백오프**: `bot-service`가 채널당 5초당 4건 초과분을 요약 병합하고, Discord HTTP 429 응답 시 `Retry-After` 기반 백오프 재시도를 수행한다.
+
+---
+
+## 3. 빠른 시작 (Quick Start)
+
+### 3.1 번들 셋업
+
+- **Windows (로컬 테스트)**: `.\setup.bat`
+- **Linux (외부 VPS 권장)**:
   ```bash
   chmod +x setup.sh run.sh
   ./setup.sh
   ```
 
-### 2.2 플러그인 설정 (`plugins/RuBeaconPlugin/config.yml`)
-> **알림**: OCI 운영 백엔드와 연결되는 인증 설정이 이미 주입되어 있습니다. 별도 수정 없이 구동 가능합니다.
+### 3.2 플러그인 설정 (`plugins/RuBeaconPlugin/config.yml`)
+
+평탄 키 구조만 사용한다. 실제 값은 환경변수 또는 VPS 로컬 파일로 주입한다(Git 커밋 금지).
 
 ```yaml
-server-url: "wss://api.rubeacon.com/ws/minecraft/v1"
-tenant-id: "tenant_demo"
-network-id: "net_demo_01"
-instance-id: "paper_demo_01"
-instance-token: "demo-secret-token-2026"
+server-url: "wss://api.<도메인>/ws/minecraft/v1"
+tenant-id: "<DEMO_TENANT_ID>"
+network-id: "<DEMO_NETWORK_ID>"
+instance-id: "<DEMO_INSTANCE_ID>"
+instance-token: "<ENV_OR_SECRET_TOKEN>"
 ping-interval-ms: 10000
 reconnect-initial-delay-ms: 1000
 reconnect-max-delay-ms: 10000
 enabled: true
 ```
 
-### 2.3 서버 구동
-Aikar의 최적화 JVM 플래그가 적용된 스크립트로 구동합니다:
-- **Windows**: `.\run.bat`
-- **Linux**: `./run.sh`
+### 3.3 서버 구동 및 운영
+
+- **로컬 구동**: Windows `.\run.bat` / Linux `./run.sh`
+- **외부 VPS 상시 운영**: `systemd` 서비스 또는 Docker Compose `restart: unless-stopped`로 감싸고, GitHub Releases의 최신 `ru-beacon-plugin.jar`를 내려받아 갱신한 뒤 `/rubeacon reload` 또는 재시작으로 반영한다.
 
 ---
 
-## 3. 라이브 쇼케이스 인터랙션 시나리오
+## 4. 인게임 및 Discord 체험 시나리오
 
-1. **다중 버전 접속 검증**:
-   - 마인크래프트 바닐라 1.20.4 클라이언트 및 최신 1.21.x 클라이언트로 각각 접속하여 접속 성공 확인.
-2. **디스코드 라이브 피드 지도 획득**:
-   - 관리자 명령 `/rubeacon map` 실행 -> `디스코드 라이브 피드 지도` 아이템 획득.
-   - 벽면 아이템 액자(Item Frame)에 지도를 장착 -> "Discord Live Feed" 대기 카드 확인.
-3. **자유 탐색형 이벤트 격발**:
-   - **광석 채굴**: 다이아몬드/원석 1회 채굴 -> 디스코드 알림 채널에 실시간 메시지 발생 -> 벽면 지도 카드가 실제 디스코드 메시지 ID 및 실측 RTT(ms)로 즉시 갱신.
-   - **몬스터 사냥**: 몬스터 1마리 처치 -> 디스코드 알림 발생 -> 지도 카드 갱신.
-   - **출석/보상 수령**: `/attend` 명령어 실행 -> 2-Tier Admission Control 통과 및 디스코드 확정 피드백.
-4. **인프라 무결성 진단**:
-   - `/rubeacon status` 실행 -> 메인 스레드 틱 영향도 0ms 및 WSS 소켓 정상 상태 확인.
+### 지원 명령어
+
+- **인게임 (현재 구현 완료)**: `/rubeacon status`, `/rubeacon map`, `/rubeacon wall [가로] [세로]`
+- **인게임 (Phase 3.1 추가 예정)**: `/rubeacon reload`, `/rubeacon verify <code>`
+- **Discord (현재 구현 완료)**: `/verify code:<code>`, `/attend`, 체험 채널 버튼/모달 패널 (모달 팝업·API 실연동은 Phase 2.3에서 완성)
+
+### 체험 흐름
+
+1. **다중 버전 접속**: Paper 최신 서버 + ViaVersion/ViaBackwards 환경에서 다양한 클라이언트로 접속한다.
+2. **3x2 디스코드 월 확인**: `/rubeacon wall 3 2`로 벽면 `GlowItemFrame` 월을 배치한다. 서버 재시작 후에도 `wall-state.yml`로 자동 복원된다.
+3. **실시간 양방향 체험**:
+   - 다이아몬드 채굴·특정 몹 처치·레벨업 → Discord 지정 채널에 Rich Embed 도착 → 인게임 3x2 월이 동일 색상·제목·필드·실측 RTT로 갱신된다.
+   - Discord `/attend` 또는 출석 버튼 클릭 → 연동 계정 확인 및 선착순 보상 처리 → 인게임 아이템 지급 및 Ephemeral 결과 응답을 확인한다.
+4. **상태·보안 확인**: `/rubeacon status`로 WSS 온라인 상태와 아웃바운드 큐 상태를 점검하고, 로컬 위험 명령어(`op`, `stop` 등) 차단 동작을 확인한다.
 
 ---
 
-## 4. 타 머신 실행 인수인계 가이드 (Remote / Secondary Machine Handover)
+## 5. Phase 3 - Phase 5 체크리스트
 
-현재 개발 머신이 아닌 다른 PC 또는 외부 호스팅 머신에서 데모 서버를 단독 구동할 때의 작업 절차입니다.
-
-### 4.1 백엔드 인프라 준비 상태 (현재 완료됨)
-* **K3s 클러스터 게이트웨이**: `wss://api.rubeacon.com/ws/minecraft/v1` (인바운드 준비 완료)
-* **디스코드 봇**: `RuBea#9564` (정상 가동 중, 슬래시 커맨드 `/verify`, `/attend` 등록 완료)
-* **PostgreSQL DB 테넌트/규칙**:
-  * `tenants`: `tenant_demo`
-  * `minecraft_instances`: `paper_demo_01` (인증 토큰: `demo-secret-token-2026`)
-  * `workflows`: `wf_block_break` (블록 파괴 알림), `wf_entity_kill` (몹 처치 알림) 활성화 완료
-
-### 4.2 타 머신 이동 방법 (택 1)
-
-#### 방법 A. 번들 디렉토리 압축 이동 (권장 - Gradle 불필요)
-1. 현재 작업 머신의 `deploy/demo-server` 폴더와 `minecraft-plugin/build/libs/ru-beacon-plugin.jar` 파일을 함께 복사합니다.
-   * `deploy/demo-server/plugins/ru-beacon-plugin.jar` 경로에 배치합니다.
-2. `deploy/demo-server` 폴더 전체를 압축(`zip`)하여 타 머신으로 전송 및 압축 해제합니다.
-3. 타 머신에는 **Java 21**만 설치되어 있으면 빌드 도구 없이 즉시 구동 가능합니다.
-
-#### 방법 B. Git Clone 후 원클릭 빌드
-1. 타 머신에서 저장소 클론:
-   ```bash
-   git clone https://github.com/mmmphyun/ru-beacon.git
-   cd ru-beacon
-   ```
-2. 플러그인 빌드:
-   ```powershell
-   .\gradlew.bat :minecraft-plugin:shadowJar
-   # Linux: ./gradlew :minecraft-plugin:shadowJar
-   ```
-3. 데모 서버 이동 및 셋업:
-   ```powershell
-   cd deploy/demo-server
-   .\setup.bat
-   # Linux: ./setup.sh
-   ```
-
-### 4.3 타 머신 실행 및 테스트 절차
-1. **셋업 스크립트 실행**:
-   * Windows: `.\setup.bat`
-   * Linux: `./setup.sh`
-   * (Paper 1.20.4-499 및 ViaVersion 자동 다운로드, eula 동의 자동 완료)
-2. **서버 시작**:
-   * Windows: `.\run.bat`
-   * Linux: `./run.sh`
-3. **정상 연결 확인**:
-   * 콘솔 로그에 `[RuBeaconPlugin] WebSocket connection opened to wss://api.rubeacon.com/ws/minecraft/v1` 출력 확인.
-4. **인게임 접속 및 검증**:
-   * 마인크래프트 클라이언트로 서버 IP(또는 `localhost:25565`) 접속.
-   * `/rubeacon map` -> 액자에 걸기 -> 블록 파괴/몹 처치 -> 디스코드 알림 및 지도 화면 실시간 갱신 확인.
-
+- [ ] Git에 커밋된 평문 토큰 제거 및 `config.yml.example` 전환
+- [ ] `systemd`/Docker Compose 자동 재시작 및 최신 `ru-beacon-plugin.jar` 자동 갱신 스크립트 추가
+- [ ] Paper 26.x(Java 25) 및 Paper 1.20.4/1.21.x(Java 21) 동일 단일 JAR 스모크 검증 완료
+- [ ] 외부 VPS 배포 후 도메인 `wss://api.<도메인>/ws/minecraft/v1` 연결 및 3단 도배 방어 실측 확인

@@ -1,5 +1,8 @@
 # Ru-Beacon 알파 배포 결과 및 베타 전환 로드맵 (ALPHA_DEPLOYMENT_PLAN.md)
 
+> [!WARNING]
+> **SUPERSEDED (아카이브)**: 이 문서는 2026-11-26 알파 배포 실측 이력을 보존하는 참고 문서입니다. TLS/도메인/Cloudflare 등 실제 OCI 클러스터 미반영 항목을 포함한 공개 베타 v0.2.0 최신 계획의 단일 진실 공급원(SSOT)은 [`docs/plans/PUBLIC_BETA_V0_2_PLAN.md`](plans/PUBLIC_BETA_V0_2_PLAN.md)입니다.
+
 ## 1. 개요
 본 문서는 Ru-Beacon 알파 배포 완료 결과를 정리하고, 실인프라 검증 과정에서 식별된 보안 결함을 보강하여 **안전한 실유저 오픈 베타(v0.2.0-beta)**로 전환하기 위한 공식 로드맵이다.
 

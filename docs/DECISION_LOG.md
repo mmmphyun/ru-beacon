@@ -272,7 +272,7 @@
 
 ## DEC-024: 관리자 2FA 정책
 
-- 상태: CONFIRMED
+- 상태: AMENDED (v0.2.0은 DEC-081에 따라 Monitor 모드만 포함, Enforce 강제 차단은 v0.3 이연)
 - 결정일: 2026-08-21
 - 결정:
   2FA 대상은 OP 여부가 아니라 Ru-Beacon에 지정된 관리자 전체다. 승인 제한 시간은 60초이며, 승인되지 않거나 거부되면 Minecraft에서 강제 퇴장한다.
@@ -305,7 +305,7 @@
 
 ## DEC-027: 원격 콘솔 실행 정책
 
-- 상태: CONFIRMED
+- 상태: DEFERRED (DEC-081에 따라 원격 콘솔 직접 실행은 v0.3 이연, 워크플로우 경유 명령은 DEC-083 로컬 하드 차단 적용)
 - 결정일: 2026-08-21
 - 정의:
   allowlist는 실행을 허용하는 명령어 목록을 의미한다. MVP에서는 안전한 기본 허용 목록을 제공하고, 관리자가 운영 환경에 맞게 설정할 수 있도록 한다.
@@ -895,7 +895,7 @@
 
 ## DEC-068: Redis Streams 및 Pub/Sub 역할 분리와 메모리 통제
 
-- 상태: CONFIRMED
+- 상태: AMENDED (DEC-087에 따라 이벤트 스트림은 `stream:events:all`, `MAXLEN ~ 50000`으로 개정됨)
 - 결정일: 2026-09-08
 - 결정:
   - 영속성과 전달 보장이 필요한 이벤트(인증, 출석 보상, 워크플로우 실행, 관리자 명령)는 `Redis Streams`를 사용하고, Consumer Group과 `XACK`, `XAUTOCLAIM`을 적용한다.
@@ -924,7 +924,7 @@
 
 ## DEC-071: 마인크래프트 모듈의 Paper/Velocity 타겟 및 스레드 디스패치
 
-- 상태: CONFIRMED
+- 상태: AMENDED (DEC-081·DEC-083에 따라 Java 17 단일 JAR Paper 1.20.1 - 26.x 호환, Velocity는 v0.3 이연)
 - 결정일: 2026-09-08
 - 결정:
   - 타겟: Java 21, Paper API 1.20.4+ (백엔드), Velocity API 3.3+ (프록시).
@@ -945,7 +945,7 @@
 
 ## DEC-073: 웹 대시보드 단계적 점진 확장 (카드 위저드 -> 2D 캔버스)
 
-- 상태: CONFIRMED
+- 상태: AMENDED (DEC-082에 따라 v0.2.0에서 `@xyflow/react` 기반 2D 노드 그래프 스튜디오로 2단계 전환)
 - 결정일: 2026-09-08
 - 결정:
   - 1단계(MVP): Next.js + Tailwind + Shadcn UI 기반으로 구축하며, 워크플로우 편집은 직관적이고 구현 안정성이 높은 카드/위저드 폼(Step-form Wizard)으로 개발하여 실서버 운영자 온보딩 장벽을 낮추고 백엔드 기능을 조기 안정화한다.
@@ -962,7 +962,7 @@
 
 ## DEC-075: K3s + Helm + Terraform + GitOps 클라우드 배포 전략
 
-- 상태: CONFIRMED
+- 상태: AMENDED (DEC-086에 따라 ArgoCD 대신 `cd.yml` 불변 태그 `helm upgrade --atomic` 배포로 단순화)
 - 결정일: 2026-09-08
 - 결정:
   - 인프라: OCI Free Tier ARM VM 또는 AWS EC2 소형 VM 위에 K3s(경량 Kubernetes)를 프로비저닝하여 인프라 비용 \$0~\$20 미만 유지.
@@ -997,7 +997,7 @@
 
 ## DEC-078: 알파 릴리스 인프라 토폴로지 (OCI 2-Node K8s 집중 및 데모 서버 외부 격리)
 
-- 상태: CONFIRMED
+- 상태: AMENDED (DEC-085에 따라 3단 도배 방어 및 3x2 월 영속화·Embed 1:1 동기화 추가 확장)
 - 결정일: 2026-09-15
 - 결정:
   1. **OCI 자원 100% K8s 멀티노드 클러스터 집중**:
@@ -1030,7 +1030,7 @@
 
 ## DEC-080: Cloudflare 프록시 WAF 기반 Origin IP 은닉 및 Traefik TLS 종단 체계화
 
-- 상태: CONFIRMED
+- 상태: SUPERSEDED (DEC-086으로 개정됨)
 - 결정일: 2026-10-14
 - 결정:
   1. **Cloudflare WAF 프록시 및 Origin Shielding**:
@@ -1039,5 +1039,78 @@
   2. **종단간 TLS 암호화 및 HTTP to HTTPS 강제 승격**:
      - 80 포트로 유입되는 모든 비인가 평문 트래픽을 Traefik `redirectScheme` 미들웨어로 443(HTTPS) 영구 리다이렉트(301)한다.
      - Ingress TLS 시크릿(`rubeacon-api-tls`, `rubeacon-dashboard-tls`)을 통해 외부 웹소켓(`wss://`) 및 API 통신의 전송 계층 스니핑을 원천 차단한다.
+
+## DEC-081: 공개 베타(v0.2.0) 핵심 기능 컷
+
+- 상태: CONFIRMED
+- 결정일: 2026-12-21
+- 결정:
+  1. **v0.2.0 포함 (8종)**: MC→Discord(레벨업·발전과제·채굴·처치·접속/퇴장·사망 → Rich Embed·메시지·역할 부여), Discord→MC(원클릭 버튼 패널 게시·버튼·모달 제출 → MC 명령·보상·선착순 출석 + Ephemeral 응답), 원클릭 스타터 팩 4종, n8n형 노드 그래프 스튜디오, 양방향 채팅 릴레이, `/verify` 양방향 계정 연동, 최소 권한 봇 초대 및 평탄 `plugins/RuBeaconPlugin/config.yml`, 관리자 2FA `Monitor` 모드(알림·감사 로그만).
+  2. **v0.3 이연**: 관리자 2FA `Enforce` 강제 차단 모드(베타 초기 Discord 장애 시 서버장 Lockout 위험), 원격 콘솔(`/console` 직접 실행), 자연어 AI 워크플로우 생성기 바(응답 스키마 불일치로 대시보드에서 제거), Velocity 프록시 어댑터.
+
+## DEC-082: n8n형 노드 그래프 캔버스(`@xyflow/react`) 조립 UX 전환 (`DEC-073` 2단계 전환)
+
+- 상태: CONFIRMED
+- 결정일: 2026-12-21
+- 결정:
+  - 기존 3단계 카드 위저드(`WorkflowWizard.tsx`)의 불편함(수동 `customId`·채널 ID 복붙, 단일 액션 고정, 수정/삭제 부재)을 해소하기 위해 `@xyflow/react` + `dagre` 기반 n8n형 노드 그래프 스튜디오로 전면 개편한다.
+  - 백엔드 `DagWorkflowDispatcher`의 `inDegreeMap` 합류 배리어·조건 분기·Tarjan 사이클 검증과 1:1 정합성을 맞춘다.
+  - 빈 캔버스 이탈 방지를 위해 원클릭 스타터 팩 4종과 우측 친절한 인스펙터(Bot REST 채널·역할 드롭다운, 변수 칩, 실시간 Discord 미리보기, 원클릭 채널 패널 게시)를 기본 제공하고, 모바일은 목록 조회·ON/OFF 토글 전용으로 스코프를 제한한다.
+
+## DEC-083: 플러그인 Java 17 단일 JAR 광역 호환 및 로컬 위험 명령 하드 차단 (`DEC-071` 개정)
+
+- 상태: CONFIRMED
+- 결정일: 2026-12-21
+- 결정:
+  - `:common` 및 `:minecraft-plugin`의 바이트코드 타겟을 **Java 17**로 통일하고 `plugin.yml`의 `api-version: '1.20'` 및 Zero-NMS 표준 Paper/Adventure API만 사용한다.
+  - JVM 상위 호환성을 활용해 단일 JAR(`ru-beacon-plugin.jar`)로 **Paper 1.20.1 - 1.21.x - 26.x(Java 25 런타임 포함)** 환경을 모두 지원한다. Paper 26.x 실서버 부팅 스모크 검증에서 비호환 API 삭제가 확인될 경우에만 2종 JAR 병행 배포로 전환한다.
+  - 플러그인 로컬에 `op`, `deop`, `stop`, `restart`, `reload`, `ban-ip`, `pardon-ip`, `whitelist off`, `execute` 등 위험 명령어 불변 하드 차단과 로컬 allowlist/extra-blocklist를 내장한다.
+
+## DEC-084: `stepsound.app` 스타일 랜딩 전면 개편 및 구버전 허위 스펙 영구 제거
+
+- 상태: CONFIRMED
+- 결정일: 2026-12-21
+- 결정:
+  - `BeaconStage` 풀스크린 인트로·자동 스크롤과 실제 코드에 없는 구버전 과장 기술명 및 미실측 지연 수치를 랜딩·카피·문서에서 영구 제거한다.
+  - 랜딩 페이지는 4단 구조로 단순화한다: ① 단일 고통 해결 Hero + 단일 Primary CTA(`Discord로 3분 무료 연결`, `/app`), ② 가입 전 인터랙티브 Before/After 웹 데모(내부에 보조 체험 서버 주소 복사 + 체험 디스코드 링크), ③ 안전성·신뢰 FAQ 4종, ④ 하단 단일 Primary CTA.
+
+## DEC-085: 외부 VPS 독립 체험 서버, 3단 도배 방어 및 3x2 월 영속 동기화 (`DEC-078` 확장)
+
+- 상태: CONFIRMED
+- 결정일: 2026-12-21
+- 결정:
+  - OCI 2-Node K3s의 CPU 경합(Noisy Neighbor)을 방지하고 공용 WAN WSS 실증 토폴로지를 유지하기 위해, 라이브 체험 서버는 외부 저가 VPS에서 물리 격리 운영한다(Git 평문 토큰 금지, 환경변수 주입).
+  - 공용 체험 채널 도배를 막기 위해 3단 방어(① 조건 필터, ② 워크플로우/플레이어 쿨타임 5초, ③ `bot-service` 채널당 5초 4건 스로틀링/요약 병합 및 429 `Retry-After` 백오프)를 적용한다.
+  - 인게임 3x2 지도 월은 `wall-state.yml`로 재시작 시 자동 복원하고, `DISCORD_DELIVERED` ACK에 Rich Embed 스타일 메타(좌측 색상 바·제목·필드·실측 RTT)를 실어 1:1 스타일로 동기화한다.
+
+## DEC-086: Same-Origin Ingress, Cloudflare Origin CA TLS 및 `cd.yml` 자동 롤아웃 (`DEC-075`, `DEC-080` 개정)
+
+- 상태: CONFIRMED
+- 결정일: 2026-12-21
+- 결정:
+  - 서브도메인 분리로 인한 CORS·쿠키 `domain`·`NEXT_PUBLIC_API_URL` 빌드타임 베이킹 결함을 원천 제거하기 위해 **Same-Origin Ingress**(`https://<도메인>/`·`/app` → `web-dashboard`, `https://<도메인>/api/v1/*` → `api-service`, `wss://api.<도메인>/ws/minecraft/v1` → `api-service`)를 채택한다.
+  - TLS는 `cert-manager` 추가 파드 없이 **Cloudflare `Full (Strict)` + Origin CA 15년 와일드카드 인증서(K8s TLS Secret)**로 구성한다.
+  - 스푸핑 가능한 Traefik `ipWhiteList.ipStrategy.depth: 1`에 의존하지 않고 **OCI Security List에서 80/443을 Cloudflare CIDR로, 22/6443을 관리자 IP로 직접 제한**한다.
+  - `.github/workflows/cd.yml`은 `production` 승인 게이트 이후 불변 태그(`vX.Y.Z`) 기반 `helm upgrade --install --atomic --timeout 5m` 자동 롤아웃을 수행한다.
+
+## DEC-087: 공유 이벤트 스트림(`stream:events:all`) 통합, KEDA `lagCount` 교정 및 무료 티어 하드 쿼터 (`DEC-068` 개정)
+
+- 상태: CONFIRMED
+- 결정일: 2026-12-21
+- 결정:
+  - KEDA `redis-streams` 트리거가 와일드카드를 지원하지 않고 기존 `stream:events:default` + `pendingEntriesCount` 구성에서 멀티테넌트 스케일아웃이 불가능했던 실측 결함을 해소하기 위해, 모든 테넌트 이벤트를 **`stream:events:all` (`MAXLEN ~ 50000`)** 단일 스트림으로 통합하고 `EventEnvelope.tenant_id`로 논리 격리한다.
+  - KEDA `ScaledObject`는 **`lagCount: "50"`**을 감시해 `workflow-worker`를 `2 - 6`대로 탄력 확장하고, `WorkerMain`의 2초 주기 DB `tenants` 폴링을 제거한다.
+  - Redis는 `maxmemory 384mb`, `maxmemory-policy volatile-lru`를 강제하고, `api-service` 2대 분산 + HMAC 서명 세션 쿠키 + Pub/Sub 자동 재연결을 적용한다.
+  - 무료 티어 하드 쿼터를 **인스턴스 2대 · 활성 워크플로우 10개 · 일일 이벤트 5,000건 · WSS 20/s · 채널 5초 4건**으로 확정한다.
+
+## DEC-088: Grafana Cloud 무료 티어(Alloy) 관측성 및 자체 DB 퍼널·피드백 계측
+
+- 상태: CONFIRMED
+- 결정일: 2026-12-21
+- 결정:
+  - OCI 4 OCPU 자원을 절약하고 OCI 전체 다운 시에도 외부 알림이 생존하도록, 인프라 관측·경보는 **Grafana Cloud 무료 티어(클러스터 경량 `Grafana Alloy` Remote Write + 외부 Discord Alert)**를 채택한다.
+  - 광고차단기 영향 없이 가입 전환을 측정하기 위해 자체 PostgreSQL `funnel_events`(6단계 비식별) 및 `/admin` 집계 뷰, 대시보드 원클릭 피드백 모달(→ Discord `#베타-피드백` 웹후크)을 구축한다.
+
+
 
 

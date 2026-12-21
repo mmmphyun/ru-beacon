@@ -1,5 +1,8 @@
 # Ru-Beacon 베타 전환 5단계 원자적 구현 계획 (BETA_READINESS_PLAN.md)
 
+> [!NOTE]
+> **SUPERSEDED (완료 및 대체)**: 이 문서의 Steps 1-5는 모두 커밋 완료되었습니다. 후속 공개 베타 v0.2.0 실행 계획의 단일 진실 공급원(SSOT)은 [`docs/plans/PUBLIC_BETA_V0_2_PLAN.md`](PUBLIC_BETA_V0_2_PLAN.md)입니다.
+
 이 문서는 알파 프로토타입 단계의 Ru-Beacon을 실서비스 외부 베타 테스터 유입이 가능한 상태로 전환하기 위한 **공식 실행 명세서**입니다.
 Flash 모델 자율 주행 시 `.githooks/pre-commit` 하드 가드(단일 서브모듈, 최대 4개 파일, 최대 250줄, `src/main` + `src/test` 동시 스테이징)를 기계적으로 준수하도록 5개의 독립된 원자적 커밋 단위로 설계되었습니다.
 

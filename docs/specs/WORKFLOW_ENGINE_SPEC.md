@@ -1,13 +1,14 @@
-# Ru-Beacon 워크플로우 엔진 명세서 (Workflow Engine Spec)
+# Ru-Beacon 워크플로우 엔진 명세서 (v0.2.0 SSOT)
 
 ## 문서 역할
-Workflow Worker 내부에서 구동되는 **인메모리 DAG 기반 워크플로우 런타임의 AST 구조, 노드 실행 계약, 순환 참조 검증, 변수 치환 엔진 규격**을 정의한다.
+
+`workflow-worker` 내부에서 구동되는 **인메모리 DAG 기반 워크플로우 런타임의 AST 구조, 노드 실행 계약, 다중 워크플로우 실행, 캐시 무효화, 쿨타임 및 변수 치환 엔진 규격**을 정의한다. 웹 스튜디오(`@xyflow/react` + `dagre`)는 이 스키마를 1:1 직렬화/역직렬화한다.
 
 ---
 
 ## 1. 워크플로우 AST (Abstract Syntax Tree) 스키마
 
-PostgreSQL `workflow_versions.definition` 컬럼에 저장되는 JSON 스냅샷 스키마입니다.
+PostgreSQL `workflow_versions.definition` 컬럼(JSONB)에 저장되는 스냅샷 스키마이다.
 
 ```json
 {
@@ -17,6 +18,7 @@ PostgreSQL `workflow_versions.definition` 컬럼에 저장되는 JSON 스냅샷 
   "required": ["version", "trigger", "nodes"],
   "properties": {
     "version": { "type": "integer" },
+    "cooldown_seconds": { "type": "integer", "minimum": 0, "default": 0 },
     "variables": {
       "type": "object",
       "additionalProperties": { "type": "string" }
@@ -27,13 +29,26 @@ PostgreSQL `workflow_versions.definition` 컬럼에 저장되는 JSON 스냅샷 
       "properties": {
         "id": { "type": "string" },
         "event_type": { "type": "string" },
+        "filters": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
         "next_node_ids": { "type": "array", "items": { "type": "string" } }
       }
     },
     "nodes": {
       "type": "array",
-      "items": {
-        "$ref": "#/definitions/WorkflowNode"
+      "items": { "$ref": "#/definitions/WorkflowNode" }
+    },
+    "ui_layout": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["x", "y"],
+        "properties": {
+          "x": { "type": "number" },
+          "y": { "type": "number" }
+        }
       }
     }
   },
@@ -48,9 +63,11 @@ PostgreSQL `workflow_versions.definition` 컬럼에 저장되는 JSON 스냅샷 
           "enum": [
             "CONDITION_BRANCH",
             "DISCORD_SEND_MESSAGE",
+            "DISCORD_SEND_EMBED",
             "DISCORD_ADD_ROLE",
+            "DISCORD_OPEN_MODAL",
             "MINECRAFT_DISPATCH_COMMAND",
-            "PARALLEL_BLOCK"
+            "ATTENDANCE_RESERVATION"
           ]
         },
         "inputs": { "type": "object" },
@@ -61,6 +78,7 @@ PostgreSQL `workflow_versions.definition` 컬럼에 저장되는 JSON 스냅샷 
             "on_false": { "type": "array", "items": { "type": "string" } }
           }
         },
+        "continue_on_error": { "type": "boolean", "default": false },
         "next_node_ids": { "type": "array", "items": { "type": "string" } }
       }
     }
@@ -68,11 +86,13 @@ PostgreSQL `workflow_versions.definition` 컬럼에 저장되는 JSON 스냅샷 
 }
 ```
 
+- `trigger.filters`: 특정 버튼/모달(`custom_id`) 또는 명령어(`command`)만 선택 매칭한다.
+- `ui_layout`: `@xyflow/react` 캔버스의 노드 좌표 `{ x, y }`를 보존하며 워커 실행에는 영향을 주지 않는다.
+- `cooldown_seconds`: 플레이어·워크플로우 단위 재실행 억제 시간(초). 체험 서버 등 도배 방어에 사용한다.
+
 ---
 
 ## 2. 노드 실행 계약 (Kotlin Interface)
-
-모든 노드 구현체는 불변 컨텍스트를 입력받아 순수 함수 형태로 동작한다.
 
 ```kotlin
 package com.rubeacon.worker.engine
@@ -84,16 +104,12 @@ data class WorkflowContext(
     val correlationId: String,
     val initialEvent: EventEnvelope,
     val variables: Map<String, Any?> = emptyMap()
-) {
-    fun withVariable(key: String, value: Any?): WorkflowContext {
-        return copy(variables = variables + (key to value))
-    }
-}
+)
 
 sealed interface NodeResult {
     data class Success(
         val outputVariables: Map<String, Any?> = emptyMap(),
-        val branch: String? = null // e.g. "on_true", "on_false"
+        val branch: String? = null
     ) : NodeResult
 
     data class Failure(
@@ -104,108 +120,73 @@ sealed interface NodeResult {
 
 interface NodeExecutor {
     val supportedNodeType: String
-
-    suspend fun execute(
-        context: WorkflowContext,
-        inputs: Map<String, JsonElement>
-    ): NodeResult
+    suspend fun execute(context: WorkflowContext, inputs: Map<String, JsonElement>): NodeResult
 }
 ```
 
----
+### 2.1 표준 `NodeExecutor` 7종
 
-## 3. 인메모리 DAG 실행 및 병렬 디스패처
-
-```kotlin
-class DagWorkflowDispatcher(
-    private val executors: Map<String, NodeExecutor>,
-    private val auditLogger: AuditLogger
-) {
-    suspend fun run(definition: WorkflowDefinition, event: EventEnvelope): ExecutionSummary {
-        var context = WorkflowContext(
-            tenantId = event.tenantId,
-            correlationId = event.correlationId,
-            initialEvent = event,
-            variables = definition.variables + extractDefaultVariables(event)
-        )
-
-        val completedNodes = mutableListOf<String>()
-        val failedNodes = mutableListOf<String>()
-
-        suspend fun executeNode(node: WorkflowNode) {
-            val executor = executors[node.nodeType] ?: error("Unknown executor: ${node.nodeType}")
-            val resolvedInputs = resolveVariables(node.inputs, context)
-
-            when (val result = executor.execute(context, resolvedInputs)) {
-                is NodeResult.Success -> {
-                    completedNodes.add(node.id)
-                    result.outputVariables.forEach { (k, v) -> context = context.withVariable(k, v) }
-
-                    // 다음 노드 디스패치 (Parallel 블록 처리)
-                    val nextIds = if (node.nodeType == "CONDITION_BRANCH") {
-                        node.branches?.get(result.branch) ?: emptyList()
-                    } else {
-                        node.nextNodeIds
-                    }
-
-                    if (nextIds.size > 1) {
-                        coroutineScope {
-                            nextIds.map { nextId ->
-                                async { executeNode(definition.findNode(nextId)) }
-                            }.awaitAll()
-                        }
-                    } else if (nextIds.size == 1) {
-                        executeNode(definition.findNode(nextIds.first()))
-                    }
-                }
-                is NodeResult.Failure -> {
-                    failedNodes.add(node.id)
-                    // 순차 노드 실패 시 해당 브랜치 중단 (Parallel의 다른 브랜치는 계속 실행됨)
-                }
-            }
-        }
-
-        // 트리거의 다음 노드부터 순회 시작
-        coroutineScope {
-            definition.trigger.nextNodeIds.map { startId ->
-                async { executeNode(definition.findNode(startId)) }
-            }.awaitAll()
-        }
-
-        val status = when {
-            failedNodes.isEmpty() -> "SUCCESS"
-            completedNodes.isNotEmpty() -> "PARTIAL_FAILURE"
-            else -> "FAILURE"
-        }
-
-        // 종단 단 1회 비동기 감사 로그 기록
-        auditLogger.recordExecution(context, status, completedNodes, failedNodes)
-        return ExecutionSummary(status, completedNodes, failedNodes)
-    }
-}
-```
+| `node_type` | 주요 동작 | 핵심 제약 |
+| :--- | :--- | :--- |
+| `CONDITION_BRANCH` | `left`/`field` 와 `right`/`expected_value` 비교 후 `on_true`/`on_false` 분기 | `EQUALS`, `NOT_EQUALS`, `GT`, `GTE`, `LT`, `LTE`, `CONTAINS` |
+| `DISCORD_SEND_MESSAGE` | `stream:discord:actions`에 평문 메시지 발행 | ACK 메타데이터(`event_id`, `event_type`, `player_name`, `occurred_at`, `node_id`) 필수 포함 |
+| `DISCORD_SEND_EMBED` | Rich Embed(제목·설명·색상·필드) 및 버튼 컴포넌트 패널 발행 | `embed_*` 스타일 메타를 ACK까지 전달해 인게임 3x2 지도와 1:1 동기화 |
+| `DISCORD_ADD_ROLE` | 지정 Discord 역할 부여 요청 발행 | Bot 최소 권한 범위 검증 |
+| `DISCORD_OPEN_MODAL` | 버튼 클릭 인터랙션과 연결된 모달 팝업 정의 연계 | `discord_panels` 스키마 참조 |
+| `MINECRAFT_DISPATCH_COMMAND` | `stream:commands:request`에 명령 요청 발행 | 플러그인 로컬 위험 명령어 하드 차단 이중 방어 |
+| `ATTENDANCE_RESERVATION` | `RESERVE` / `COMMIT` / `RELEASE` 선착순 보상 원자 제어 | `account_links` 실제 UUID 조회 필수, DB 트랜잭션 외부에서 Redis `SREM` 롤백 |
 
 ---
 
-## 4. 순환 참조(Cycle) 사전 검증 (Tarjan / Kahn 알고리즘)
+## 3. 다중 워크플로우 조회 · 캐시 무효화 · DAG 디스패처
 
-워크플로우를 `ACTIVE`로 배포(Publish)하기 전, API Service는 노드 그래프에 Cycle(무한 루프)이 존재하는지 반드시 검증한다.
+### 3.1 다중 워크플로우 매칭 및 즉시 무효화 (`CachedWorkflowLookup`)
 
-- **원칙**: 모든 노드의 진입 차수(In-degree)와 진출 차수(Out-degree)를 기반으로 위상 정렬(Topological Sort)을 수행.
-- **오류 처리**: Cycle이 발견되면 HTTP 400 에러 및 `WORKFLOW_CYCLE_DETECTED` 코드로 저장/배포를 거부하고, 사이클을 구성하는 노드 ID 목록을 반환.
+- 동일 `(tenant_id, event_type)`에 대해 **활성 워크플로우 목록(`List<WorkflowDefinition>`)**을 반환한다. (기존 첫 1건만 실행하던 결함을 제거한다.)
+- `trigger.filters`가 존재하는 경우 이벤트 `payload`와 모든 필터가 일치하는 워크플로우만 실행한다.
+- 워커는 `pubsub:workflow:invalidate` 채널을 구독해 워크플로우 배포·수정·토글·삭제 시 로컬 Caffeine 캐시를 즉시 무효화한다.
+
+### 3.2 DAG 병렬 실행 · 합류 배리어 · 쿨타임 (`DagWorkflowDispatcher`)
+
+1. **사전 사이클 검증**: 실행 전 및 배포 시 `TarjanCycleDetector`로 순환 참조(Cycle)를 탐지한다. 발견 시 HTTP 400 및 `WORKFLOW_CYCLE_DETECTED`를 반환한다.
+2. **쿨타임 가드**: `cooldown_seconds > 0`이면 Redis `SET cooldown:{tenant_id}:{workflow_id}:{actor_id} 1 NX EX {cooldown_seconds}` 실패 시 실행을 건너뛴다.
+3. **진입 차수 배리어(`inDegreeMap`)**: `trigger.next_node_ids` 또는 노드의 `next_node_ids` 크기가 2 이상이면 `coroutineScope` + `async`/`awaitAll`로 병렬 실행하고, 다이아몬드 합류 노드는 정확히 1회만 실행한다.
+4. **가지치기(`prune`)**: `CONDITION_BRANCH`가 선택하지 않은 분기의 하위 노드 진입 차수를 감쇄해 불필요 실행을 차단한다.
+5. **오류 격리 및 감사 로그**: `CancellationException`은 반드시 재전파한다. 노드 실패 시 `continue_on_error=false`이면 해당 분기만 중단하고 `PARTIAL_FAILURE` 또는 `FAILURE`로 종단 1회 `audit_logs`에 기록한다.
+6. **아웃바운드 멱등키**: `DiscordActionConsumer`는 `idemp:discord:action:{correlation_id}:{node_id}`를 사용해 동일 워크플로우 내 다중 메시지 노드가 서로 차단되지 않도록 보장한다.
+
+---
+
+## 4. 무료 티어 실행 제한
+
+- 테넌트당 활성 워크플로우 최대 **10개** (배포/활성화 API에서 검증).
+- 테넌트당 일일 이벤트 최대 **5,000건** (API Ingress에서 선차단).
+- 워크플로우당 최대 노드 수 200개 (`parseWorkflowJson`).
 
 ---
 
 ## 5. 변수 치환(Variable Resolution) 엔진
 
-메시지 본문이나 명령어 문자열 내의 플레이스홀더를 파싱한다.
-
 - **정규식**: `\{([a-zA-Z0-9_]+)\}`
-- **기본 제공 변수**:
-  - `{User_Nickname}`: Minecraft 닉네임
-  - `{Minecraft_UUID}`: 플레이어 UUID
-  - `{Discord_User}`: Discord 유저명
-  - `{Discord_User_ID}`: Discord 사용자 고유 ID
-  - `{Server_Name}`: Minecraft 네트워크명
-  - `{Current_Time}`: ISO-8601 시각
-- **안전장치**: 선언되지 않은 변수가 템플릿에 존재할 경우, 빈 문자열로 묵인하지 않고 워크플로우 활성화 검증 단계에서 즉시 오류를 반환한다.
+- **개행 정제**: 치환 값의 `\r`, `\n`을 제거해 명령어·로그 인젝션을 방지한다.
+- **미선언 변수 차단**: 배포 시 `validateTemplate()`으로 미정의 변수가 발견되면 오류를 반환한다.
+
+### 5.1 기본 예약 변수
+
+| 변수명 | 출처 / 설명 |
+| :--- | :--- |
+| `{User_Nickname}` | Minecraft 닉네임 (Discord 이벤트 시 `account_links` 역조회) |
+| `{Minecraft_UUID}` | Minecraft UUID (Discord 이벤트 시 `account_links` 역조회) |
+| `{Discord_User}` | Discord 멘션(`<@{Discord_User_ID}>`) |
+| `{Discord_User_ID}` | Discord 사용자 Snowflake ID |
+| `{Server_Name}` | Minecraft 네트워크/테넌트 이름 |
+| `{Current_Time}` | UTC ISO-8601 시각 |
+| `{Level}` | 레벨업 이벤트 현재 레벨(`newLevel`) |
+| `{Advancement}` | 발전과제 식별자(`advancementId`) |
+| `{Block_Type}` | 채굴한 블록 종류(`blockType`) |
+| `{Entity_Type}` / `{Entity_Name}` | 처치한 몹 타입 및 표시명 |
+| `{World}` | 이벤트 발생 월드명 |
+| `{Death_Cause}` | 플레이어 사망 원인 |
+| `{Custom_ID}` | Discord 버튼/모달 식별자(`custom_id`) |
+| `{Command}` | 실행된 슬래시 명령어명 |
+| `{Modal_*}` | 모달 제출 `inputs` 맵의 사용자 입력 필드 (예: `{Modal_nickname}`) |
