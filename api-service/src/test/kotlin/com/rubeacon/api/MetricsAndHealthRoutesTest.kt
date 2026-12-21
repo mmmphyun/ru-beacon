@@ -1,6 +1,7 @@
 package com.rubeacon.api
 
 import io.ktor.client.request.get
+import io.ktor.client.request.head
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
@@ -19,6 +20,16 @@ class MetricsAndHealthRoutesTest : BaseIntegrationTest() {
         val response = client.get("/healthz")
         assertEquals(HttpStatusCode.OK, response.status)
         assertEquals("OK", response.bodyAsText())
+    }
+
+    @Test
+    fun `HEAD healthz 요청도 AutoHeadResponse에 의해 200 OK를 반환해야 한다`() = testApplication {
+        application {
+            module(database, jedis)
+        }
+
+        val response = client.head("/healthz")
+        assertEquals(HttpStatusCode.OK, response.status)
     }
 
     @Test

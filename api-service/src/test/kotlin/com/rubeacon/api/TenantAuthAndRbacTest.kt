@@ -3,7 +3,14 @@ package com.rubeacon.api
 import com.rubeacon.api.auth.DevMockLoginRequest
 import com.rubeacon.api.auth.DiscordGuildInfo
 import com.rubeacon.api.auth.DiscordOAuthService
+import com.rubeacon.api.auth.DiscordOAuthTokens
 import com.rubeacon.api.auth.UserProfileDto
+import com.rubeacon.api.auth.UserSession
+import com.sun.net.httpserver.HttpServer
+import java.net.InetSocketAddress
+import io.ktor.client.request.header
+import io.ktor.http.HttpHeaders
+import kotlin.test.assertFalse
 import com.rubeacon.api.db.Admin2faPolicies
 import com.rubeacon.api.db.MinecraftInstances
 import com.rubeacon.api.db.MinecraftNetworks
@@ -258,5 +265,81 @@ class TenantAuthAndRbacTest : BaseIntegrationTest() {
         assertEquals(1, profile.ownedGuilds.size)
         assertEquals("guild_own_1", profile.ownedGuilds[0].id)
         assertEquals("내 마인크래프트 서버", profile.ownedGuilds[0].name)
+    }
+
+    @Test
+    fun `HMAC 서명이 위조된 세션 쿠키는 401 Unauthorized로 차단되어야 한다`() = testApplication {
+        application {
+            module(database = database, jedis = jedis, sessionSecret = "unit-test-hmac-secret")
+        }
+
+        val forgedJson = Json.encodeToString(UserSession(discordUserId = "forged_owner", username = "Attacker"))
+        val forgedCookieValue = java.net.URLEncoder.encode(forgedJson, Charsets.UTF_8) + "/deadbeef"
+
+        val res = client.get("/api/v1/tenants/$tenantA") {
+            header(HttpHeaders.Cookie, "RU_BEACON_SESSION=$forgedCookieValue")
+        }
+        assertEquals(HttpStatusCode.Unauthorized, res.status)
+    }
+
+    @Test
+    fun `길드 캐시 만료 후 암호화된 OAuth 토큰으로 자동 재조회하고 역할 기반 hasAdminRole이 정상 동작해야 한다`() = testApplication {
+        val mockServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val port = mockServer.address.port
+        mockServer.createContext("/api/users/@me/guilds") { exchange ->
+            val body = """[{"id":"$guildA","name":"알파 서버","owner":false,"permissions":"0"}]""".toByteArray(Charsets.UTF_8)
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        mockServer.createContext("/api/users/@me/guilds/$guildA/member") { exchange ->
+            val body = """{"roles":["$adminRoleA"]}""".toByteArray(Charsets.UTF_8)
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        mockServer.start()
+
+        try {
+            val testUserId = "user_oauth_refresh_01"
+            val secretToken = "oauth-plain-token-should-be-encrypted"
+            val oauthService = DiscordOAuthService(
+                jedis = jedis,
+                sessionSecret = "unit-test-aes-secret",
+                discordApiBaseUrl = "http://127.0.0.1:$port/api"
+            )
+            oauthService.storeOAuthTokens(testUserId, DiscordOAuthTokens(accessToken = secretToken))
+            val rawStored = jedis.get("rubeacon:discord:user:$testUserId:oauth_token") ?: ""
+            assertFalse(rawStored.contains(secretToken), "Redis에 저장된 OAuth 토큰은 평문이면 안 됩니다")
+
+            jedis.del("rubeacon:discord:user:$testUserId:guilds")
+            jedis.del("rubeacon:discord:user:$testUserId:guild:$guildA:roles")
+
+            application {
+                module(
+                    database = database,
+                    jedis = jedis,
+                    sessionSecret = "unit-test-aes-secret",
+                    oauthService = oauthService
+                )
+            }
+
+            val client = createClient { install(HttpCookies) }
+            System.setProperty("DEV_MOCK_AUTH", "true")
+            client.post("/api/v1/auth/dev-mock-login") {
+                contentType(ContentType.Application.Json)
+                setBody(Json.encodeToString(DevMockLoginRequest(discordUserId = testUserId, username = "RefreshedAdmin")))
+            }
+            System.setProperty("DEV_MOCK_AUTH", "false")
+
+            val meRes = client.get("/api/v1/auth/me")
+            assertEquals(HttpStatusCode.OK, meRes.status)
+            val profile = Json.decodeFromString<UserProfileDto>(meRes.bodyAsText())
+            assertEquals(1, profile.tenants.size)
+            assertTrue(profile.tenants[0].hasAdminRole, "멤버 역할 API를 통해 hasAdminRole이 true여야 합니다")
+
+            val tenantRes = client.get("/api/v1/tenants/$tenantA")
+            assertEquals(HttpStatusCode.OK, tenantRes.status)
+        } finally {
+            mockServer.stop(0)
+        }
     }
 }

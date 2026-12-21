@@ -34,12 +34,15 @@ import io.ktor.server.application.install
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.metrics.micrometer.MicrometerMetrics
 import io.ktor.server.netty.Netty
+import io.ktor.server.plugins.autohead.AutoHeadResponse
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
+import io.ktor.server.sessions.SessionTransportTransformerMessageAuthentication
 import io.ktor.server.websocket.WebSockets
+import java.security.MessageDigest
 import io.micrometer.core.instrument.binder.jvm.ClassLoaderMetrics
 import io.micrometer.core.instrument.binder.jvm.JvmGcMetrics
 import io.micrometer.core.instrument.binder.jvm.JvmMemoryMetrics
@@ -95,7 +98,11 @@ fun Application.module(
     sessionRegistry: SessionRegistry = SessionRegistry(),
     accountLinkService: AccountLinkService = AccountLinkService(),
     redisPublisher: RedisEventPublisher = RedisEventPublisher(jedis),
-    oauthService: DiscordOAuthService = DiscordOAuthService(jedis),
+    sessionSecret: String = System.getenv("SESSION_SECRET") ?: System.getProperty("SESSION_SECRET") ?: "",
+    oauthService: DiscordOAuthService = DiscordOAuthService(
+        jedis = jedis,
+        sessionSecret = sessionSecret.ifBlank { "ru-beacon-local-dev-session" }
+    ),
     rateLimiter: TokenBucketRateLimiter = TokenBucketRateLimiter(jedis),
     tenantRateLimitCapacity: Long = 50L,
     tenantRateLimitRefillRate: Double = 20.0,
@@ -113,7 +120,22 @@ fun Application.module(
     startRedisCommandConsumer: Boolean = true,
     startStaleReaper: Boolean = true
 ) {
+    val moduleLog = LoggerFactory.getLogger("com.rubeacon.api.Application")
+    val isProduction = System.getenv("ENVIRONMENT").equals("production", ignoreCase = true)
+    val effectiveSessionSecret = when {
+        sessionSecret.isNotBlank() -> sessionSecret
+        isProduction -> throw IllegalStateException("프로덕션 환경에서는 SESSION_SECRET 환경변수가 필수입니다.")
+        else -> {
+            moduleLog.warn("SESSION_SECRET 미설정: 비프로덕션 개발용 기본 서명 키를 사용합니다.")
+            "ru-beacon-local-dev-session"
+        }
+    }
+    val sessionSignKey = MessageDigest.getInstance("SHA-256")
+        .digest(effectiveSessionSecret.toByteArray(Charsets.UTF_8))
+
     org.jetbrains.exposed.sql.transactions.TransactionManager.defaultDatabase = database
+
+    install(AutoHeadResponse)
 
     install(MicrometerMetrics) {
         registry = meterRegistry
@@ -135,8 +157,9 @@ fun Application.module(
             cookie.path = "/"
             cookie.maxAgeInSeconds = 86400 * 7 // 7일
             cookie.httpOnly = true
-            cookie.secure = System.getenv("ENVIRONMENT").equals("production", ignoreCase = true)
+            cookie.secure = isProduction
             cookie.extensions["SameSite"] = "Lax"
+            transform(SessionTransportTransformerMessageAuthentication(sessionSignKey, "HmacSHA256"))
         }
     }
 

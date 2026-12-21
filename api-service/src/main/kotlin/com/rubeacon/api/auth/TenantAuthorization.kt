@@ -128,7 +128,7 @@ val TenantAuthPlugin = createRouteScopedPlugin(
         }
 
         val isOwner = guild.isOwner
-        val hasAdminRole = adminRoleId != null && guild.roles.contains(adminRoleId)
+        val hasAdminRole = oauthService?.hasTenantAdminRole(session.discordUserId, guild, adminRoleId) == true
 
         if (requireOwner && !isOwner) {
             call.respond(HttpStatusCode.Forbidden, mapOf("error" to "해당 작업은 서버장(소유자) 권한이 필요합니다."))

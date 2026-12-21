@@ -114,9 +114,8 @@ fun Route.auditLogRoutes(oauthService: DiscordOAuthService) {
                     val adminRoleId = tenantRow[Tenants.adminRoleId]
                     val cachedGuilds = oauthService.getCachedUserGuilds(session.discordUserId)
                     val guild = cachedGuilds.find { it.id == guildId }
-
                     val isOwner = guild?.isOwner == true
-                    val hasAdminRole = adminRoleId != null && guild?.roles?.contains(adminRoleId) == true
+                    val hasAdminRole = guild != null && oauthService.hasTenantAdminRole(session.discordUserId, guild, adminRoleId)
 
                     if (!isOwner && !hasAdminRole) {
                         call.respond(HttpStatusCode.Forbidden, mapOf("error" to "해당 테넌트의 감사 로그를 열람할 권한이 없습니다."))

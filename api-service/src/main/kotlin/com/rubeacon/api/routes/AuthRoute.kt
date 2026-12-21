@@ -19,6 +19,7 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import io.ktor.server.sessions.clear
+import io.ktor.server.sessions.get
 import io.ktor.server.sessions.sessions
 import io.ktor.server.sessions.set
 import org.jetbrains.exposed.sql.selectAll
@@ -33,7 +34,16 @@ fun Route.authRoutes(oauthService: DiscordOAuthService) {
         // Discord OAuth2 로그인 URL 리다이렉트
         get("/discord/login") {
             val state = UUID.randomUUID().toString()
-            call.response.cookies.append("RU_BEACON_OAUTH_STATE", state, path = "/", httpOnly = true, maxAge = 300L)
+            val isProduction = System.getenv("ENVIRONMENT").equals("production", ignoreCase = true)
+            call.response.cookies.append(
+                name = "RU_BEACON_OAUTH_STATE",
+                value = state,
+                path = "/",
+                httpOnly = true,
+                secure = isProduction,
+                maxAge = 300L,
+                extensions = mapOf("SameSite" to "Lax")
+            )
             val authUrl = oauthService.buildAuthorizationUrl(state)
             call.respondRedirect(authUrl)
         }
@@ -56,20 +66,21 @@ fun Route.authRoutes(oauthService: DiscordOAuthService) {
 
             call.response.cookies.appendExpired("RU_BEACON_OAUTH_STATE", path = "/")
 
-            val token = oauthService.exchangeCodeForToken(code)
-            if (token == null) {
+            val tokens = oauthService.exchangeCodeForTokens(code)
+            if (tokens == null) {
                 call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "Discord 토큰 교환에 실패하였습니다."))
                 return@get
             }
 
-            val profile = oauthService.fetchUserProfile(token)
+            val profile = oauthService.fetchUserProfile(tokens.accessToken)
             if (profile == null) {
                 call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "Discord 프로필을 가져올 수 없습니다."))
                 return@get
             }
 
-            // 길드 캐시 예열
-            oauthService.getCachedUserGuilds(profile.discordUserId, token)
+            // OAuth 토큰 암호화 보관 및 길드 캐시 예열 (15분 캐시 만료 시 자동 재조회용)
+            oauthService.storeOAuthTokens(profile.discordUserId, tokens)
+            oauthService.getCachedUserGuilds(profile.discordUserId, tokens.accessToken)
 
             // 세션 쿠키 발급
             call.sessions.set(profile)
@@ -80,6 +91,9 @@ fun Route.authRoutes(oauthService: DiscordOAuthService) {
 
         // 로그아웃
         post("/logout") {
+            call.sessions.get<UserSession>()?.let { session ->
+                oauthService.clearOAuthTokens(session.discordUserId)
+            }
             call.sessions.clear<UserSession>()
             call.respond(HttpStatusCode.OK, mapOf("status" to "LOGGED_OUT"))
         }
@@ -106,7 +120,7 @@ fun Route.authRoutes(oauthService: DiscordOAuthService) {
 
                     val guild = cachedGuilds.find { it.id == guildId }
                     val isOwner = guild?.isOwner == true
-                    val hasAdminRole = adminRoleId != null && guild?.roles?.contains(adminRoleId) == true
+                    val hasAdminRole = guild != null && oauthService.hasTenantAdminRole(session.discordUserId, guild, adminRoleId)
 
                     if (isOwner || hasAdminRole || isSuperAdmin || AuthConfig.isDevMockAuth) {
                         TenantSummaryDto(

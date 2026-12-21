@@ -215,9 +215,9 @@ private fun ApplicationCall.hasWorkflowTenantAccess(tenantId: String, oauthServi
     val guildId: String = tenantRow[Tenants.discordGuildId]
     val adminRoleId: String? = tenantRow[Tenants.adminRoleId]
     val cachedGuilds: List<com.rubeacon.api.auth.DiscordGuildInfo> = oauthService.getCachedUserGuilds(session.discordUserId)
-    val guild = cachedGuilds.find { g -> g.id == guildId }
-    val isOwner = guild?.isOwner == true
-    val hasAdminRole = adminRoleId != null && guild?.roles?.contains(adminRoleId) == true
+    val guild = cachedGuilds.find { g -> g.id == guildId } ?: return false
+    val isOwner = guild.isOwner
+    val hasAdminRole = oauthService.hasTenantAdminRole(session.discordUserId, guild, adminRoleId)
     return isOwner || hasAdminRole
 }
 
