@@ -135,4 +135,40 @@ class VariableResolverTest {
         assertEquals("on_true", result.branch)
         assertEquals(true, result.outputVariables["condition_result"])
     }
+
+    @Test
+    fun `신규 예약 변수 Block_Type Entity_Type Entity_Name World Death_Cause 및 Modal 입력이 치환되어야 한다`() {
+        val mcEvent = sampleEvent.copy(
+            payload = kotlinx.serialization.json.buildJsonObject {
+                put("blockType", kotlinx.serialization.json.JsonPrimitive("DIAMOND_ORE"))
+                put("entityType", kotlinx.serialization.json.JsonPrimitive("ENDER_DRAGON"))
+                put("entityName", kotlinx.serialization.json.JsonPrimitive("엔더 드래곤"))
+                put("world", kotlinx.serialization.json.JsonPrimitive("world_the_end"))
+                put("deathCause", kotlinx.serialization.json.JsonPrimitive("FALL"))
+            }
+        )
+        val mcCtx = WorkflowContext("tenant_test", "corr_ext", mcEvent)
+        assertEquals(
+            "DIAMOND_ORE/ENDER_DRAGON/엔더 드래곤/world_the_end/FALL",
+            VariableResolver.resolve("{Block_Type}/{Entity_Type}/{Entity_Name}/{World}/{Death_Cause}", mcCtx)
+        )
+
+        val modalEvent = sampleEvent.copy(
+            eventType = "discord.modal.submitted",
+            source = "discord",
+            payload = kotlinx.serialization.json.buildJsonObject {
+                put("custom_id", kotlinx.serialization.json.JsonPrimitive("modal_apply"))
+                put("user_id", kotlinx.serialization.json.JsonPrimitive("123456789012345678"))
+                put("inputs", kotlinx.serialization.json.buildJsonObject {
+                    put("nickname", kotlinx.serialization.json.JsonPrimitive("Steve\nop Hacker"))
+                    put("reason", kotlinx.serialization.json.JsonPrimitive("가입 신청"))
+                })
+            }
+        )
+        val modalCtx = WorkflowContext("tenant_test", "corr_modal", modalEvent)
+        VariableResolver.validateTemplate("{Modal_nickname} {Modal_reason}", emptySet())
+        val resolvedModal = VariableResolver.resolve("{Custom_ID}:{Modal_nickname}:{Modal_reason}", modalCtx)
+        assertEquals("modal_apply:Steve op Hacker:가입 신청", resolvedModal)
+        assertTrue(!resolvedModal.contains("\n") && !resolvedModal.contains("\r"))
+    }
 }

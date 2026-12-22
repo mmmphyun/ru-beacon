@@ -1,43 +1,117 @@
 package com.rubeacon.worker.engine
 
 import com.rubeacon.common.event.EventEnvelope
+import com.rubeacon.common.redis.RedisNamespaces
+import com.rubeacon.worker.db.AccountLinks
 import com.rubeacon.worker.db.AuditLogger
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import org.jetbrains.exposed.sql.Database
+import org.jetbrains.exposed.sql.SortOrder
+import org.jetbrains.exposed.sql.and
+import org.jetbrains.exposed.sql.selectAll
+import org.jetbrains.exposed.sql.transactions.experimental.newSuspendedTransaction
 import org.slf4j.LoggerFactory
+import redis.clients.jedis.JedisPooled
+import redis.clients.jedis.params.SetParams
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * 인메모리 DAG 기반 코루틴 병렬 워크플로우 디스패처.
- * docs/WORKFLOW_ENGINE_SPEC.md §3 규격을 준수함.
+ * docs/specs/WORKFLOW_ENGINE_SPEC.md §3 규격을 준수함.
  */
 class DagWorkflowDispatcher(
     private val executors: Map<String, NodeExecutor>,
-    private val auditLogger: AuditLogger
+    private val auditLogger: AuditLogger,
+    private val jedis: JedisPooled? = null,
+    private val database: Database? = null
 ) {
     private val log = LoggerFactory.getLogger(DagWorkflowDispatcher::class.java)
 
-    suspend fun run(definition: WorkflowDefinition, event: EventEnvelope): ExecutionSummary {
-        log.info("[{}] Starting workflow: triggerId={}, triggerType={}, tenant={}", event.correlationId, definition.trigger.id, definition.trigger.eventType, event.tenantId)
+    suspend fun run(
+        definition: WorkflowDefinition,
+        event: EventEnvelope,
+        workflowId: String = definition.trigger.id
+    ): ExecutionSummary {
+        log.info(
+            "[{}] Starting workflow: workflowId={}, triggerType={}, tenant={}",
+            event.correlationId, workflowId, definition.trigger.eventType, event.tenantId
+        )
 
         // 1. 배포/실행 전 Tarjan 알고리즘으로 무한 루프(Cycle) 유무 사전 검증
         TarjanCycleDetector.validate(definition)
+
+        // 2. 워크플로우·플레이어 단위 쿨타임 가드 (0..86400초 클램핑, Redis 장애 시 Fail-Open)
+        val cooldownSec = definition.cooldownSeconds.coerceIn(0, 86_400)
+        if (cooldownSec > 0 && jedis != null) {
+            val actorId = event.actor?.id?.takeIf { it.isNotBlank() } ?: "global"
+            val cooldownKey = RedisNamespaces.workflowCooldownKey(event.tenantId, workflowId, actorId)
+            val acquired = try {
+                withContext(Dispatchers.IO) {
+                    jedis.set(cooldownKey, "1", SetParams.setParams().nx().ex(cooldownSec.toLong()))
+                }
+            } catch (e: Exception) {
+                log.warn("[{}] 쿨타임 Redis 조회 실패(Fail-Open 통과): key={}, error={}", event.correlationId, cooldownKey, e.message)
+                "OK"
+            }
+            if (acquired == null) {
+                log.info("[{}] 쿨타임 억제로 워크플로우 스킵: key={}, cooldown={}s", event.correlationId, cooldownKey, cooldownSec)
+                return ExecutionSummary(
+                    status = "SKIPPED_COOLDOWN",
+                    completedNodes = emptyList(),
+                    failedNodes = emptyList()
+                )
+            }
+        }
+
+        // 3. Discord 이벤트 수신 시 account_links(ACTIVE) 기반 마인크래프트 계정 자동 역조회
+        val resolvedVars = definition.variables.toMutableMap<String, Any?>()
+        val isDiscordEvent = event.source == "discord" || event.actor?.type == "discord_user"
+        if (isDiscordEvent && !resolvedVars.containsKey("Minecraft_UUID") && database != null) {
+            val discordUserId = event.payload["user_id"]?.jsonPrimitive?.contentOrNull
+                ?: event.actor?.id?.takeIf { it.isNotBlank() }
+            if (!discordUserId.isNullOrBlank()) {
+                val linked = runCatching {
+                    newSuspendedTransaction(Dispatchers.IO, database) {
+                        AccountLinks.selectAll().where {
+                            (AccountLinks.tenantId eq event.tenantId) and
+                                (AccountLinks.discordUserId eq discordUserId) and
+                                (AccountLinks.status eq "ACTIVE")
+                        }
+                            .orderBy(AccountLinks.verifiedAt, SortOrder.DESC)
+                            .limit(1)
+                            .singleOrNull()
+                            ?.let { it[AccountLinks.minecraftUuid].toString() to it[AccountLinks.minecraftUsername] }
+                    }
+                }.onFailure { e ->
+                    log.warn("[{}] account_links 역조회 실패: tenant={}, discordUser={}, error={}", event.correlationId, event.tenantId, discordUserId, e.message)
+                }.getOrNull()
+                if (linked != null) {
+                    resolvedVars["Minecraft_UUID"] = linked.first
+                    resolvedVars.putIfAbsent("User_Nickname", linked.second)
+                }
+            }
+        }
 
         val contextMutex = Mutex()
         var currentContext = WorkflowContext(
             tenantId = event.tenantId,
             correlationId = event.correlationId,
             initialEvent = event,
-            variables = definition.variables
+            variables = resolvedVars
         )
 
         val completedNodes = Collections.synchronizedList(mutableListOf<String>())
@@ -68,7 +142,7 @@ class DagWorkflowDispatcher(
             val executor = executors[node.nodeType]
                 ?: throw IllegalArgumentException("Unsupported node executor: '${node.nodeType}'")
 
-            val snapshotContext = contextMutex.withLock { currentContext }
+            val snapshotContext = contextMutex.withLock { currentContext.copy(currentNodeId = node.id) }
             val result = try {
                 executor.execute(snapshotContext, node.inputs)
             } catch (e: CancellationException) {

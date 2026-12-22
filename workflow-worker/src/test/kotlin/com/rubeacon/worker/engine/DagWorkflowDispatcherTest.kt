@@ -3,13 +3,20 @@ package com.rubeacon.worker.engine
 import com.rubeacon.common.event.EventEntity
 import com.rubeacon.common.event.EventEnvelope
 import com.rubeacon.worker.BaseWorkerIntegrationTest
+import com.rubeacon.worker.db.AccountLinks
 import com.rubeacon.worker.db.AuditLogger
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import org.jetbrains.exposed.sql.deleteAll
+import org.jetbrains.exposed.sql.insert
+import org.jetbrains.exposed.sql.transactions.transaction
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import java.time.OffsetDateTime
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
@@ -22,7 +29,9 @@ class DagWorkflowDispatcherTest : BaseWorkerIntegrationTest() {
 
     @BeforeEach
     fun setUp() {
+        transaction(database) { AccountLinks.deleteAll() }
         cleanupData()
+        jedis.flushAll()
         auditLogger = AuditLogger()
         counts.clear()
     }
@@ -167,5 +176,95 @@ class DagWorkflowDispatcherTest : BaseWorkerIntegrationTest() {
         assertEquals(1, counts["b"]?.get())
         assertNull(counts["c"], "c는 미선택으로 미실행")
         assertNull(counts["d"], "c가 prune되어 d 역시 prunedNodes 가드에 의해 절대 실행되지 않아야 함")
+    }
+
+    @Test
+    fun `cooldown_seconds 설정 시 동일 액터의 연속 실행은 차단되고 다른 액터는 통과해야 한다`() = runBlocking {
+        val tenant = "tenant_cooldown_01"
+        ensureTenant(tenant)
+        val dispatcher = DagWorkflowDispatcher(mapOf("TEST_NODE" to testExecutor()), auditLogger, jedis = jedis)
+        val wf = WorkflowDefinition(
+            trigger = WorkflowTrigger("trig_cd", "test.event", listOf("a")),
+            nodes = listOf(node("a")),
+            cooldownSeconds = 5
+        )
+
+        val e1 = testEvent(tenant, "corr_cd_1").copy(actor = EventEntity("minecraft_player", "player-1"))
+        val e2 = testEvent(tenant, "corr_cd_2").copy(actor = EventEntity("minecraft_player", "player-1"))
+        val e3 = testEvent(tenant, "corr_cd_3").copy(actor = EventEntity("minecraft_player", "player-2"))
+
+        assertEquals("SUCCESS", dispatcher.run(wf, e1, workflowId = "wf_cd").status)
+        assertEquals("SKIPPED_COOLDOWN", dispatcher.run(wf, e2, workflowId = "wf_cd").status)
+        assertEquals("SUCCESS", dispatcher.run(wf, e3, workflowId = "wf_cd").status)
+        assertEquals(2, counts["a"]?.get())
+    }
+
+    @Test
+    fun `Discord 이벤트 수신 시 동일 테넌트 ACTIVE account_links만 역조회되어 변수가 주입되어야 한다`() = runBlocking {
+        val tenant = "tenant_link_01"
+        val otherTenant = "tenant_link_02"
+        ensureTenant(tenant)
+        ensureTenant(otherTenant)
+        val testUserId = "111222333444555666"
+        val activeUuid = UUID.randomUUID()
+
+        transaction(database) {
+            AccountLinks.insert {
+                it[id] = "link_active"
+                it[tenantId] = tenant
+                it[discordUserId] = testUserId
+                it[minecraftUuid] = activeUuid
+                it[minecraftUsername] = "LinkedAlex"
+                it[status] = "ACTIVE"
+                it[verifiedAt] = OffsetDateTime.now()
+            }
+            AccountLinks.insert {
+                it[id] = "link_pending_other"
+                it[tenantId] = otherTenant
+                it[discordUserId] = "999888777666555444"
+                it[minecraftUuid] = UUID.randomUUID()
+                it[minecraftUsername] = "OtherUser"
+                it[status] = "ACTIVE"
+                it[verifiedAt] = OffsetDateTime.now()
+            }
+        }
+
+        var capturedUuid: String? = null
+        var capturedNick: String? = null
+        val captureExec = object : NodeExecutor {
+            override val supportedNodeType = "CAPTURE"
+            override suspend fun execute(context: WorkflowContext, inputs: Map<String, JsonElement>): NodeResult {
+                capturedUuid = VariableResolver.resolve("{Minecraft_UUID}", context)
+                capturedNick = VariableResolver.resolve("{User_Nickname}", context)
+                return NodeResult.Success()
+            }
+        }
+
+        val dispatcher = DagWorkflowDispatcher(mapOf("CAPTURE" to captureExec), auditLogger, jedis = jedis, database = database)
+        val wf = WorkflowDefinition(
+            trigger = WorkflowTrigger("trig_link", "discord.button.clicked", listOf("cap")),
+            nodes = listOf(WorkflowNode("cap", "CAPTURE"))
+        )
+        val event = testEvent(tenant, "corr_link_1").copy(
+            source = "discord",
+            eventType = "discord.button.clicked",
+            actor = EventEntity("discord_user", testUserId),
+            payload = buildJsonObject { put("user_id", JsonPrimitive(testUserId)) }
+        )
+        assertEquals("SUCCESS", dispatcher.run(wf, event).status)
+        assertEquals(activeUuid.toString(), capturedUuid)
+        assertEquals("LinkedAlex", capturedNick)
+
+        // 타 테넌트 Discord 유저는 역조회되지 않아야 함
+        capturedUuid = null
+        capturedNick = null
+        val spoofEvent = event.copy(
+            correlationId = "corr_link_2",
+            actor = EventEntity("discord_user", "999888777666555444"),
+            payload = buildJsonObject { put("user_id", JsonPrimitive("999888777666555444")) }
+        )
+        assertEquals("SUCCESS", dispatcher.run(wf, spoofEvent).status)
+        assertEquals("00000000-0000-0000-0000-000000000000", capturedUuid)
+        assertEquals("UnknownPlayer", capturedNick)
     }
 }

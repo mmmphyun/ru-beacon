@@ -1,16 +1,18 @@
 package com.rubeacon.worker.engine
 
-import java.time.OffsetDateTime
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
+import java.time.OffsetDateTime
 
 /**
  * 템플릿 문자열 내 플레이스홀더 치환 및 미정의 변수 유효성 검증기.
- * docs/WORKFLOW_ENGINE_SPEC.md §5 규격을 준수함.
+ * docs/specs/WORKFLOW_ENGINE_SPEC.md §5 규격을 준수함.
  */
 object VariableResolver {
 
     private val PLACEHOLDER_REGEX = Regex("""\{([a-zA-Z0-9_]+)\}""")
+    private val MODAL_RESERVED_KEYS = setOf("user_id", "custom_id", "modal_id", "interaction_id", "inputs")
 
     /**
      * 기본 제공 예약 변수 목록.
@@ -24,12 +26,17 @@ object VariableResolver {
         "Current_Time",
         "Level",
         "Advancement",
+        "Block_Type",
+        "Entity_Type",
+        "Entity_Name",
+        "World",
+        "Death_Cause",
         "Custom_ID",
         "Command"
     )
 
     /**
-     * EventEnvelope로부터 기본 예약 변수 맵을 추출함.
+     * EventEnvelope로부터 기본 예약 변수 및 Modal_* 변수를 추출함.
      */
     fun extractDefaultVariables(context: WorkflowContext): Map<String, String> {
         val event = context.initialEvent
@@ -38,7 +45,6 @@ object VariableResolver {
         val payload = event.payload
         val defaults = mutableMapOf<String, String>()
 
-        // User_Nickname: context variable -> payload playerName -> actor/subject id -> fallback
         val nickname = context.variables["User_Nickname"]?.toString()
             ?: payload["playerName"]?.jsonPrimitive?.contentOrNull
             ?: (if (actor?.type == "minecraft_player") actor.id else null)
@@ -76,20 +82,60 @@ object VariableResolver {
             ?: payload["advancementId"]?.jsonPrimitive?.contentOrNull
             ?: ""
 
+        defaults["Block_Type"] = context.variables["Block_Type"]?.toString()
+            ?: payload["blockType"]?.jsonPrimitive?.contentOrNull
+            ?: ""
+
+        defaults["Entity_Type"] = context.variables["Entity_Type"]?.toString()
+            ?: payload["entityType"]?.jsonPrimitive?.contentOrNull
+            ?: ""
+
+        defaults["Entity_Name"] = context.variables["Entity_Name"]?.toString()
+            ?: payload["entityName"]?.jsonPrimitive?.contentOrNull
+            ?: payload["entityType"]?.jsonPrimitive?.contentOrNull
+            ?: ""
+
+        defaults["World"] = context.variables["World"]?.toString()
+            ?: payload["world"]?.jsonPrimitive?.contentOrNull
+            ?: ""
+
+        defaults["Death_Cause"] = context.variables["Death_Cause"]?.toString()
+            ?: payload["deathCause"]?.jsonPrimitive?.contentOrNull
+            ?: ""
+
         defaults["Custom_ID"] = context.variables["Custom_ID"]?.toString()
             ?: payload["custom_id"]?.jsonPrimitive?.contentOrNull
+            ?: payload["modal_id"]?.jsonPrimitive?.contentOrNull
             ?: ""
 
         defaults["Command"] = context.variables["Command"]?.toString()
             ?: payload["command"]?.jsonPrimitive?.contentOrNull
             ?: ""
 
+        // Modal 제출 입력(inputs 맵 우선, 구버전 최상위 키 폴백)을 {Modal_*}로 바인딩
+        if (event.eventType == "discord.modal.submitted" || payload.containsKey("inputs")) {
+            val inputsObj = payload["inputs"] as? JsonObject
+            if (inputsObj != null) {
+                inputsObj.forEach { (k, v) ->
+                    defaults["Modal_$k"] = runCatching { v.jsonPrimitive.contentOrNull }.getOrNull() ?: ""
+                }
+            }
+            payload.forEach { (k, v) ->
+                if (k !in MODAL_RESERVED_KEYS && !defaults.containsKey("Modal_$k")) {
+                    val strVal = runCatching { v.jsonPrimitive.contentOrNull }.getOrNull()
+                    if (strVal != null) {
+                        defaults["Modal_$k"] = strVal
+                    }
+                }
+            }
+        }
+
         return defaults
     }
 
     /**
      * 템플릿 문자열의 모든 `{var}` 플레이스홀더를 치환함.
-     * 미선언된 변수가 존재할 경우 [IllegalArgumentException]을 즉시 발생시킴.
+     * 치환값의 개행(\r, \n)을 제거해 명령어·로그 인젝션을 차단함.
      */
     fun resolve(template: String, context: WorkflowContext): String {
         val defaults = extractDefaultVariables(context)
@@ -104,7 +150,7 @@ object VariableResolver {
     }
 
     /**
-     * 워크플로우 배포 시 사전 유효성 검증용 메서드.
+     * 워크플로우 배포 시 사전 유효성 검증용 메서드 (Modal_* 접두사 허용).
      */
     fun validateTemplate(template: String, declaredVariables: Set<String>) {
         val available = DEFAULT_VARIABLE_NAMES + declaredVariables
@@ -112,7 +158,7 @@ object VariableResolver {
 
         PLACEHOLDER_REGEX.findAll(template).forEach { match ->
             val key = match.groupValues[1]
-            if (key !in available) {
+            if (key !in available && !key.startsWith("Modal_")) {
                 missing.add(key)
             }
         }

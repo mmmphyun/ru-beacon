@@ -1,11 +1,12 @@
 package com.rubeacon.worker.db
 
 import kotlinx.coroutines.Dispatchers
-import org.jetbrains.exposed.sql.json.jsonb
+import org.jetbrains.exposed.sql.ReferenceOption
 import org.jetbrains.exposed.sql.Table
 import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.javatime.date
 import org.jetbrains.exposed.sql.javatime.timestampWithTimeZone
+import org.jetbrains.exposed.sql.json.jsonb
 import org.jetbrains.exposed.sql.transactions.experimental.newSuspendedTransaction
 import java.time.OffsetDateTime
 import java.util.UUID
@@ -23,6 +24,35 @@ object Tenants : Table("tenants") {
     val updatedAt = timestampWithTimeZone("updated_at").clientDefault { OffsetDateTime.now() }
 
     override val primaryKey = PrimaryKey(id)
+}
+
+/**
+ * 디스코드-마인크래프트 계정 연동 테이블 매핑 (V1__init_schema.sql).
+ */
+object AccountLinks : Table("account_links") {
+    val id = varchar("id", 64)
+    val tenantId = reference("tenant_id", Tenants.id, onDelete = ReferenceOption.CASCADE)
+    val discordUserId = varchar("discord_user_id", 32)
+    val minecraftUuid = uuid("minecraft_uuid")
+    val minecraftUsername = varchar("minecraft_username", 32)
+    val status = varchar("status", 20) // 'PENDING', 'ACTIVE'
+    val verifiedAt = timestampWithTimeZone("verified_at").nullable()
+    val createdAt = timestampWithTimeZone("created_at").clientDefault { OffsetDateTime.now() }
+
+    override val primaryKey = PrimaryKey(id)
+}
+
+/**
+ * 테넌트별 관리자 2FA 정책 테이블 매핑 (V1__init_schema.sql).
+ */
+object Admin2faPolicies : Table("admin_2fa_policies") {
+    val tenantId = reference("tenant_id", Tenants.id, onDelete = ReferenceOption.CASCADE)
+    val policyMode = varchar("policy_mode", 20).default("MONITOR") // 'DISABLED', 'MONITOR', 'ENFORCE'
+    val authChannelId = varchar("auth_channel_id", 32).nullable()
+    val timeoutSeconds = integer("timeout_seconds").default(60)
+    val updatedAt = timestampWithTimeZone("updated_at").clientDefault { OffsetDateTime.now() }
+
+    override val primaryKey = PrimaryKey(tenantId)
 }
 
 /**
@@ -116,7 +146,7 @@ class AuditLogger {
  */
 object Workflows : Table("workflows") {
     val id = varchar("id", 64)
-    val tenantId = reference("tenant_id", Tenants.id, onDelete = org.jetbrains.exposed.sql.ReferenceOption.CASCADE)
+    val tenantId = reference("tenant_id", Tenants.id, onDelete = ReferenceOption.CASCADE)
     val name = varchar("name", 100)
     val description = text("description").nullable()
     val activeVersion = integer("active_version").nullable()
@@ -131,8 +161,8 @@ object Workflows : Table("workflows") {
  */
 object WorkflowVersions : Table("workflow_versions") {
     val id = varchar("id", 64)
-    val workflowId = reference("workflow_id", Workflows.id, onDelete = org.jetbrains.exposed.sql.ReferenceOption.CASCADE)
-    val tenantId = reference("tenant_id", Tenants.id, onDelete = org.jetbrains.exposed.sql.ReferenceOption.CASCADE)
+    val workflowId = reference("workflow_id", Workflows.id, onDelete = ReferenceOption.CASCADE)
+    val tenantId = reference("tenant_id", Tenants.id, onDelete = ReferenceOption.CASCADE)
     val version = integer("version")
     val status = varchar("status", 20).default("DRAFT") // 'DRAFT', 'TESTING', 'ACTIVE', 'INACTIVE', 'ARCHIVED'
     val definition = jsonb<String>("definition", { it }, { it })
@@ -141,4 +171,3 @@ object WorkflowVersions : Table("workflow_versions") {
 
     override val primaryKey = PrimaryKey(id)
 }
-
