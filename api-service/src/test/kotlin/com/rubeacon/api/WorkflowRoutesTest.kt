@@ -124,6 +124,10 @@ class WorkflowRoutesTest : BaseIntegrationTest() {
         assertEquals(HttpStatusCode.Created, v2Res.status)
         val v2Obj = Json.parseToJsonElement(v2Res.bodyAsText()).jsonObject
         assertEquals(2, v2Obj["version"]!!.jsonPrimitive.content.toInt())
+        val vAuditActions = transaction(database) {
+            AuditLogs.selectAll().where { AuditLogs.tenantId eq tenantId }.map { it[AuditLogs.action] }
+        }
+        assertTrue("WORKFLOW_VERSION_CREATE" in vAuditActions)
 
         // 3. 워크플로우 v2 배포 (POST /api/v1/workflows/{id}/deploy)
         val deployRes = client.post("/api/v1/workflows/$wfId/deploy") {
@@ -211,11 +215,34 @@ class WorkflowRoutesTest : BaseIntegrationTest() {
                 tenantId = tenantId,
                 name = "테스트 마인크래프트 커뮤니티",
                 discordGuildId = "999888777666555444",
-                authChannelId = "1234567890",
+                authChannelId = "123456789012345678",
                 policyMode = "MONITOR"
             )))
         }
         assertEquals(HttpStatusCode.OK, onboardRes.status)
+
+        // 비정상 Snowflake adminRoleId / authChannelId (VARCHAR(32) 초과 포함) 400 차단
+        val badRoleRes = client.post("/api/v1/tenants/onboarding") {
+            contentType(ContentType.Application.Json)
+            setBody(Json.encodeToString(OnboardingRequest(
+                tenantId = tenantId,
+                name = "Role 검증",
+                discordGuildId = "123456789012345678",
+                adminRoleId = "not_a_snowflake_id_longer_than_32_chars_xxx"
+            )))
+        }
+        assertEquals(HttpStatusCode.BadRequest, badRoleRes.status)
+
+        val badChannelRes = client.post("/api/v1/tenants/onboarding") {
+            contentType(ContentType.Application.Json)
+            setBody(Json.encodeToString(OnboardingRequest(
+                tenantId = tenantId,
+                name = "Channel 검증",
+                discordGuildId = "123456789012345678",
+                authChannelId = "bad_ch"
+            )))
+        }
+        assertEquals(HttpStatusCode.BadRequest, badChannelRes.status)
 
         // v0.3 이연 대상 ENFORCE는 400 차단 (DEC-081)
         val enforceRes = client.post("/api/v1/tenants/onboarding") {
@@ -558,6 +585,25 @@ class WorkflowRoutesTest : BaseIntegrationTest() {
             )))
         }
         assertEquals(HttpStatusCode.BadRequest, negCooldownRes.status)
+
+        // 비정상 nodes 원소 및 next_node_ids 타입 -> 500 크래시 없이 400 차단
+        val nonObjNodeRes = client.post("/api/v1/workflows") {
+            contentType(ContentType.Application.Json)
+            setBody(Json.encodeToString(CreateWorkflowRequest(
+                tenantId, "NonObjNode",
+                definition = """{"version":1,"trigger":{"id":"t1","event_type":"T"},"nodes":[123]}"""
+            )))
+        }
+        assertEquals(HttpStatusCode.BadRequest, nonObjNodeRes.status)
+
+        val badNextNodeRes = client.post("/api/v1/workflows") {
+            contentType(ContentType.Application.Json)
+            setBody(Json.encodeToString(CreateWorkflowRequest(
+                tenantId, "BadNextNode",
+                definition = """{"version":1,"trigger":{"id":"t1","event_type":"T"},"nodes":[{"id":"n1","next_node_ids":"bad"}]}"""
+            )))
+        }
+        assertEquals(HttpStatusCode.BadRequest, badNextNodeRes.status)
 
         // 미인증 ID 열거 방지 -> 401 Unauthorized
         System.setProperty("DEV_MOCK_AUTH", "false")

@@ -278,6 +278,10 @@ fun Route.panelAndChatRoutes(
                 call.respond(HttpStatusCode.BadRequest, mapOf("error" to "description은 4096자 이하여야 합니다."))
                 return@post
             }
+            if (req.embedColor !in 0..0xFFFFFF) {
+                call.respond(HttpStatusCode.BadRequest, mapOf("error" to "embedColor는 0x000000-0xFFFFFF 범위여야 합니다."))
+                return@post
+            }
             if (req.buttons.size !in 1..5) {
                 call.respond(HttpStatusCode.BadRequest, mapOf("error" to "버튼은 1개 이상 5개 이하로 지정해야 합니다."))
                 return@post
@@ -330,8 +334,8 @@ fun Route.panelAndChatRoutes(
 
             val actorId = call.resolveUserSession()?.discordUserId ?: "dev_mock"
             val panelId = "pnl_" + UUID.randomUUID().toString().replace("-", "").take(16)
-            val safeTitle = escapeDiscordMentions(req.title.trim())
-            val safeDescription = escapeDiscordMentions(req.description)
+            val safeTitle = escapeDiscordMentions(req.title.trim()).take(256)
+            val safeDescription = escapeDiscordMentions(req.description).take(4096)
             val buttonsJson = RuBeaconJson.default.encodeToString(normalizedButtons)
             val modalJson = normalizedModal?.let { RuBeaconJson.default.encodeToString(it) }
             val now = OffsetDateTime.now()
@@ -341,7 +345,7 @@ fun Route.panelAndChatRoutes(
                     it[id] = panelId
                     it[tenantId] = req.tenantId
                     it[channelId] = req.channelId
-                    it[title] = safeTitle.take(256)
+                    it[title] = safeTitle
                     it[description] = safeDescription
                     it[embedColor] = req.embedColor
                     it[buttons] = buttonsJson

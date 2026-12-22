@@ -3,6 +3,7 @@ package com.rubeacon.api.service
 import com.rubeacon.api.db.AccountLinks
 import com.rubeacon.api.db.Tenants
 import org.jetbrains.exposed.sql.ResultRow
+import org.jetbrains.exposed.sql.SortOrder
 import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.selectAll
@@ -30,6 +31,7 @@ sealed interface VerifyResult {
     data object NotFound : VerifyResult
     data object TooManyAttempts : VerifyResult
     data object Forbidden : VerifyResult
+    data object LimitExceeded : VerifyResult
 }
 
 /**
@@ -140,6 +142,12 @@ class AccountLinkService {
         code: String,
         expectedDiscordUserId: String? = null
     ): VerifyResult = transaction {
+        val tenant = Tenants
+            .selectAll()
+            .where { Tenants.id eq tenantId }
+            .forUpdate()
+            .singleOrNull() ?: return@transaction VerifyResult.NotFound
+
         val link = AccountLinks
             .selectAll()
             .where {
@@ -150,7 +158,7 @@ class AccountLinkService {
             .forUpdate()
             .singleOrNull() ?: return@transaction VerifyResult.NotFound
 
-        verifyLinkRow(link, code, expectedDiscordUserId)
+        verifyLinkRow(link, code, expectedDiscordUserId, tenant[Tenants.maxAccountLinksPerUser])
     }
 
     /**
@@ -161,6 +169,12 @@ class AccountLinkService {
         discordUserId: String,
         code: String
     ): VerifyResult = transaction {
+        val tenant = Tenants
+            .selectAll()
+            .where { Tenants.id eq tenantId }
+            .forUpdate()
+            .singleOrNull() ?: return@transaction VerifyResult.NotFound
+
         val pending = AccountLinks
             .selectAll()
             .where {
@@ -168,23 +182,29 @@ class AccountLinkService {
                         (AccountLinks.discordUserId eq discordUserId) and
                         (AccountLinks.status eq "PENDING")
             }
+            .orderBy(AccountLinks.createdAt, SortOrder.DESC)
             .forUpdate()
             .toList()
+        val now = OffsetDateTime.now()
         val matched = pending.firstOrNull { row ->
             val expected = row[AccountLinks.verificationCode] ?: return@firstOrNull false
             MessageDigest.isEqual(
                 expected.uppercase().toByteArray(Charsets.UTF_8),
                 code.trim().uppercase().toByteArray(Charsets.UTF_8)
             )
+        } ?: pending.firstOrNull { row ->
+            val exp = row[AccountLinks.codeExpiresAt]
+            exp != null && now.isBefore(exp)
         } ?: pending.firstOrNull() ?: return@transaction VerifyResult.NotFound
 
-        verifyLinkRow(matched, code, discordUserId)
+        verifyLinkRow(matched, code, discordUserId, tenant[Tenants.maxAccountLinksPerUser])
     }
 
     private fun verifyLinkRow(
         link: ResultRow,
         code: String,
-        expectedDiscordUserId: String?
+        expectedDiscordUserId: String?,
+        maxAllowed: Int
     ): VerifyResult {
         if (expectedDiscordUserId != null && link[AccountLinks.discordUserId] != expectedDiscordUserId) {
             return VerifyResult.Forbidden
@@ -215,6 +235,17 @@ class AccountLinkService {
             }
             return if (newAttempts >= 5) VerifyResult.TooManyAttempts else VerifyResult.InvalidCode
         }
+
+        val activeCount = AccountLinks
+            .selectAll()
+            .where {
+                (AccountLinks.tenantId eq link[AccountLinks.tenantId]) and
+                    (AccountLinks.discordUserId eq link[AccountLinks.discordUserId]) and
+                    (AccountLinks.status eq "ACTIVE") and
+                    (AccountLinks.minecraftUuid neq link[AccountLinks.minecraftUuid])
+            }
+            .count()
+        if (activeCount >= maxAllowed) return VerifyResult.LimitExceeded
 
         AccountLinks.update({ AccountLinks.id eq linkId }) {
             it[AccountLinks.status] = "ACTIVE"

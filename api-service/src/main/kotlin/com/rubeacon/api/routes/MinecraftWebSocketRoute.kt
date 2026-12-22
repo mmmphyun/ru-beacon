@@ -138,6 +138,8 @@ fun Route.minecraftWebSocketRoutes(
                             val sanitized = chatPayload.copy(
                                 direction = "MC_TO_DISCORD",
                                 instanceId = instanceId,
+                                channelId = null,
+                                avatarUrl = null,
                                 author = sanitizeDiscordMentions(chatPayload.author).take(64),
                                 message = sanitizeDiscordMentions(chatPayload.message).take(1000)
                             )

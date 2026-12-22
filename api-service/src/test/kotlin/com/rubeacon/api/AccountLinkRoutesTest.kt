@@ -150,6 +150,13 @@ class AccountLinkRoutesTest : BaseIntegrationTest() {
         assertEquals(HttpStatusCode.Conflict, res2.status)
         val linkRes2 = RuBeaconJson.default.decodeFromString<ApiResponse>(res2.bodyAsText())
         kotlin.test.assertFalse(linkRes2.success)
+
+        // 3. 본인(discord_legit)의 ACTIVE 계정 재요청 강등 시도 -> 409 Conflict 차단
+        val selfDowngradeRes = client.post("/api/v1/accounts/link/request") {
+            contentType(ContentType.Application.Json)
+            setBody(RuBeaconJson.default.encodeToString(req1))
+        }
+        assertEquals(HttpStatusCode.Conflict, selfDowngradeRes.status)
     }
 
     @Test
@@ -323,6 +330,72 @@ class AccountLinkRoutesTest : BaseIntegrationTest() {
                 setBody(RuBeaconJson.default.encodeToString(VerifyRequestDto(tenantId, minecraftUuid = null, discordUserId = "discord_slash_user", code = dcCode)))
             }
             assertEquals(HttpStatusCode.OK, dcVerifyRes.status)
+        } finally {
+            System.clearProperty("INTERNAL_SERVICE_SECRET")
+            System.setProperty("DEV_MOCK_AUTH", "true")
+        }
+    }
+
+    @Test
+    fun `내부 서비스 시크릿 프록시는 20rpm IP 버킷을 우회하고 다중 PENDING 순차 인증 쿼터 우회는 409로 차단되어야 한다`() = testApplication {
+        val tenantId = "tenant_proxy_quota"
+        val internalSecret = "test-proxy-internal-secret"
+        transaction(database) {
+            Tenants.insert {
+                it[id] = tenantId
+                it[name] = "프록시 쿼터 테넌트"
+                it[discordGuildId] = "111111111111111111"
+                it[maxAccountLinksPerUser] = 2
+            }
+        }
+        System.setProperty("INTERNAL_SERVICE_SECRET", internalSecret)
+        application {
+            module(database = database, jedis = jedis, ipRateLimitCapacity = 100L, startRedisCommandConsumer = false, startStaleReaper = false)
+        }
+        val client = createClient {}
+
+        try {
+            // 1. 동일 IP에서 서로 다른 22개 UUID로 내부 시크릿 verify 호출 -> 429 없이 전부 404
+            System.setProperty("DEV_MOCK_AUTH", "false")
+            repeat(22) {
+                val res = client.post("/api/v1/accounts/link/verify") {
+                    contentType(ContentType.Application.Json)
+                    header("X-Internal-Service-Secret", internalSecret)
+                    setBody(RuBeaconJson.default.encodeToString(VerifyRequestDto(tenantId, UUID.randomUUID().toString(), code = "ABCDEF")))
+                }
+                assertEquals(HttpStatusCode.NotFound, res.status)
+            }
+
+            // 2. 다중 PENDING 3건 발급 후 순차 인증 -> 3번째는 409 Conflict 차단
+            System.setProperty("DEV_MOCK_AUTH", "true")
+            val uuidsAndCodes = (1..3).map { i ->
+                val u = UUID.randomUUID().toString()
+                val res = client.post("/api/v1/accounts/link/request") {
+                    contentType(ContentType.Application.Json)
+                    setBody(RuBeaconJson.default.encodeToString(LinkRequestDto(tenantId, "discord_multi_pending", u, "Player$i")))
+                }
+                assertEquals(HttpStatusCode.OK, res.status)
+                u to RuBeaconJson.default.decodeFromString<ApiResponse>(res.bodyAsText()).code!!
+            }
+            System.setProperty("DEV_MOCK_AUTH", "false")
+            val v1 = client.post("/api/v1/accounts/link/verify") {
+                contentType(ContentType.Application.Json)
+                header("X-Internal-Service-Secret", internalSecret)
+                setBody(RuBeaconJson.default.encodeToString(VerifyRequestDto(tenantId, uuidsAndCodes[0].first, uuidsAndCodes[0].second)))
+            }
+            val v2 = client.post("/api/v1/accounts/link/verify") {
+                contentType(ContentType.Application.Json)
+                header("X-Internal-Service-Secret", internalSecret)
+                setBody(RuBeaconJson.default.encodeToString(VerifyRequestDto(tenantId, uuidsAndCodes[1].first, uuidsAndCodes[1].second)))
+            }
+            val v3 = client.post("/api/v1/accounts/link/verify") {
+                contentType(ContentType.Application.Json)
+                header("X-Internal-Service-Secret", internalSecret)
+                setBody(RuBeaconJson.default.encodeToString(VerifyRequestDto(tenantId, uuidsAndCodes[2].first, uuidsAndCodes[2].second)))
+            }
+            assertEquals(HttpStatusCode.OK, v1.status)
+            assertEquals(HttpStatusCode.OK, v2.status)
+            assertEquals(HttpStatusCode.Conflict, v3.status)
         } finally {
             System.clearProperty("INTERNAL_SERVICE_SECRET")
             System.setProperty("DEV_MOCK_AUTH", "true")

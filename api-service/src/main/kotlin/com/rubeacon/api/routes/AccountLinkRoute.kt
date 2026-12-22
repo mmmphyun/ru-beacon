@@ -135,11 +135,19 @@ fun Route.accountLinkRoutes(
                 }
             }
 
-            // 1. 미인증 IP 기반 스팸 방어 (피해자 UUID 버킷 소모 방지)
-            val clientIp = (call.request.headers["CF-Connecting-IP"]
-                ?: call.request.headers["X-Forwarded-For"]?.split(",")?.firstOrNull()?.trim()
-                ?: call.request.origin.remoteHost).trim().take(64).ifBlank { "unknown" }
-            if (rateLimiter != null) {
+            val internalSecretHeader = call.request.headers["X-Internal-Service-Secret"]
+            val isInternalService = !internalSecretHeader.isNullOrBlank() &&
+                AuthConfig.internalServiceSecret.isNotBlank() &&
+                MessageDigest.isEqual(
+                    internalSecretHeader.toByteArray(Charsets.UTF_8),
+                    AuthConfig.internalServiceSecret.toByteArray(Charsets.UTF_8)
+                )
+
+            // 1. 미인증/비내부 IP 기반 스팸 방어 (단일 Pod bot-service 프록시 공유 버킷 병목 해소)
+            if (!isInternalService && rateLimiter != null) {
+                val clientIp = (call.request.headers["CF-Connecting-IP"]
+                    ?: call.request.headers["X-Forwarded-For"]?.split(",")?.firstOrNull()?.trim()
+                    ?: call.request.origin.remoteHost).trim().take(64).ifBlank { "unknown" }
                 val ipLimit = rateLimiter.check("ratelimit:account-verify:ip:$clientIp", capacity = 20L, refillRatePerSec = 20.0 / 60.0)
                 if (!ipLimit.allowed) {
                     onRateLimited()
@@ -152,14 +160,6 @@ fun Route.accountLinkRoutes(
             // 2. 인증 가드 (대상별 버킷 차감 이전 수행 -> 미인증 잠금 DoS 차단)
             var expectedDiscordUserId: String? = null
             if (!AuthConfig.isDevMockAuth) {
-                val internalSecretHeader = call.request.headers["X-Internal-Service-Secret"]
-                val isInternalService = !internalSecretHeader.isNullOrBlank() &&
-                    AuthConfig.internalServiceSecret.isNotBlank() &&
-                    MessageDigest.isEqual(
-                        internalSecretHeader.toByteArray(Charsets.UTF_8),
-                        AuthConfig.internalServiceSecret.toByteArray(Charsets.UTF_8)
-                    )
-
                 val instanceId = call.request.headers[TransportConstants.HEADER_INSTANCE_ID]
                 val instanceToken = call.request.headers[TransportConstants.HEADER_INSTANCE_TOKEN]
                 val isValidInstance = !isInternalService &&
@@ -229,6 +229,9 @@ fun Route.accountLinkRoutes(
                 }
                 VerifyResult.NotFound -> {
                     call.respond(HttpStatusCode.NotFound, ApiResponse(success = false, message = "대기 중인 연동 요청을 찾을 수 없습니다"))
+                }
+                VerifyResult.LimitExceeded -> {
+                    call.respond(HttpStatusCode.Conflict, ApiResponse(success = false, message = "최대 연동 가능 계정 수를 초과했습니다"))
                 }
             }
         }

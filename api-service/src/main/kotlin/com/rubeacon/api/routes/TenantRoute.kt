@@ -100,6 +100,16 @@ fun Route.tenantRoutes(
                 call.respond(HttpStatusCode.BadRequest, mapOf("error" to "유효하지 않은 policyMode입니다(v0.2.0 허용: DISABLED, MONITOR): ${req.policyMode}"))
                 return@post
             }
+            if (!req.adminRoleId.isNullOrBlank() && !SNOWFLAKE_REGEX.matches(req.adminRoleId)) {
+                call.respond(HttpStatusCode.BadRequest, mapOf("error" to "adminRoleId는 유효한 Snowflake ID여야 합니다."))
+                return@post
+            }
+            if (!req.authChannelId.isNullOrBlank() && !SNOWFLAKE_REGEX.matches(req.authChannelId)) {
+                call.respond(HttpStatusCode.BadRequest, mapOf("error" to "authChannelId는 유효한 Snowflake ID여야 합니다."))
+                return@post
+            }
+            val normalizedAdminRoleId = req.adminRoleId?.takeIf { it.isNotBlank() }
+            val normalizedAuthChannelId = req.authChannelId?.takeIf { it.isNotBlank() }
 
             val session = call.resolveUserSession()
             if (session == null && !AuthConfig.isDevMockAuth) {
@@ -141,7 +151,7 @@ fun Route.tenantRoutes(
                         it[id] = req.tenantId
                         it[name] = req.name
                         it[discordGuildId] = req.discordGuildId
-                        it[adminRoleId] = req.adminRoleId
+                        it[adminRoleId] = normalizedAdminRoleId
                         it[createdAt] = now
                         it[updatedAt] = now
                     }
@@ -149,7 +159,7 @@ fun Route.tenantRoutes(
                     Tenants.update({ Tenants.id eq req.tenantId }) {
                         it[name] = req.name
                         it[discordGuildId] = req.discordGuildId
-                        it[adminRoleId] = req.adminRoleId
+                        it[adminRoleId] = normalizedAdminRoleId
                         it[updatedAt] = now
                     }
                 }
@@ -169,14 +179,14 @@ fun Route.tenantRoutes(
                     Admin2faPolicies.insert {
                         it[tenantId] = req.tenantId
                         it[policyMode] = req.policyMode
-                        it[authChannelId] = req.authChannelId
+                        it[authChannelId] = normalizedAuthChannelId
                         it[timeoutSeconds] = 60
                         it[updatedAt] = now
                     }
                 } else {
                     Admin2faPolicies.update({ Admin2faPolicies.tenantId eq req.tenantId }) {
                         it[policyMode] = req.policyMode
-                        it[authChannelId] = req.authChannelId
+                        it[authChannelId] = normalizedAuthChannelId
                         it[updatedAt] = now
                     }
                 }

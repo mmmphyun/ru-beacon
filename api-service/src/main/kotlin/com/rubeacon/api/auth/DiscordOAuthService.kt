@@ -94,7 +94,7 @@ class DiscordOAuthService(
     private fun oauthTokenKey(userId: String): String = "$REDIS_CACHE_PREFIX$userId:oauth_token"
     private fun memberRolesKey(userId: String, guildId: String): String = "$REDIS_CACHE_PREFIX$userId:guild:$guildId:roles"
 
-    fun storeOAuthTokens(userId: String, tokens: DiscordOAuthTokens) {
+    suspend fun storeOAuthTokens(userId: String, tokens: DiscordOAuthTokens) = withContext(Dispatchers.IO) {
         try {
             val encrypted = encrypt(json.encodeToString(tokens))
             jedis.setex(oauthTokenKey(userId), OAUTH_TOKEN_TTL_SECONDS, encrypted)
@@ -103,10 +103,10 @@ class DiscordOAuthService(
         }
     }
 
-    fun loadOAuthTokens(userId: String): DiscordOAuthTokens? {
-        return try {
-            val encrypted = jedis.get(oauthTokenKey(userId)) ?: return null
-            val plain = decrypt(encrypted) ?: return null
+    suspend fun loadOAuthTokens(userId: String): DiscordOAuthTokens? = withContext(Dispatchers.IO) {
+        try {
+            val encrypted = jedis.get(oauthTokenKey(userId)) ?: return@withContext null
+            val plain = decrypt(encrypted) ?: return@withContext null
             json.decodeFromString<DiscordOAuthTokens>(plain)
         } catch (e: Exception) {
             logger.warn("OAuth 토큰 복호화 조회 실패: userId={}, error={}", userId, e.message)
@@ -114,7 +114,7 @@ class DiscordOAuthService(
         }
     }
 
-    fun clearOAuthTokens(userId: String) {
+    suspend fun clearOAuthTokens(userId: String) = withContext(Dispatchers.IO) {
         try {
             jedis.del(oauthTokenKey(userId))
         } catch (e: Exception) {
@@ -236,13 +236,20 @@ class DiscordOAuthService(
      */
     suspend fun getCachedUserGuilds(userId: String, accessToken: String? = null): List<DiscordGuildInfo> {
         val cacheKey = REDIS_CACHE_PREFIX + userId + ":guilds"
-        try {
-            val cachedJson = jedis.get(cacheKey)
-            if (!cachedJson.isNullOrBlank()) {
-                return json.decodeFromString(cachedJson)
+        val cachedJson = withContext(Dispatchers.IO) {
+            try {
+                jedis.get(cacheKey)
+            } catch (e: Exception) {
+                logger.warn("Redis 길드 캐시 조회 실패, API 직접 조회 시도: {}", e.message)
+                null
             }
-        } catch (e: Exception) {
-            logger.warn("Redis 길드 캐시 조회 실패, API 직접 조회 시도: {}", e.message)
+        }
+        if (!cachedJson.isNullOrBlank()) {
+            try {
+                return json.decodeFromString(cachedJson)
+            } catch (e: Exception) {
+                logger.warn("Redis 길드 캐시 역직렬화 실패, API 직접 조회 시도: {}", e.message)
+            }
         }
 
         val storedTokens = if (accessToken.isNullOrBlank()) loadOAuthTokens(userId) else null
@@ -263,10 +270,12 @@ class DiscordOAuthService(
         }
 
         if (status in 200..299 && guilds.isNotEmpty()) {
-            try {
-                jedis.setex(cacheKey, REDIS_CACHE_TTL_SECONDS, json.encodeToString(guilds))
-            } catch (e: Exception) {
-                logger.warn("Redis 길드 캐시 적재 실패: {}", e.message)
+            withContext(Dispatchers.IO) {
+                try {
+                    jedis.setex(cacheKey, REDIS_CACHE_TTL_SECONDS, json.encodeToString(guilds))
+                } catch (e: Exception) {
+                    logger.warn("Redis 길드 캐시 적재 실패: {}", e.message)
+                }
             }
         }
         return guilds
@@ -281,13 +290,20 @@ class DiscordOAuthService(
         if (guild.roles.contains(adminRoleId)) return true
 
         val roleCacheKey = memberRolesKey(userId, guild.id)
-        try {
-            val cachedRoles = jedis.get(roleCacheKey)
-            if (cachedRoles != null) {
-                return json.decodeFromString<List<String>>(cachedRoles).contains(adminRoleId)
+        val cachedRoles = withContext(Dispatchers.IO) {
+            try {
+                jedis.get(roleCacheKey)
+            } catch (e: Exception) {
+                logger.warn("Redis 역할 캐시 조회 실패: userId={}, guildId={}, error={}", userId, guild.id, e.message)
+                null
             }
-        } catch (e: Exception) {
-            logger.warn("Redis 역할 캐시 조회 실패: userId={}, guildId={}, error={}", userId, guild.id, e.message)
+        }
+        if (cachedRoles != null) {
+            try {
+                return json.decodeFromString<List<String>>(cachedRoles).contains(adminRoleId)
+            } catch (e: Exception) {
+                logger.warn("Redis 역할 캐시 역직렬화 실패: userId={}, guildId={}, error={}", userId, guild.id, e.message)
+            }
         }
 
         val storedTokens = loadOAuthTokens(userId)
@@ -315,10 +331,12 @@ class DiscordOAuthService(
 
         if (status in 200..299) {
             val ttl = if (roles.isNotEmpty()) REDIS_CACHE_TTL_SECONDS else EMPTY_ROLES_CACHE_TTL_SECONDS
-            try {
-                jedis.setex(roleCacheKey, ttl, json.encodeToString(roles))
-            } catch (e: Exception) {
-                logger.warn("Redis 역할 캐시 적재 실패: {}", e.message)
+            withContext(Dispatchers.IO) {
+                try {
+                    jedis.setex(roleCacheKey, ttl, json.encodeToString(roles))
+                } catch (e: Exception) {
+                    logger.warn("Redis 역할 캐시 적재 실패: {}", e.message)
+                }
             }
         }
         return roles.contains(adminRoleId)
@@ -327,7 +345,7 @@ class DiscordOAuthService(
     /**
      * Redis 길드 및 멤버 역할 캐시 강제 무효화. (암호화 OAuth 토큰은 유지)
      */
-    fun invalidateGuildsCache(userId: String) {
+    suspend fun invalidateGuildsCache(userId: String) = withContext(Dispatchers.IO) {
         val cacheKey = REDIS_CACHE_PREFIX + userId + ":guilds"
         try {
             jedis.del(cacheKey)

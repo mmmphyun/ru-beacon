@@ -138,6 +138,12 @@ class PanelAndChatRoutesTest : BaseIntegrationTest() {
         }
         assertEquals(HttpStatusCode.BadRequest, invalidChannelRes.status)
 
+        val badColorRes = client.post("/api/v1/panels/publish") {
+            contentType(ContentType.Application.Json)
+            setBody(Json.encodeToString(PublishPanelRequest(tenantId, "123456789012345678", "색상 오류", embedColor = -1, buttons = listOf(PanelButtonDto("b1", "버튼")))))
+        }
+        assertEquals(HttpStatusCode.BadRequest, badColorRes.status)
+
         val badRes = client.post("/api/v1/panels/publish") {
             contentType(ContentType.Application.Json)
             setBody(Json.encodeToString(PublishPanelRequest(tenantId, "123456789012345678", "빈 패널", buttons = emptyList())))
@@ -281,6 +287,53 @@ class PanelAndChatRoutesTest : BaseIntegrationTest() {
         } finally {
             runCatching { brokenJedis.close() }
             mockServer.stop(0)
+        }
+    }
+
+    @Test
+    fun `비개발 모드에서 봇 토큰 미설정 시 채널 검증은 BOT_UNAVAILABLE 503 Fail-Closed로 차단되어야 한다`() = testApplication {
+        val ownerUser = "user_panel_bot_unavail"
+        jedis.setex(
+            "rubeacon:discord:user:$ownerUser:guilds",
+            300,
+            Json.encodeToString(listOf(com.rubeacon.api.auth.DiscordGuildInfo(id = guildId, name = "패널 서버", isOwner = true)))
+        )
+        val unconfiguredBot = DiscordBotRestService(jedis = jedis, botToken = "")
+        application {
+            module(
+                database = database,
+                jedis = jedis,
+                botRestService = unconfiguredBot,
+                startRedisCommandConsumer = false,
+                startStaleReaper = false
+            )
+        }
+        val client = createClient { install(io.ktor.client.plugins.cookies.HttpCookies) }
+        System.setProperty("DEV_MOCK_AUTH", "true")
+        client.post("/api/v1/auth/dev-mock-login") {
+            contentType(ContentType.Application.Json)
+            setBody(Json.encodeToString(com.rubeacon.api.auth.DevMockLoginRequest(discordUserId = ownerUser, username = "Owner")))
+        }
+        System.setProperty("DEV_MOCK_AUTH", "false")
+        try {
+            val panelRes = client.post("/api/v1/panels/publish") {
+                contentType(ContentType.Application.Json)
+                setBody(Json.encodeToString(PublishPanelRequest(
+                    tenantId = tenantId,
+                    channelId = "123456789012345678",
+                    title = "봇 미설정 테스트",
+                    buttons = listOf(PanelButtonDto("btn_1", "버튼"))
+                )))
+            }
+            assertEquals(HttpStatusCode.ServiceUnavailable, panelRes.status)
+
+            val relayRes = client.put("/api/v1/tenants/$tenantId/chat-relay") {
+                contentType(ContentType.Application.Json)
+                setBody(Json.encodeToString(UpdateChatRelayRequest(enabled = true, discordChannelId = "123456789012345678")))
+            }
+            assertEquals(HttpStatusCode.ServiceUnavailable, relayRes.status)
+        } finally {
+            System.setProperty("DEV_MOCK_AUTH", "true")
         }
     }
 }

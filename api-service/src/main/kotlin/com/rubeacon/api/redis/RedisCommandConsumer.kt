@@ -147,15 +147,19 @@ class RedisCommandConsumer(
      * 백그라운드 코루틴으로 무한 스트림 폴링 루프를 시작함.
      */
     fun start(scope: CoroutineScope): Job = scope.launch(Dispatchers.IO) {
-        ensureConsumerGroup()
         log.info("RedisCommandConsumer 폴링 시작: consumerId={}", consumerId)
 
         val streams = mapOf(RedisNamespaces.STREAM_COMMANDS_REQUEST to StreamEntryID.UNRECEIVED_ENTRY)
         val readParams = XReadGroupParams.xReadGroupParams().count(10).block(1000)
 
+        var groupReady = false
         var backoffMs = 1_000L
         while (isActive) {
             try {
+                if (!groupReady) {
+                    ensureConsumerGroup()
+                    groupReady = true
+                }
                 val response = jedis.xreadGroup(
                     RedisNamespaces.GROUP_API_INGRESS,
                     consumerId,

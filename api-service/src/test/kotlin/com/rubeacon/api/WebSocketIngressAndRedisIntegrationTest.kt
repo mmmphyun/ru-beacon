@@ -293,6 +293,7 @@ class WebSocketIngressAndRedisIntegrationTest : BaseIntegrationTest() {
         assertNotNull(payloadInRedis)
         assertTrue(payloadInRedis.contains("minecraft.player.level_up"))
         assertTrue(payloadInRedis.contains("Steve"))
+        assertTrue(payloadInRedis.contains("\"$tenantId:mc:lvl:"), "idempotencyKey에 tenantId 접두사가 강제되어야 합니다")
     }
 
     @Test
@@ -704,6 +705,8 @@ class WebSocketIngressAndRedisIntegrationTest : BaseIntegrationTest() {
         }) {
             val chat = com.rubeacon.common.transport.ChatRelayPayload(
                 direction = "MC_TO_DISCORD",
+                channelId = "987654321098765432",
+                avatarUrl = "https://evil.example/a.png",
                 author = "Steve @everyone",
                 message = "안녕 @everyone @here"
             )
@@ -712,6 +715,8 @@ class WebSocketIngressAndRedisIntegrationTest : BaseIntegrationTest() {
             assertEquals(tenantId, msg.tenantId)
             assertEquals(instanceId, msg.instanceId)
             assertEquals("MC_TO_DISCORD", msg.payload.direction)
+            kotlin.test.assertNull(msg.payload.channelId, "MC_TO_DISCORD channelId는 서버에서 제거되어야 합니다")
+            kotlin.test.assertNull(msg.payload.avatarUrl, "MC_TO_DISCORD avatarUrl은 서버에서 제거되어야 합니다")
             assertTrue(!msg.payload.author.contains("@everyone"), "author 멘션도 이스케이프되어야 합니다")
             assertTrue(!msg.payload.message.contains("@everyone"), "@everyone 멘션은 이스케이프되어야 합니다")
             assertTrue(!msg.payload.message.contains("@here"), "@here 멘션은 이스케이프되어야 합니다")
@@ -777,5 +782,65 @@ class WebSocketIngressAndRedisIntegrationTest : BaseIntegrationTest() {
             close()
         }
         assertEquals(0, jedis.xrange(RedisNamespaces.STREAM_EVENTS_ALL, "-", "+").size)
+    }
+
+    @Test
+    fun `WSS PING 프레임도 20pps 레이트리밋에 적용되어 rubeacon_rate_limit_rejected_total ws 카운터가 증가해야 한다`() = testApplication {
+        val tenantId = "tenant_ws_ping_rl"
+        val networkId = "net_ws_ping_rl"
+        val instanceId = "inst_ws_ping_rl"
+        val rawToken = "ws-ping-rl-token"
+        transaction(database) {
+            Tenants.insert {
+                it[id] = tenantId
+                it[name] = "Ping RL"
+                it[discordGuildId] = "guild_ws_ping_rl"
+            }
+            MinecraftNetworks.insert {
+                it[id] = networkId
+                it[this.tenantId] = tenantId
+                it[name] = "Ping Net"
+            }
+            MinecraftInstances.insert {
+                it[id] = instanceId
+                it[this.networkId] = networkId
+                it[this.tenantId] = tenantId
+                it[instanceType] = "BACKEND"
+                it[name] = "Ping Inst"
+                it[tokenHash] = authService.hashToken(rawToken)
+                it[status] = "OFFLINE"
+            }
+        }
+        jedis.del("ratelimit:ws:$tenantId")
+        val registry = io.micrometer.prometheus.PrometheusMeterRegistry(io.micrometer.prometheus.PrometheusConfig.DEFAULT)
+        application {
+            module(
+                database = database,
+                jedis = jedis,
+                authService = authService,
+                sessionRegistry = sessionRegistry,
+                wsFrameRateLimitCapacity = 2L,
+                wsFrameRateLimitRefillRate = 0.0,
+                meterRegistry = registry,
+                startRedisCommandConsumer = false,
+                startStaleReaper = false
+            )
+        }
+        val client = createClient { install(WebSockets) }
+        client.webSocket("/ws/minecraft/v1", request = {
+            header(TransportConstants.HEADER_TENANT_ID, tenantId)
+            header(TransportConstants.HEADER_INSTANCE_ID, instanceId)
+            header(TransportConstants.HEADER_INSTANCE_TOKEN, rawToken)
+        }) {
+            repeat(5) { i ->
+                send(Frame.Text(RuBeaconJson.default.encodeToString(WebSocketFrame.ping("trc_rl_$i"))))
+            }
+            withTimeout(5000) { incoming.receive() }
+            withTimeout(5000) { incoming.receive() }
+            kotlinx.coroutines.delay(150)
+            close()
+        }
+        val wsRejected = registry.find("rubeacon_rate_limit_rejected_total").tag("layer", "ws").counter()?.count() ?: 0.0
+        assertTrue(wsRejected >= 1.0, "PING 과다 전송 시 ws 레이트리밋 카운터가 증가해야 합니다 (actual=$wsRejected)")
     }
 }

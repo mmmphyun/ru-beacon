@@ -520,4 +520,63 @@ class TenantAuthAndRbacTest : BaseIntegrationTest() {
             mockServer.stop(0)
         }
     }
+
+    @Test
+    fun `hasTenantAdminRole은 멤버 역할 API 401 응답 시 리프레시 토큰으로 갱신 후 재시도해야 한다`() = testApplication {
+        val mockServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val port = mockServer.address.port
+        mockServer.createContext("/api/users/@me/guilds") { ex ->
+            val body = """[{"id":"$guildA","name":"알파 서버","owner":false,"permissions":"0"}]""".toByteArray(Charsets.UTF_8)
+            ex.sendResponseHeaders(200, body.size.toLong())
+            ex.responseBody.use { it.write(body) }
+        }
+        mockServer.createContext("/api/users/@me/guilds/$guildA/member") { ex ->
+            val authHeader = ex.requestHeaders.getFirst("Authorization") ?: ""
+            if (authHeader == "Bearer refreshed-member-token") {
+                val body = """{"roles":["$adminRoleA"]}""".toByteArray(Charsets.UTF_8)
+                ex.sendResponseHeaders(200, body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            } else {
+                val body = """{"message":"401: Unauthorized"}""".toByteArray(Charsets.UTF_8)
+                ex.sendResponseHeaders(401, body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            }
+        }
+        mockServer.createContext("/api/oauth2/token") { ex ->
+            val body = """{"access_token":"refreshed-member-token","refresh_token":"new-refresh","expires_in":3600}""".toByteArray(Charsets.UTF_8)
+            ex.sendResponseHeaders(200, body.size.toLong())
+            ex.responseBody.use { it.write(body) }
+        }
+        mockServer.start()
+
+        try {
+            val testUserId = "user_member_refresh_01"
+            val oauthService = DiscordOAuthService(
+                jedis = jedis,
+                sessionSecret = "unit-test-aes-secret",
+                discordApiBaseUrl = "http://127.0.0.1:$port/api"
+            )
+            oauthService.storeOAuthTokens(
+                testUserId,
+                DiscordOAuthTokens(accessToken = "expired-member-token", refreshToken = "valid-refresh")
+            )
+            oauthService.invalidateGuildsCache(testUserId)
+
+            application {
+                module(database = database, jedis = jedis, sessionSecret = "unit-test-aes-secret", oauthService = oauthService)
+            }
+            val client = createClient { install(HttpCookies) }
+            System.setProperty("DEV_MOCK_AUTH", "true")
+            client.post("/api/v1/auth/dev-mock-login") {
+                contentType(ContentType.Application.Json)
+                setBody(Json.encodeToString(DevMockLoginRequest(discordUserId = testUserId, username = "MemberRefreshUser")))
+            }
+            System.setProperty("DEV_MOCK_AUTH", "false")
+
+            val res = client.get("/api/v1/tenants/$tenantA")
+            assertEquals(HttpStatusCode.OK, res.status)
+        } finally {
+            mockServer.stop(0)
+        }
+    }
 }

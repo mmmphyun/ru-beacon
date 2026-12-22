@@ -23,6 +23,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -140,6 +141,22 @@ fun parseWorkflowJson(definitionJson: String): JsonObject? {
         if (cooldown < 0) return null
         val nodes = obj["nodes"]?.jsonArray ?: return null
         if (nodes.size > 200) return null
+        for (nodeEl in nodes) {
+            val nodeObj = nodeEl as? JsonObject ?: return null
+            val nodeId = (nodeObj["id"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            if (nodeId.isNullOrBlank()) return null
+            nodeObj["next_node_ids"]?.let { nextEl ->
+                val arr = nextEl as? JsonArray ?: return null
+                if (arr.any { (it as? JsonPrimitive)?.isString != true }) return null
+            }
+            nodeObj["branches"]?.let { branchesEl ->
+                val bObj = branchesEl as? JsonObject ?: return null
+                for (branchList in bObj.values) {
+                    val arr = branchList as? JsonArray ?: return null
+                    if (arr.any { (it as? JsonPrimitive)?.isString != true }) return null
+                }
+            }
+        }
         obj
     } catch (_: Exception) {
         null
@@ -433,6 +450,7 @@ fun Route.workflowRoutes(
         post("/{id}/versions") {
             val workflowId = call.parameters["id"] ?: return@post call.respond(HttpStatusCode.BadRequest)
             val (tenantId, _) = call.authorizeWorkflow(workflowId, oauthService) ?: return@post
+            val actorId = call.resolveUserSession()?.discordUserId ?: "system"
             val req = call.receive<CreateVersionRequest>()
             if (parseWorkflowJson(req.definition) == null) {
                 call.respond(HttpStatusCode.BadRequest, mapOf("error" to "MALFORMED_JSON", "message" to "Workflow definition is empty or invalid JSON"))
@@ -457,6 +475,14 @@ fun Route.workflowRoutes(
                     it[createdAt] = now
                 }
                 Workflows.update({ Workflows.id eq workflowId }) { it[updatedAt] = now }
+                recordAuditLogInTx(
+                    tenantId = tenantId,
+                    actorId = actorId,
+                    action = "WORKFLOW_VERSION_CREATE",
+                    targetType = "WORKFLOW",
+                    targetId = workflowId,
+                    detailsJson = """{"version":$nextVer}"""
+                )
                 nextVer
             }
             call.respond(HttpStatusCode.Created, WorkflowActionResponse(workflowId = workflowId, version = newVersion, status = "DRAFT"))
