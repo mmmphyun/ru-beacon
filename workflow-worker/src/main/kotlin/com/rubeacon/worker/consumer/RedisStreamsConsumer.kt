@@ -37,7 +37,8 @@ class RedisStreamsConsumer(
     private val groupName: String = RedisNamespaces.GROUP_WORKER,
     private val consumerName: String = "worker_${UUID.randomUUID().toString().take(8)}",
     private val dlqStream: String = DEFAULT_DLQ_STREAM,
-    private val maxDeliveries: Long = 3
+    private val maxDeliveries: Long = 3,
+    private val onEventProcessed: (suspend (EventEnvelope) -> Unit)? = null
 ) {
     companion object {
         const val DEFAULT_DLQ_STREAM = RedisNamespaces.STREAM_EVENTS_DLQ
@@ -181,7 +182,7 @@ class RedisStreamsConsumer(
                 var succeeded = 0
                 for (wf in workflows) {
                     try {
-                        dispatcher.run(wf.definition, event)
+                        dispatcher.run(wf.definition, event, workflowId = wf.workflowId)
                         succeeded++
                     } catch (e: CancellationException) {
                         throw e
@@ -200,6 +201,7 @@ class RedisStreamsConsumer(
                     throw lastError
                 }
             }
+            onEventProcessed?.invoke(event)
 
             withContext(Dispatchers.IO) { jedis.xack(stream, groupName, entry.id) }
             true

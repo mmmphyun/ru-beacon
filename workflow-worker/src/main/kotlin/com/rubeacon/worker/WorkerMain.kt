@@ -3,6 +3,7 @@ package com.rubeacon.worker
 import com.rubeacon.common.redis.RedisNamespaces
 import com.rubeacon.worker.consumer.RedisStreamsConsumer
 import com.rubeacon.worker.db.AuditLogger
+import com.rubeacon.worker.engine.Admin2faMonitorHandler
 import com.rubeacon.worker.engine.AttendanceReservationExecutor
 import com.rubeacon.worker.engine.ConditionBranchExecutor
 import com.rubeacon.worker.engine.DagWorkflowDispatcher
@@ -102,6 +103,7 @@ fun main() {
     ).associateBy { it.supportedNodeType }
 
     val dispatcher = DagWorkflowDispatcher(executors, auditLogger, jedis = jedis, database = database)
+    val admin2faMonitorHandler = Admin2faMonitorHandler(database, jedis, auditLogger)
     val json = Json { ignoreUnknownKeys = true }
 
     val cachedWorkflowLookup = CachedWorkflowLookup(
@@ -116,6 +118,9 @@ fun main() {
         dispatcher = dispatcher,
         workflowLookup = { event ->
             cachedWorkflowLookup.lookupAll(event.eventType, event.tenantId, event.payload)
+        },
+        onEventProcessed = { event ->
+            admin2faMonitorHandler.handleIfApplicable(event)
         }
     )
     val workerScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
