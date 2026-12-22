@@ -201,7 +201,16 @@ class RedisStreamsConsumer(
                     throw lastError
                 }
             }
-            onEventProcessed?.invoke(event)
+            // 워크플로우 실행 성공 후 부가 훅(2FA Monitor) 예외로 인해 멱등키가 해제되어 워크플로우가 재실행되지 않도록 격리
+            if (onEventProcessed != null) {
+                try {
+                    onEventProcessed.invoke(event)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    log.error("[{}] onEventProcessed hook failed (isolated): {}", event.correlationId, e.message, e)
+                }
+            }
 
             withContext(Dispatchers.IO) { jedis.xack(stream, groupName, entry.id) }
             true
@@ -226,7 +235,7 @@ class RedisStreamsConsumer(
             val pendingEntries = jedis.xpending(
                 stream,
                 groupName,
-                XPendingParams.xPendingParams().count(100)
+                XPendingParams.xPendingParams(entryId, entryId, 1)
             )
             pendingEntries.firstOrNull { it.id == entryId }?.deliveredTimes ?: 1L
         }.getOrDefault(1L)
@@ -238,24 +247,27 @@ class RedisStreamsConsumer(
         payloadJson: String?,
         reason: String
     ) = withContext(Dispatchers.IO) {
-        try {
-            val dlqFields = mutableMapOf(
-                "original_stream" to stream,
-                "original_entry_id" to entry.id.toString(),
-                "reason" to reason,
-                "failed_at" to java.time.Instant.now().toString()
-            )
-            if (payloadJson != null) {
-                dlqFields["payload"] = payloadJson
-            }
+        val dlqFields = mutableMapOf(
+            "original_stream" to stream,
+            "original_entry_id" to entry.id.toString(),
+            "reason" to reason,
+            "failed_at" to java.time.Instant.now().toString()
+        )
+        if (payloadJson != null) {
+            dlqFields["payload"] = payloadJson
+        }
+        val written = try {
             jedis.xadd(
                 dlqStream,
                 XAddParams.xAddParams().maxLen(RedisNamespaces.STREAM_MAX_LEN).approximateTrimming(),
                 dlqFields
             )
+            true
         } catch (e: Exception) {
-            log.error("Failed to write entry {} to DLQ {}: {}", entry.id, dlqStream, e.message, e)
-        } finally {
+            log.error("Failed to write entry {} to DLQ {} (keeping Pending to prevent data loss): {}", entry.id, dlqStream, e.message, e)
+            false
+        }
+        if (written) {
             try {
                 jedis.xack(stream, groupName, entry.id)
             } catch (e: Exception) {

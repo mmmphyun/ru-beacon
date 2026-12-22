@@ -48,7 +48,8 @@ data class WorkflowContext(
     val correlationId: String,
     val initialEvent: EventEnvelope,
     val variables: Map<String, Any?> = emptyMap(),
-    val currentNodeId: String? = null
+    val currentNodeId: String? = null,
+    val workflowId: String? = null
 ) {
     fun withVariable(key: String, value: Any?): WorkflowContext {
         return copy(variables = variables + (key to value))

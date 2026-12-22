@@ -5,6 +5,7 @@ import com.rubeacon.worker.db.AccountLinks
 import com.rubeacon.worker.db.AttendanceQuotas
 import com.rubeacon.worker.db.RewardReservations
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -59,17 +60,20 @@ private fun baseDiscordAckFields(
 ): MutableMap<String, String> {
     val event = context.initialEvent
     val playerName = VariableResolver.extractDefaultVariables(context)["User_Nickname"] ?: "UnknownPlayer"
+    val rawNodeId = context.currentNodeId ?: "default"
+    val scopedNodeId = if (!context.workflowId.isNullOrBlank()) "${context.workflowId}:$rawNodeId" else rawNodeId
     val map = mutableMapOf(
         "action" to action,
         "tenant_id" to context.tenantId,
         "correlation_id" to context.correlationId,
-        "node_id" to (context.currentNodeId ?: "default"),
+        "node_id" to scopedNodeId,
         "event_id" to event.eventId,
         "event_type" to event.eventType,
         "player_name" to playerName,
         "occurred_at" to event.occurredAt,
         "instance_id" to event.sourceInstanceId
     )
+    if (!context.workflowId.isNullOrBlank()) map["workflow_id"] = context.workflowId
     if (!channelId.isNullOrBlank()) map["channel_id"] = channelId
     if (!channelName.isNullOrBlank()) map["channel_name"] = channelName.take(100)
     return map
@@ -182,12 +186,18 @@ class DiscordSendMessageExecutor(
     val sentMessages = mutableListOf<Map<String, String>>()
 
     override suspend fun execute(context: WorkflowContext, inputs: Map<String, JsonElement>): NodeResult {
-        val channelId = inputs["channel_id"]?.jsonPrimitive?.contentOrNull
+        val channelId = inputs["channel_id"]?.jsonPrimitive?.contentOrNull?.trim()
             ?: return NodeResult.Failure("Missing 'channel_id'", "INVALID_INPUT")
+        if (!SNOWFLAKE_REGEX.matches(channelId)) {
+            return NodeResult.Failure("Invalid Discord channel_id snowflake: $channelId", "INVALID_INPUT")
+        }
         val messageTemplate = inputs["message"]?.jsonPrimitive?.contentOrNull
             ?: return NodeResult.Failure("Missing 'message'", "INVALID_INPUT")
         val channelName = inputs["channel_name"]?.jsonPrimitive?.contentOrNull
         val resolvedMessage = VariableResolver.resolve(messageTemplate, context)
+        if (resolvedMessage.isBlank() || resolvedMessage.length > 2000) {
+            return NodeResult.Failure("Message must be 1..2000 chars", "INVALID_INPUT")
+        }
 
         val payload = baseDiscordAckFields("SEND_MESSAGE", context, channelId, channelName).apply {
             put("content", resolvedMessage)
@@ -216,8 +226,11 @@ class DiscordSendEmbedExecutor(
     val sentEmbeds = mutableListOf<Map<String, String>>()
 
     override suspend fun execute(context: WorkflowContext, inputs: Map<String, JsonElement>): NodeResult {
-        val channelId = inputs["channel_id"]?.jsonPrimitive?.contentOrNull
+        val channelId = inputs["channel_id"]?.jsonPrimitive?.contentOrNull?.trim()
             ?: return NodeResult.Failure("Missing 'channel_id'", "INVALID_INPUT")
+        if (!SNOWFLAKE_REGEX.matches(channelId)) {
+            return NodeResult.Failure("Invalid Discord channel_id snowflake: $channelId", "INVALID_INPUT")
+        }
         val titleRaw = inputs["embed_title"]?.jsonPrimitive?.contentOrNull
             ?: inputs["title"]?.jsonPrimitive?.contentOrNull
             ?: return NodeResult.Failure("Missing 'title'", "INVALID_INPUT")
@@ -242,22 +255,29 @@ class DiscordSendEmbedExecutor(
         if (fieldsArray != null && fieldsArray.size > 25) {
             return NodeResult.Failure("Embed fields must be <= 25", "INVALID_INPUT")
         }
+        var totalChars = title.length + description.length
         val resolvedFieldsJson = fieldsArray?.let { arr ->
             buildJsonArray {
                 arr.forEach { el ->
-                    val obj = el as? JsonObject ?: return@forEach
-                    val name = VariableResolver.resolve(obj["name"]?.jsonPrimitive?.contentOrNull ?: "", context).take(256)
-                    val value = VariableResolver.resolve(obj["value"]?.jsonPrimitive?.contentOrNull ?: "", context).take(1024)
+                    val obj = el as? JsonObject
+                        ?: return NodeResult.Failure("Embed field element must be an object", "INVALID_INPUT")
+                    val name = VariableResolver.resolve(obj["name"]?.jsonPrimitive?.contentOrNull ?: "", context)
+                    val value = VariableResolver.resolve(obj["value"]?.jsonPrimitive?.contentOrNull ?: "", context)
                     val inline = obj["inline"]?.jsonPrimitive?.booleanOrNull ?: false
-                    if (name.isNotBlank() && value.isNotBlank()) {
-                        add(buildJsonObject {
-                            put("name", name)
-                            put("value", value)
-                            put("inline", inline)
-                        })
+                    if (name.isBlank() || name.length > 256 || value.isBlank() || value.length > 1024) {
+                        return NodeResult.Failure("Invalid embed field name/value length", "INVALID_INPUT")
                     }
+                    totalChars += name.length + value.length
+                    add(buildJsonObject {
+                        put("name", name)
+                        put("value", value)
+                        put("inline", inline)
+                    })
                 }
             }.toString()
+        }
+        if (totalChars > 6000) {
+            return NodeResult.Failure("Embed total text length must be <= 6000 chars", "INVALID_INPUT")
         }
 
         val buttonsArray = inputs["buttons"] as? JsonArray
@@ -267,7 +287,8 @@ class DiscordSendEmbedExecutor(
         val buttonsJson = buttonsArray?.let { arr ->
             buildJsonArray {
                 arr.forEach { el ->
-                    val obj = el as? JsonObject ?: return@forEach
+                    val obj = el as? JsonObject
+                        ?: return NodeResult.Failure("Button element must be an object", "INVALID_INPUT")
                     val customId = obj["customId"]?.jsonPrimitive?.contentOrNull
                         ?: obj["custom_id"]?.jsonPrimitive?.contentOrNull ?: ""
                     val label = obj["label"]?.jsonPrimitive?.contentOrNull ?: ""
@@ -327,14 +348,17 @@ class DiscordAddRoleExecutor(
             return NodeResult.Failure("Invalid Discord user_id snowflake: $userId", "INVALID_INPUT")
         }
 
+        val rawNodeId = context.currentNodeId ?: "default"
+        val scopedNodeId = if (!context.workflowId.isNullOrBlank()) "${context.workflowId}:$rawNodeId" else rawNodeId
         val payload = mutableMapOf(
             "action" to "ADD_ROLE",
             "tenant_id" to context.tenantId,
             "role_id" to roleId,
             "user_id" to userId,
             "correlation_id" to context.correlationId,
-            "node_id" to (context.currentNodeId ?: "default")
+            "node_id" to scopedNodeId
         )
+        if (!context.workflowId.isNullOrBlank()) payload["workflow_id"] = context.workflowId
         roleActions.add(payload)
         if (jedis != null) {
             withContext(Dispatchers.IO) {
@@ -461,6 +485,26 @@ class AttendanceReservationExecutor(
 
     private suspend fun resolveLinkedPlayerUuid(context: WorkflowContext): UUID? {
         val event = context.initialEvent
+        val isDiscordEvent = event.source == "discord" || event.actor?.type == "discord_user"
+
+        // Discord 이벤트는 사전 주입된 variables.Minecraft_UUID를 신뢰하지 않고 항상 account_links(ACTIVE)로 해석
+        if (isDiscordEvent && database != null) {
+            val discordUserId = event.payload["user_id"]?.jsonPrimitive?.contentOrNull
+                ?: (if (event.actor?.type == "discord_user") event.actor?.id else null)
+                ?: return null
+            return newSuspendedTransaction(Dispatchers.IO, database) {
+                AccountLinks.selectAll().where {
+                    (AccountLinks.tenantId eq context.tenantId) and
+                        (AccountLinks.discordUserId eq discordUserId) and
+                        (AccountLinks.status eq "ACTIVE")
+                }
+                    .orderBy(AccountLinks.verifiedAt, SortOrder.DESC)
+                    .limit(1)
+                    .singleOrNull()
+                    ?.get(AccountLinks.minecraftUuid)
+            }
+        }
+
         val direct = context.variables["Minecraft_UUID"]?.toString()
             ?: event.payload["playerUuid"]?.jsonPrimitive?.contentOrNull
             ?: (if (event.actor?.type == "minecraft_player") event.actor?.id else null)
@@ -468,21 +512,7 @@ class AttendanceReservationExecutor(
             val parsed = runCatching { UUID.fromString(direct.removeSurrounding("\"")) }.getOrNull()
             if (parsed != null) return parsed
         }
-        if (database == null) return null
-        val discordUserId = event.payload["user_id"]?.jsonPrimitive?.contentOrNull
-            ?: (if (event.actor?.type == "discord_user") event.actor?.id else null)
-            ?: return null
-        return newSuspendedTransaction(Dispatchers.IO, database) {
-            AccountLinks.selectAll().where {
-                (AccountLinks.tenantId eq context.tenantId) and
-                    (AccountLinks.discordUserId eq discordUserId) and
-                    (AccountLinks.status eq "ACTIVE")
-            }
-                .orderBy(AccountLinks.verifiedAt, SortOrder.DESC)
-                .limit(1)
-                .singleOrNull()
-                ?.get(AccountLinks.minecraftUuid)
-        }
+        return null
     }
 
     private suspend fun reserve(
@@ -636,7 +666,8 @@ class AttendanceReservationExecutor(
 
     private suspend fun rollbackRedis(playersKey: String, playerUuid: UUID, correlationId: String) {
         if (jedis == null) return
-        withContext(Dispatchers.IO) {
+        // 코루틴 취소(CancellationException) 중에도 2-Tier SREM 보상 롤백이 반드시 완료되도록 NonCancellable 보장
+        withContext(NonCancellable + Dispatchers.IO) {
             runCatching { jedis.srem(playersKey, playerUuid.toString()) }
                 .onSuccess { log.info("[{}] Redis compensation rollback completed: player={}, key={}", correlationId, playerUuid, playersKey) }
                 .onFailure { e -> log.error("[{}] [CRITICAL] Dual-Write Redis rollback failed: player={}, error={}", correlationId, playerUuid, e.message, e) }

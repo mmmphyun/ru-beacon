@@ -299,4 +299,60 @@ class RedisStreamsConsumerTest : BaseWorkerIntegrationTest() {
         assertEquals(1, recovered)
         assertEquals("1", jedis.get(idempKey))
     }
+
+    @Test
+    fun `maxDeliveries 초과 시 DLQ 격리 및 XACK 처리되고 onEventProcessed 예외는 성공 워크플로우를 재실행시키지 않아야 한다`() = runBlocking {
+        val tenantId = "tenant_dlq_max"
+        ensureTenant(tenantId)
+        val streamKey = RedisNamespaces.STREAM_EVENTS_ALL
+        val dlqKey = "stream:events:dlq:max_test"
+
+        // 1) maxDeliveries 초과 -> DLQ 격리
+        val alwaysFail = RedisStreamsConsumer(
+            jedis = jedis,
+            dispatcher = dispatcher,
+            workflowLookup = { throw RuntimeException("persistent error") },
+            groupName = "max-dlq-group",
+            consumerName = "max-dlq-worker",
+            dlqStream = dlqKey,
+            maxDeliveries = 2
+        )
+        val ev1 = EventEnvelope(
+            eventId = "evt_max_1",
+            eventType = "minecraft.player.level_up",
+            source = "minecraft",
+            sourceInstanceId = "inst_01",
+            tenantId = tenantId,
+            occurredAt = "2026-12-22T00:00:00Z",
+            receivedAt = "2026-12-22T00:00:00Z",
+            correlationId = "corr_max_1",
+            idempotencyKey = "idemp_max_1",
+            actor = EventEntity("minecraft_player", "Steve")
+        )
+        jedis.xadd(streamKey, XAddParams.xAddParams(), mapOf("payload" to RuBeaconJson.default.encodeToString(ev1)))
+        assertEquals(0, alwaysFail.processBatch(streamKey, count = 1, blockMs = 500))
+        assertEquals(0, alwaysFail.autoClaimStaleMessages(streamKey, minIdleMs = 0, count = 1))
+        assertEquals(1L, jedis.xlen(dlqKey))
+        assertTrue(jedis.xpending(streamKey, "max-dlq-group", XPendingParams.xPendingParams().count(10)).isEmpty())
+
+        // 2) onEventProcessed 예외 격리 -> 워크플로우 1회만 실행되고 XACK 완료
+        jedis.del(streamKey)
+        val hookRunCount = java.util.concurrent.atomic.AtomicInteger(0)
+        val hooked = RedisStreamsConsumer(
+            jedis = jedis,
+            dispatcher = dispatcher,
+            workflowLookup = {
+                hookRunCount.incrementAndGet()
+                listOf(ActiveWorkflow("wf_hook", WorkflowDefinition(version = 1, trigger = WorkflowTrigger("t", "minecraft.player.level_up"), nodes = emptyList())))
+            },
+            groupName = "hook-iso-group",
+            consumerName = "hook-iso-worker",
+            onEventProcessed = { throw RuntimeException("2FA hook failed") }
+        )
+        val ev2 = ev1.copy(eventId = "evt_hook_1", idempotencyKey = "idemp_hook_1", correlationId = "corr_hook_1")
+        jedis.xadd(streamKey, XAddParams.xAddParams(), mapOf("payload" to RuBeaconJson.default.encodeToString(ev2)))
+        assertEquals(1, hooked.processBatch(streamKey, count = 10, blockMs = 500))
+        assertEquals(1, hookRunCount.get())
+        assertTrue(jedis.xpending(streamKey, "hook-iso-group", XPendingParams.xPendingParams().count(10)).isEmpty())
+    }
 }

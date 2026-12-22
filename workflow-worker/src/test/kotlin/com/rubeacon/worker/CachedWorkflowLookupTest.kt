@@ -118,7 +118,7 @@ class CachedWorkflowLookupTest : BaseWorkerIntegrationTest() {
     }
 
     @Test
-    fun `trigger filters가 지정된 워크플로우는 payload 일치 시에만 반환되어야 한다`() {
+    fun `trigger filters가 지정된 워크플로우는 payload 일치 시에만 반환되어야 한다`() = runBlocking {
         insertWorkflow(
             id = "wf_btn_a",
             eventType = "discord.button.clicked",
@@ -149,7 +149,7 @@ class CachedWorkflowLookupTest : BaseWorkerIntegrationTest() {
     }
 
     @Test
-    fun `modal_id 페이로드는 custom_id 필터와 호환 매칭되어야 한다`() {
+    fun `modal_id 페이로드는 custom_id 필터와 호환 매칭되어야 한다`() = runBlocking {
         insertWorkflow(
             id = "wf_modal_a",
             eventType = "discord.modal.submitted",

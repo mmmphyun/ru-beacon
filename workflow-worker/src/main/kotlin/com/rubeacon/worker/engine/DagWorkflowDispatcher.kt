@@ -78,9 +78,11 @@ class DagWorkflowDispatcher(
         }
 
         // 3. Discord 이벤트 수신 시 account_links(ACTIVE) 기반 마인크래프트 계정 자동 역조회
+        //    (워크플로우 정의 variables에 사전 주입된 Minecraft_UUID를 신뢰하지 않음)
         val resolvedVars = definition.variables.toMutableMap<String, Any?>()
         val isDiscordEvent = event.source == "discord" || event.actor?.type == "discord_user"
-        if (isDiscordEvent && !resolvedVars.containsKey("Minecraft_UUID") && database != null) {
+        if (isDiscordEvent && database != null) {
+            resolvedVars.remove("Minecraft_UUID")
             val discordUserId = event.payload["user_id"]?.jsonPrimitive?.contentOrNull
                 ?: event.actor?.id?.takeIf { it.isNotBlank() }
             if (!discordUserId.isNullOrBlank()) {
@@ -111,7 +113,8 @@ class DagWorkflowDispatcher(
             tenantId = event.tenantId,
             correlationId = event.correlationId,
             initialEvent = event,
-            variables = resolvedVars
+            variables = resolvedVars,
+            workflowId = workflowId
         )
 
         val completedNodes = Collections.synchronizedList(mutableListOf<String>())

@@ -140,4 +140,33 @@ class DiscordNodesAnd2faMonitorTest : BaseWorkerIntegrationTest() {
         assertNotNull(cached)
         assertTrue(cached.contains("modal_apply"))
     }
+
+    @Test
+    fun `신규 노드 경계값 및 비정상 Snowflake 검증이 동작하고 workflowId 스코프 node_id가 부여되어야 한다`() = runBlocking {
+        val embedExec = DiscordSendEmbedExecutor(jedis)
+        val ctx = WorkflowContext(tenantId, "corr_bnd", baseEvent("minecraft.player.level_up"), currentNodeId = "n1", workflowId = "wf_alpha")
+        // 잘못된 channel_id
+        assertTrue(embedExec.execute(ctx, mapOf("channel_id" to JsonPrimitive("bad"), "title" to JsonPrimitive("ok"))) is NodeResult.Failure)
+        // 제목 257자 초과
+        assertTrue(embedExec.execute(ctx, mapOf("channel_id" to JsonPrimitive("123456789012345678"), "title" to JsonPrimitive("a".repeat(257)))) is NodeResult.Failure)
+        // 필드 26개 초과
+        val tooManyFields = buildJsonArray {
+            repeat(26) { add(buildJsonObject { put("name", "k"); put("value", "v") }) }
+        }
+        assertTrue(embedExec.execute(ctx, mapOf("channel_id" to JsonPrimitive("123456789012345678"), "title" to JsonPrimitive("ok"), "fields" to tooManyFields)) is NodeResult.Failure)
+        // 버튼 6개 초과
+        val tooManyButtons = buildJsonArray {
+            repeat(6) { add(buildJsonObject { put("customId", "b$it"); put("label", "L") }) }
+        }
+        assertTrue(embedExec.execute(ctx, mapOf("channel_id" to JsonPrimitive("123456789012345678"), "title" to JsonPrimitive("ok"), "buttons" to tooManyButtons)) is NodeResult.Failure)
+        // 정상 발행 시 node_id에 workflowId 접두사 포함
+        assertTrue(embedExec.execute(ctx, mapOf("channel_id" to JsonPrimitive("123456789012345678"), "title" to JsonPrimitive("ok"))) is NodeResult.Success)
+        val fields = jedis.xrange(RedisNamespaces.STREAM_DISCORD_ACTIONS, "-", "+").last().fields
+        assertEquals("wf_alpha:n1", fields["node_id"])
+        assertEquals("wf_alpha", fields["workflow_id"])
+
+        val modalExec = DiscordOpenModalExecutor(jedis)
+        assertTrue(modalExec.execute(ctx, mapOf("custom_id" to JsonPrimitive("c1"), "title" to JsonPrimitive("a".repeat(46)), "fields" to buildJsonArray { add(buildJsonObject { put("customId", "f1"); put("label", "l1") }) })) is NodeResult.Failure)
+        assertTrue(modalExec.execute(ctx, mapOf("custom_id" to JsonPrimitive("c1"), "title" to JsonPrimitive("ok"), "fields" to buildJsonArray {})) is NodeResult.Failure)
+    }
 }

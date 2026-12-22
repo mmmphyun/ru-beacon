@@ -12,6 +12,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -54,14 +55,17 @@ class CachedWorkflowLookup(
     /**
      * 테넌트 ID, 이벤트 타입 및 페이로드 필터에 매칭되는 모든 활성 워크플로우 반환.
      */
-    fun lookupAll(
+    suspend fun lookupAll(
         eventType: String,
         tenantId: String,
         payload: JsonObject = buildJsonObject {}
     ): List<ActiveWorkflow> {
-        val byEventType = cache.get(tenantId) {
-            onCacheMiss?.invoke()
-            loadTenantWorkflows(tenantId)
+        val cached = cache.getIfPresent(tenantId)
+        val byEventType = cached ?: withContext(Dispatchers.IO) {
+            cache.get(tenantId) {
+                onCacheMiss?.invoke()
+                loadTenantWorkflows(tenantId)
+            }
         } ?: emptyMap()
 
         val candidates = byEventType[eventType] ?: return emptyList()
@@ -72,7 +76,14 @@ class CachedWorkflowLookup(
         eventType: String,
         tenantId: String,
         payload: JsonObject = buildJsonObject {}
-    ): List<ActiveWorkflow> = lookupAll(eventType, tenantId, payload)
+    ): List<ActiveWorkflow> {
+        val byEventType = cache.get(tenantId) {
+            onCacheMiss?.invoke()
+            loadTenantWorkflows(tenantId)
+        } ?: emptyMap()
+        val candidates = byEventType[eventType] ?: return emptyList()
+        return candidates.filter { matchesFilters(it.definition.trigger.filters, payload) }
+    }
 
     private fun loadTenantWorkflows(tenantId: String): Map<String, List<ActiveWorkflow>> {
         val grouped = mutableMapOf<String, MutableList<ActiveWorkflow>>()

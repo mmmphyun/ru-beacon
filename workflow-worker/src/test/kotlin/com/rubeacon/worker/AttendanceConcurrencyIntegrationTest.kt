@@ -389,4 +389,61 @@ class AttendanceConcurrencyIntegrationTest : BaseWorkerIntegrationTest() {
         assertTrue(rel is NodeResult.Success)
         assertEquals(0L, jedis.scard(AttendanceReservationExecutor.playersKey(tenantId, rewardDate)))
     }
+
+    @Test
+    fun `Discord 이벤트에 variables Minecraft_UUID를 사전 주입해도 미연동 유저는 ACCOUNT_NOT_LINKED로 차단되어야 한다`() = runBlocking {
+        val executor = AttendanceReservationExecutor(jedis, database)
+        val unlinkedUser = "777666555444333222"
+        val event = EventEnvelope(
+            eventId = "evt_spoof_uuid",
+            eventType = "discord.button.clicked",
+            source = "discord",
+            sourceInstanceId = "bot-01",
+            tenantId = tenantId,
+            occurredAt = "2026-12-22T00:00:00Z",
+            receivedAt = "2026-12-22T00:00:00Z",
+            correlationId = "corr_spoof_uuid",
+            idempotencyKey = "idemp_spoof_uuid",
+            actor = EventEntity("discord_user", unlinkedUser)
+        )
+        val spoofedCtx = WorkflowContext(
+            tenantId = tenantId,
+            correlationId = "corr_spoof_uuid",
+            initialEvent = event,
+            variables = mapOf("Minecraft_UUID" to UUID.randomUUID().toString())
+        )
+        val res = executor.execute(spoofedCtx, mapOf("action" to JsonPrimitive("RESERVE"), "total_limit" to JsonPrimitive("5")))
+        assertTrue(res is NodeResult.Failure)
+        assertEquals("ACCOUNT_NOT_LINKED", res.errorCode)
+        assertEquals(0L, jedis.scard(AttendanceReservationExecutor.playersKey(tenantId, rewardDate)))
+    }
+
+    @Test
+    fun `DB 쿼터 소진(updatedRows == 0) 시 Redis 선점 Set이 트랜잭션 외부에서 원복되어야 한다`() = runBlocking {
+        val executor = AttendanceReservationExecutor(jedis, database)
+        val p1 = UUID.randomUUID()
+        val p2 = UUID.randomUUID()
+        // DB에는 이미 total_limit=1, reserved_count=1인 상태
+        transaction(database) {
+            AttendanceQuotas.insert {
+                it[id] = "quota_${this@AttendanceConcurrencyIntegrationTest.tenantId}_${this@AttendanceConcurrencyIntegrationTest.rewardDate}"
+                it[AttendanceQuotas.tenantId] = this@AttendanceConcurrencyIntegrationTest.tenantId
+                it[rewardDate] = this@AttendanceConcurrencyIntegrationTest.rewardDate
+                it[totalLimit] = 1
+                it[reservedCount] = 1
+                it[committedCount] = 0
+                it[createdAt] = OffsetDateTime.now()
+                it[updatedAt] = OffsetDateTime.now()
+            }
+        }
+        val res = executor.execute(
+            createTestContext(p2, "corr_db_full"),
+            mapOf("action" to JsonPrimitive("RESERVE"), "total_limit" to JsonPrimitive("1"))
+        )
+        assertTrue(res is NodeResult.Failure)
+        assertEquals("QUOTA_EXCEEDED", res.errorCode)
+        assertEquals(false, jedis.sismember(AttendanceReservationExecutor.playersKey(tenantId, rewardDate), p2.toString()))
+        assertEquals(0L, jedis.scard(AttendanceReservationExecutor.playersKey(tenantId, rewardDate)))
+        assertTrue(p1 != p2)
+    }
 }

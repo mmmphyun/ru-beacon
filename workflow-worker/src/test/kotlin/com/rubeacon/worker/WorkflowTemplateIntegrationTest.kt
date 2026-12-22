@@ -94,7 +94,7 @@ class WorkflowTemplateIntegrationTest : BaseWorkerIntegrationTest() {
                     id = "node_alert_msg",
                     nodeType = "DISCORD_SEND_MESSAGE",
                     inputs = mapOf(
-                        "channel_id" to JsonPrimitive("123456789"),
+                        "channel_id" to JsonPrimitive("123456789012345678"),
                         "message" to JsonPrimitive("레벨이 부족합니다.")
                     )
                 )
