@@ -77,13 +77,13 @@
 
 ### Phase 2: 양방향 워크플로우 엔진 · 봇 · 3단 도배 방어 완성
 
-- [ ] **2.1 `workflow-worker` 단일 스트림 소비 · 다중 워크플로우 실행 · 즉시 캐시 무효화**
+- [x] **2.1 `workflow-worker` 단일 스트림 소비 · 다중 워크플로우 실행 · 즉시 캐시 무효화**
   - `WorkerMain.kt`: `stream:events:all` 단일 스트림 소비로 전환(매 2초 `SELECT * FROM tenants` DB 폴링 제거).
   - `CachedWorkflowLookup.kt`: 반환 타입을 `List<WorkflowDefinition>`으로 변경(동일 이벤트에 활성 워크플로우 전부 실행), `trigger.filters`(`custom_id` 등) 매칭 지원, `pubsub:workflow:invalidate` 구독으로 즉시 무효화.
   - `RedisStreamsConsumer.kt`: `stream:events:all` 기반 XREADGROUP/XAUTOCLAIM 및 DLQ 격리 유지.
   - 테스트: `CachedWorkflowLookupTest`, `RedisStreamsConsumerTest`.
 
-- [ ] **2.2 `workflow-worker` 신규 노드 · 변수 · 쿨타임 · 트랜잭션 순도**
+- [x] **2.2 `workflow-worker` 신규 노드 · 변수 · 쿨타임 · 트랜잭션 순도**
   - `VariableResolver.kt`: 예약 변수 확장(`Block_Type`, `Entity_Type`, `Entity_Name`, `World`, `Death_Cause`, `Modal_*`) 및 Discord 이벤트 수신 시 `account_links` 기반 `User_Nickname`/`Minecraft_UUID` 자동 역조회.
   - `NodeExecutors.kt`:
     - `DISCORD_SEND_EMBED`(색상·제목·설명·필드·버튼 목록 + ACK 메타데이터 완전 전달: `instance_id`, `event_id`, `event_type`, `player_name`, `occurred_at`, `channel_name`, `embed_*`, `node_id`).
@@ -93,7 +93,7 @@
   - `DagWorkflowDispatcher.kt`: `cooldown_seconds` 설정 시 Redis `SET NX EX` 기반 플레이어/워크플로우 쿨타임 가드 적용.
   - 테스트: `VariableResolverTest`, `DagWorkflowDispatcherTest`, `AttendanceConcurrencyIntegrationTest`, `WorkflowTemplateIntegrationTest`.
 
-- [ ] **2.3 `bot-service` 길드-테넌트 매핑 · Rich Embed · 버튼/모달 · 역할 · 채팅 · 2FA Monitor · 429 방어**
+- [x] **2.3 `bot-service` 길드-테넌트 매핑 · Rich Embed · 버튼/모달 · 역할 · 채팅 · 2FA Monitor · 429 방어**
   - `guildId → tenantId` 해석기(Redis 캐시 + DB/API 조회) 추가 후 `stream:events:all` 발행.
   - `DiscordActionConsumer.kt`:
     - 멱등키 `$correlationId:$nodeId` 교정(동일 워크플로우 다중 메시지 드롭 버그 수정).

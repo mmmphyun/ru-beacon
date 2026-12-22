@@ -36,4 +36,18 @@ object DiscordResponseRenderer {
      */
     fun error(reason: String): String =
         "⚠️ **[Ru-Beacon 오류]**\n요청을 처리하는 도중 오류가 발생했습니다: $reason"
+
+    fun guildNotRegistered(): String =
+        "⚠️ **[Ru-Beacon 미연동 서버]**\n이 Discord 서버는 Ru-Beacon 테넌트에 등록되어 있지 않습니다. 대시보드에서 온보딩을 먼저 완료하세요."
+
+    fun verifyResult(status: VerifyLinkStatus): String = when (status) {
+        VerifyLinkStatus.SUCCESS -> "✅ **[계정 연동 완료]**\n마인크래프트 계정 연동이 완료되었습니다."
+        VerifyLinkStatus.INVALID_CODE_FORMAT -> "⚠️ 인증 코드는 4-16자 영문/숫자 형식이어야 합니다."
+        VerifyLinkStatus.INVALID_CODE -> "⚠️ 인증 코드가 일치하지 않습니다. 코드를 다시 확인하세요."
+        VerifyLinkStatus.NOT_FOUND -> "⚠️ 대기 중인 계정 연동 요청을 찾을 수 없습니다."
+        VerifyLinkStatus.EXPIRED -> "⚠️ 인증 코드가 만료되었습니다. 인게임에서 다시 발급하세요."
+        VerifyLinkStatus.CONFLICT -> "⚠️ 최대 연동 가능 계정 수를 초과했거나 이미 연동된 계정입니다."
+        VerifyLinkStatus.RATE_LIMITED -> "⚠️ 인증 요청이 너무 많습니다. 잠시 후 다시 시도하세요."
+        VerifyLinkStatus.UNAVAILABLE -> "⚠️ 현재 인증 서버에 연결할 수 없습니다. 잠시 후 다시 시도하세요."
+    }
 }
