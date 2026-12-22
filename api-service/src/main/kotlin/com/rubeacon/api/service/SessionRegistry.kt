@@ -189,24 +189,24 @@ class SessionRegistry {
                                         val broadcast = RuBeaconJson.default.decodeFromString<CommandBroadcastMessage>(message)
                                         if (broadcast.tenantId.isNullOrBlank()) {
                                             log.warn("[Security] tenant_id 누락 브로드캐스트 명령 차단: instanceId={}, requestId={}", broadcast.instanceId, broadcast.requestId)
-                                            return@launch
-                                        }
-                                        val frame = WebSocketFrame.commandReq(
-                                            payload = CommandRequestPayload(
-                                                requestId = broadcast.requestId,
-                                                command = broadcast.command,
-                                                args = broadcast.args
-                                            ),
-                                            traceId = broadcast.correlationId ?: broadcast.requestId
-                                        )
-                                        if (broadcast.instanceId == "all") {
-                                            for ((id, entry) in sessions) {
-                                                if (entry.tenantId == broadcast.tenantId) {
-                                                    send(id, frame)
+                                        } else {
+                                            val frame = WebSocketFrame.commandReq(
+                                                payload = CommandRequestPayload(
+                                                    requestId = broadcast.requestId,
+                                                    command = broadcast.command,
+                                                    args = broadcast.args
+                                                ),
+                                                traceId = broadcast.correlationId ?: broadcast.requestId
+                                            )
+                                            if (broadcast.instanceId == "all") {
+                                                for ((id, entry) in sessions) {
+                                                    if (entry.tenantId == broadcast.tenantId) {
+                                                        send(id, frame)
+                                                    }
                                                 }
+                                            } else if (hasSessionForTenant(broadcast.instanceId, broadcast.tenantId)) {
+                                                send(broadcast.instanceId, frame)
                                             }
-                                        } else if (hasSessionForTenant(broadcast.instanceId, broadcast.tenantId)) {
-                                            send(broadcast.instanceId, frame)
                                         }
                                     } catch (e: Exception) {
                                         log.warn("브로드캐스트 명령 수신 처리 실패: {}", e.message)

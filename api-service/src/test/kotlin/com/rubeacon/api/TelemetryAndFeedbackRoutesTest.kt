@@ -21,12 +21,14 @@ import io.ktor.server.testing.testApplication
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.jetbrains.exposed.sql.deleteAll
+import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.transactions.transaction
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import java.net.InetSocketAddress
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class TelemetryAndFeedbackRoutesTest : BaseIntegrationTest() {
@@ -42,6 +44,8 @@ class TelemetryAndFeedbackRoutesTest : BaseIntegrationTest() {
         System.setProperty("PLATFORM_SUPER_ADMIN_IDS", superAdminId)
         System.setProperty("PLATFORM_ADMIN_SECRET", adminSecret)
         jedis.del("ratelimit:feedback:fb_user_01")
+        jedis.del("ratelimit:funnel:ip:localhost")
+        jedis.del("ratelimit:ip:localhost")
     }
 
     @Test
@@ -56,6 +60,29 @@ class TelemetryAndFeedbackRoutesTest : BaseIntegrationTest() {
             setBody(Json.encodeToString(FunnelEventRequest("sess_bad", "UNKNOWN_STAGE")))
         }
         assertEquals(HttpStatusCode.BadRequest, badRes.status)
+
+        val oversizedMeta = """{"k":"${"x".repeat(2100)}"}"""
+        val bigMetaRes = client.post("/api/v1/telemetry/funnel") {
+            contentType(ContentType.Application.Json)
+            setBody(Json.encodeToString(FunnelEventRequest("sess_big", "LANDING_VIEW", metadata = oversizedMeta)))
+        }
+        assertEquals(HttpStatusCode.BadRequest, bigMetaRes.status)
+
+        // 미인증/미존재 tenantId -> 500 오라클 없이 202 및 DB tenant_id = null 저장
+        System.setProperty("DEV_MOCK_AUTH", "false")
+        try {
+            val ghostTenantRes = client.post("/api/v1/telemetry/funnel") {
+                contentType(ContentType.Application.Json)
+                setBody(Json.encodeToString(FunnelEventRequest("sess_ghost", "LANDING_VIEW", tenantId = "nonexistent_tenant")))
+            }
+            assertEquals(HttpStatusCode.Accepted, ghostTenantRes.status)
+            val savedTenant = transaction(database) {
+                FunnelEvents.selectAll().where { FunnelEvents.sessionId eq "sess_ghost" }.single()[FunnelEvents.tenantId]
+            }
+            assertNull(savedTenant)
+        } finally {
+            System.setProperty("DEV_MOCK_AUTH", "true")
+        }
 
         // sess_1: 6단계 전부, sess_2: LANDING_VIEW만
         for (stage in FUNNEL_STAGES) {
@@ -94,10 +121,10 @@ class TelemetryAndFeedbackRoutesTest : BaseIntegrationTest() {
             assertEquals(6, summary.stages.size)
             val landing = summary.stages.first { it.stage == "LANDING_VIEW" }
             val active = summary.stages.first { it.stage == "FIRST_WORKFLOW_ACTIVE" }
-            assertEquals(2L, landing.uniqueSessions)
+            assertEquals(3L, landing.uniqueSessions)
             assertEquals(100.0, landing.conversionRate)
             assertEquals(1L, active.uniqueSessions)
-            assertEquals(50.0, active.conversionRate)
+            assertEquals(33.3, active.conversionRate)
         } finally {
             System.setProperty("DEV_MOCK_AUTH", "true")
         }
@@ -142,6 +169,13 @@ class TelemetryAndFeedbackRoutesTest : BaseIntegrationTest() {
             }
             System.setProperty("DEV_MOCK_AUTH", "false")
 
+            // 2-1. 짧은 메시지(400)는 버킷 토큰을 소모하지 않아야 함
+            val badMsgRes = client.post("/api/v1/feedback") {
+                contentType(ContentType.Application.Json)
+                setBody(Json.encodeToString(FeedbackRequest("UX", "짧음")))
+            }
+            assertEquals(HttpStatusCode.BadRequest, badMsgRes.status)
+
             val okRes = client.post("/api/v1/feedback") {
                 contentType(ContentType.Application.Json)
                 setBody(Json.encodeToString(FeedbackRequest("UX", "노드 연결선이 더 선명하면 좋겠습니다", tenantId = "t_1")))
@@ -149,6 +183,7 @@ class TelemetryAndFeedbackRoutesTest : BaseIntegrationTest() {
             assertEquals(HttpStatusCode.Accepted, okRes.status)
             assertTrue(okRes.bodyAsText().contains("DELIVERED"))
             assertTrue(capturedBody.get().contains("노드 연결선이 더 선명하면 좋겠습니다"))
+            assertTrue(capturedBody.get().contains("\"allowed_mentions\""))
 
             // 3. 연속 3회 더 호출 -> 4번째(총 4회)는 429 차단
             client.post("/api/v1/feedback") {

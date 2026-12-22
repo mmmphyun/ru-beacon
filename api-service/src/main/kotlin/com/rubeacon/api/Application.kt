@@ -255,11 +255,20 @@ fun Application.module(
             onWsRateLimited = { wsRateLimitRejected.increment() },
             onDailyQuotaBlocked = { dailyQuotaBlocked.increment() }
         )
-        accountLinkRoutes(accountLinkService, authService, rateLimiter)
+        accountLinkRoutes(
+            accountLinkService = accountLinkService,
+            authService = authService,
+            rateLimiter = rateLimiter,
+            onRateLimited = { httpRateLimitRejected.increment() }
+        )
         workflowRoutes(oauthService, redisPublisher)
         tenantRoutes(authService, oauthService)
         panelAndChatRoutes(oauthService, botRestService, redisPublisher, jedis)
-        telemetryAndFeedbackRoutes(botRestService, rateLimiter)
+        telemetryAndFeedbackRoutes(
+            botRestService = botRestService,
+            rateLimiter = rateLimiter,
+            onRateLimited = { httpRateLimitRejected.increment() }
+        )
         if (enableSimulation) {
             eventSimulationRoutes(jedis, redisPublisher)
         }

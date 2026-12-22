@@ -1,13 +1,22 @@
 package com.rubeacon.api
 
+import com.rubeacon.api.auth.DevMockLoginRequest
+import com.rubeacon.api.routes.FeedbackRequest
+import io.ktor.client.plugins.cookies.HttpCookies
 import io.ktor.client.request.get
 import io.ktor.client.request.head
 import io.ktor.client.request.header
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
 import io.ktor.server.testing.testApplication
 import io.micrometer.prometheus.PrometheusConfig
 import io.micrometer.prometheus.PrometheusMeterRegistry
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Test
 import java.util.UUID
 import kotlin.test.assertEquals
@@ -78,6 +87,49 @@ class MetricsAndHealthRoutesTest : BaseIntegrationTest() {
             assertTrue(metrics.contains("rubeacon_rate_limit_rejected_total"), "레이트리밋 차단 카운터가 노출되어야 합니다")
         } finally {
             (meteredDs as? com.zaxxer.hikari.HikariDataSource)?.close()
+        }
+    }
+
+    @Test
+    fun `피드백 엔드포인트 429 차단 시 rubeacon_rate_limit_rejected_total 카운터가 증가해야 한다`() = testApplication {
+        val registry = PrometheusMeterRegistry(PrometheusConfig.DEFAULT)
+        val userId = "metrics_fb_user_01"
+        jedis.del("ratelimit:feedback:$userId")
+        jedis.del("ratelimit:user:$userId")
+        jedis.del("ratelimit:ip:localhost")
+        application {
+            module(
+                database = database,
+                jedis = jedis,
+                meterRegistry = registry,
+                startRedisCommandConsumer = false,
+                startStaleReaper = false
+            )
+        }
+        val client = createClient { install(HttpCookies) }
+        System.setProperty("DEV_MOCK_AUTH", "true")
+        client.post("/api/v1/auth/dev-mock-login") {
+            contentType(ContentType.Application.Json)
+            setBody(Json.encodeToString(DevMockLoginRequest(discordUserId = userId, username = "MetricUser")))
+        }
+        System.setProperty("DEV_MOCK_AUTH", "false")
+        try {
+            repeat(3) {
+                val res = client.post("/api/v1/feedback") {
+                    contentType(ContentType.Application.Json)
+                    setBody(Json.encodeToString(FeedbackRequest("GENERAL", "메트릭 카운터 검증 메시지 $it")))
+                }
+                assertEquals(HttpStatusCode.Accepted, res.status)
+            }
+            val limited = client.post("/api/v1/feedback") {
+                contentType(ContentType.Application.Json)
+                setBody(Json.encodeToString(FeedbackRequest("GENERAL", "4번째 초과 검증 메시지입니다")))
+            }
+            assertEquals(HttpStatusCode.TooManyRequests, limited.status)
+            val count = registry.find("rubeacon_rate_limit_rejected_total").tag("layer", "http").counter()?.count() ?: 0.0
+            assertTrue(count >= 1.0, "피드백 429 차단 시 http 레이트리밋 카운터가 증가해야 합니다 (actual=$count)")
+        } finally {
+            System.setProperty("DEV_MOCK_AUTH", "true")
         }
     }
 }

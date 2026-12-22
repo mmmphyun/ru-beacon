@@ -1,5 +1,7 @@
 package com.rubeacon.api.service
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -40,6 +42,12 @@ enum class FeedbackDeliveryStatus {
     FAILED
 }
 
+enum class ChannelCheckResult {
+    VALID,
+    NOT_IN_GUILD,
+    BOT_UNAVAILABLE
+}
+
 /**
  * Discord Bot REST API 기반 길드 채널·역할 조회 및 Redis 단기 캐싱 서비스.
  */
@@ -62,12 +70,12 @@ class DiscordBotRestService(
         private val TEXT_CHANNEL_TYPES = setOf(0, 5) // GUILD_TEXT, GUILD_ANNOUNCEMENT
     }
 
-    fun getGuildChannels(guildId: String): List<DiscordChannelDto> {
+    private suspend fun fetchGuildChannelsOrNull(guildId: String): List<DiscordChannelDto>? = withContext(Dispatchers.IO) {
         val cacheKey = "rubeacon:discord:guild:$guildId:channels"
         try {
             val cached = jedis.get(cacheKey)
             if (!cached.isNullOrBlank()) {
-                return json.decodeFromString(cached)
+                return@withContext json.decodeFromString<List<DiscordChannelDto>>(cached)
             }
         } catch (e: Exception) {
             log.warn("Redis 채널 캐시 조회 실패: guildId={}, error={}", guildId, e.message)
@@ -75,7 +83,7 @@ class DiscordBotRestService(
 
         if (botToken.isBlank()) {
             log.warn("DISCORD_BOT_TOKEN 미설정으로 채널 목록 조회를 건너뜁니다: guildId={}", guildId)
-            return emptyList()
+            return@withContext null
         }
 
         val request = HttpRequest.newBuilder()
@@ -85,11 +93,11 @@ class DiscordBotRestService(
             .timeout(Duration.ofSeconds(8))
             .build()
 
-        return try {
+        try {
             val response = httpClient.send(request, HttpResponse.BodyHandlers.ofString())
             if (response.statusCode() !in 200..299) {
                 log.warn("Discord 채널 조회 실패: guildId={}, status={}", guildId, response.statusCode())
-                return emptyList()
+                return@withContext null
             }
             val channels = json.parseToJsonElement(response.body()).jsonArray.mapNotNull { el ->
                 val obj = el.jsonObject
@@ -107,16 +115,34 @@ class DiscordBotRestService(
             channels
         } catch (e: Exception) {
             log.warn("Discord 채널 조회 예외: guildId={}, error={}", guildId, e.message)
-            emptyList()
+            null
         }
     }
 
-    fun getGuildRoles(guildId: String): List<DiscordRoleDto> {
+    suspend fun getGuildChannels(guildId: String): List<DiscordChannelDto> =
+        fetchGuildChannelsOrNull(guildId) ?: emptyList()
+
+    /**
+     * 지정 채널이 해당 길드의 텍스트/공지 채널에 속하는지 검증함 (외부 HTTP/Redis 호출 포함).
+     */
+    suspend fun isChannelInGuild(
+        guildId: String,
+        channelId: String,
+        allowWhenBotUnconfigured: Boolean = false
+    ): ChannelCheckResult {
+        if (botToken.isBlank()) {
+            return if (allowWhenBotUnconfigured) ChannelCheckResult.VALID else ChannelCheckResult.BOT_UNAVAILABLE
+        }
+        val channels = fetchGuildChannelsOrNull(guildId) ?: return ChannelCheckResult.BOT_UNAVAILABLE
+        return if (channels.any { it.id == channelId }) ChannelCheckResult.VALID else ChannelCheckResult.NOT_IN_GUILD
+    }
+
+    suspend fun getGuildRoles(guildId: String): List<DiscordRoleDto> = withContext(Dispatchers.IO) {
         val cacheKey = "rubeacon:discord:guild:$guildId:roles"
         try {
             val cached = jedis.get(cacheKey)
             if (!cached.isNullOrBlank()) {
-                return json.decodeFromString(cached)
+                return@withContext json.decodeFromString<List<DiscordRoleDto>>(cached)
             }
         } catch (e: Exception) {
             log.warn("Redis 역할 캐시 조회 실패: guildId={}, error={}", guildId, e.message)
@@ -124,7 +150,7 @@ class DiscordBotRestService(
 
         if (botToken.isBlank()) {
             log.warn("DISCORD_BOT_TOKEN 미설정으로 역할 목록 조회를 건너뜁니다: guildId={}", guildId)
-            return emptyList()
+            return@withContext emptyList()
         }
 
         val request = HttpRequest.newBuilder()
@@ -134,11 +160,11 @@ class DiscordBotRestService(
             .timeout(Duration.ofSeconds(8))
             .build()
 
-        return try {
+        try {
             val response = httpClient.send(request, HttpResponse.BodyHandlers.ofString())
             if (response.statusCode() !in 200..299) {
                 log.warn("Discord 역할 조회 실패: guildId={}, status={}", guildId, response.statusCode())
-                return emptyList()
+                return@withContext emptyList()
             }
             val roles = json.parseToJsonElement(response.body()).jsonArray.mapNotNull { el ->
                 val obj = el.jsonObject
@@ -165,17 +191,17 @@ class DiscordBotRestService(
     /**
      * 베타 피드백 모달 내용을 Discord #베타-피드백 웹후크로 전송함.
      */
-    fun sendFeedbackWebhook(
+    suspend fun sendFeedbackWebhook(
         category: String,
         message: String,
         discordUserId: String,
         username: String,
         tenantId: String?,
         pageUrl: String?
-    ): FeedbackDeliveryStatus {
+    ): FeedbackDeliveryStatus = withContext(Dispatchers.IO) {
         if (feedbackWebhookUrl.isBlank()) {
             log.info("[Feedback] 웹후크 미설정(LOGGED_ONLY): category={}, userId={}, tenantId={}", category, discordUserId, tenantId)
-            return FeedbackDeliveryStatus.LOGGED_ONLY
+            return@withContext FeedbackDeliveryStatus.LOGGED_ONLY
         }
 
         val color = when (category) {
@@ -184,7 +210,11 @@ class DiscordBotRestService(
             "UX" -> 0xFEE75C
             else -> 0x57F287
         }
+        val safeTenantId = tenantId?.trim()?.take(64)?.ifBlank { null } ?: "미지정"
         val payload = buildJsonObject {
+            put("allowed_mentions", buildJsonObject {
+                put("parse", buildJsonArray {})
+            })
             put("embeds", buildJsonArray {
                 add(buildJsonObject {
                     put("title", "[$category] 공개 베타 피드백")
@@ -192,7 +222,7 @@ class DiscordBotRestService(
                     put("color", color)
                     put("fields", buildJsonArray {
                         add(buildJsonObject { put("name", "작성자"); put("value", "$username ($discordUserId)"); put("inline", true) })
-                        add(buildJsonObject { put("name", "테넌트"); put("value", tenantId ?: "미지정"); put("inline", true) })
+                        add(buildJsonObject { put("name", "테넌트"); put("value", safeTenantId); put("inline", true) })
                         if (!pageUrl.isNullOrBlank()) {
                             add(buildJsonObject { put("name", "페이지"); put("value", pageUrl.take(256)); put("inline", false) })
                         }
@@ -207,7 +237,7 @@ class DiscordBotRestService(
             .timeout(Duration.ofSeconds(8))
             .build()
 
-        return try {
+        try {
             val response = httpClient.send(request, HttpResponse.BodyHandlers.ofString())
             if (response.statusCode() in 200..299) {
                 FeedbackDeliveryStatus.DELIVERED
