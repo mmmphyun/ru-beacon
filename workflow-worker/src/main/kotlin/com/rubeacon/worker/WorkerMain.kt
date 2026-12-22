@@ -3,14 +3,11 @@ package com.rubeacon.worker
 import com.rubeacon.common.redis.RedisNamespaces
 import com.rubeacon.worker.consumer.RedisStreamsConsumer
 import com.rubeacon.worker.db.AuditLogger
-import com.rubeacon.worker.db.Tenants
-import com.rubeacon.worker.db.WorkflowVersions
 import com.rubeacon.worker.engine.AttendanceReservationExecutor
 import com.rubeacon.worker.engine.ConditionBranchExecutor
 import com.rubeacon.worker.engine.DagWorkflowDispatcher
 import com.rubeacon.worker.engine.DiscordSendMessageExecutor
 import com.rubeacon.worker.engine.MinecraftDispatchCommandExecutor
-import com.rubeacon.worker.engine.WorkflowDefinition
 import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
 import io.ktor.server.application.Application
@@ -40,9 +37,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import org.flywaydb.core.Flyway
 import org.jetbrains.exposed.sql.Database
-import org.jetbrains.exposed.sql.and
-import org.jetbrains.exposed.sql.selectAll
-import org.jetbrains.exposed.sql.transactions.transaction
 import org.slf4j.LoggerFactory
 import redis.clients.jedis.JedisPooled
 import javax.sql.DataSource
@@ -108,7 +102,13 @@ fun main() {
         expireDuration = java.time.Duration.ofMinutes(5)
     )
 
-    val consumer = RedisStreamsConsumer(jedis, dispatcher, cachedWorkflowLookup::invoke)
+    val consumer = RedisStreamsConsumer(
+        jedis = jedis,
+        dispatcher = dispatcher,
+        workflowLookup = { event ->
+            cachedWorkflowLookup.lookupAll(event.eventType, event.tenantId, event.payload)
+        }
+    )
     val workerScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
 
     // Metrics & Health Server
@@ -124,28 +124,18 @@ fun main() {
         workerMetricsModule(meterRegistry)
     }
 
-    // 스트림 컨슈머 백그라운드 기동 (다중 테넌트 지원)
-    val streamsSupplier: () -> List<String> = {
-        val envTenants = System.getenv("TENANT_IDS")?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }
-        val tenantIds = if (!envTenants.isNullOrEmpty()) {
-            envTenants
-        } else {
-            val dbTenants = transaction(database) {
-                Tenants.selectAll().map { it[Tenants.id] }
-            }
-            if (dbTenants.isNotEmpty()) dbTenants else listOf("default")
-        }
-        tenantIds.map { RedisNamespaces.eventsStream(it) }
-    }
+    val invalidationJob = cachedWorkflowLookup.startInvalidationSubscriber(workerScope, jedis)
 
-    log.info("Streams 컨슈머 루프 시작 (다중 테넌트 동적 감지 지원)")
-    val consumerJob = consumer.start(workerScope, streamsSupplier = streamsSupplier)
+    log.info("공유 스트림({}) 단일 컨슈머 루프 시작", RedisNamespaces.STREAM_EVENTS_ALL)
+    val consumerJob = consumer.start(workerScope, RedisNamespaces.STREAM_EVENTS_ALL)
 
     Runtime.getRuntime().addShutdownHook(Thread {
         log.info("Workflow Worker 안전 종료 중 (Graceful Drain)...")
+        cachedWorkflowLookup.stopInvalidationSubscriber()
         runBlocking {
             withTimeoutOrNull(20_000L) {
                 consumerJob.cancelAndJoin()
+                invalidationJob.cancelAndJoin()
             } ?: log.warn("컨슈머 작업 종료 대기 타임아웃(20s), 강제 취소 진행")
             workerScope.cancel()
         }

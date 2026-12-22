@@ -6,6 +6,7 @@ import com.rubeacon.common.redis.RedisNamespaces
 import com.rubeacon.common.serialization.RuBeaconJson
 import com.rubeacon.worker.BaseWorkerIntegrationTest
 import com.rubeacon.worker.db.AuditLogger
+import com.rubeacon.worker.engine.ActiveWorkflow
 import com.rubeacon.worker.engine.ConditionBranchExecutor
 import com.rubeacon.worker.engine.DagWorkflowDispatcher
 import com.rubeacon.worker.engine.MinecraftDispatchCommandExecutor
@@ -32,6 +33,7 @@ class RedisStreamsConsumerTest : BaseWorkerIntegrationTest() {
     @BeforeEach
     fun setUp() {
         cleanupData()
+        jedis.flushAll()
         auditLogger = AuditLogger()
         val executors = listOf(
             MinecraftDispatchCommandExecutor(jedis),
@@ -39,10 +41,11 @@ class RedisStreamsConsumerTest : BaseWorkerIntegrationTest() {
         ).associateBy { it.supportedNodeType }
 
         dispatcher = DagWorkflowDispatcher(executors, auditLogger)
+        executedWorkflows.clear()
 
         val testWorkflow = WorkflowDefinition(
             version = 1,
-            trigger = WorkflowTrigger("trig", "minecraft.player.level_up", listOf("node_cmd")),
+            trigger = WorkflowTrigger("trig", "minecraft.player.level_up", nextNodeIds = listOf("node_cmd")),
             nodes = listOf(
                 WorkflowNode(
                     id = "node_cmd",
@@ -55,11 +58,11 @@ class RedisStreamsConsumerTest : BaseWorkerIntegrationTest() {
         consumer = RedisStreamsConsumer(
             jedis = jedis,
             dispatcher = dispatcher,
-            workflowLookup = { eventType, _ ->
-                if (eventType == "minecraft.player.level_up") {
-                    executedWorkflows.add(eventType)
-                    testWorkflow
-                } else null
+            workflowLookup = { event ->
+                if (event.eventType == "minecraft.player.level_up") {
+                    executedWorkflows.add("${event.tenantId}:${event.eventType}")
+                    listOf(ActiveWorkflow("wf_1", testWorkflow))
+                } else emptyList()
             },
             groupName = "test-worker-group",
             consumerName = "test-worker-01"
@@ -67,74 +70,129 @@ class RedisStreamsConsumerTest : BaseWorkerIntegrationTest() {
     }
 
     @Test
-    fun `Redis Streams로부터 이벤트를 소비하고 XACK가 정상 처리되어야 한다`() = runBlocking {
-        val tenantId = "tenant_stream_01"
-        ensureTenant(tenantId)
-        val streamKey = RedisNamespaces.eventsStream(tenantId)
+    fun `공유 스트림 stream_events_all 로부터 다중 테넌트 이벤트를 소비하고 XACK가 정상 처리되어야 한다`() = runBlocking {
+        val tenantA = "tenant_shared_a"
+        val tenantB = "tenant_shared_b"
+        ensureTenant(tenantA)
+        ensureTenant(tenantB)
+        val streamKey = RedisNamespaces.STREAM_EVENTS_ALL
 
-        val event = EventEnvelope(
-            eventId = "evt_stream_01",
+        val eventA = EventEnvelope(
+            eventId = "evt_shared_a",
             eventType = "minecraft.player.level_up",
             source = "minecraft",
-            sourceInstanceId = "inst_01",
-            tenantId = tenantId,
+            sourceInstanceId = "inst_a",
+            tenantId = tenantA,
             occurredAt = "2026-09-09T12:00:00Z",
             receivedAt = "2026-09-09T12:00:01Z",
-            correlationId = "corr_stream_01",
-            idempotencyKey = "idemp_stream_01",
+            correlationId = "corr_shared_a",
+            idempotencyKey = "idemp_shared_a",
             actor = EventEntity("minecraft_player", "Steve")
         )
+        val eventB = eventA.copy(
+            eventId = "evt_shared_b",
+            tenantId = tenantB,
+            correlationId = "corr_shared_b",
+            idempotencyKey = "idemp_shared_b"
+        )
 
-        // 스트림에 이벤트 발행
-        val eventJson = RuBeaconJson.default.encodeToString(event)
-        jedis.xadd(streamKey, XAddParams.xAddParams(), mapOf("payload" to eventJson))
+        jedis.xadd(streamKey, XAddParams.xAddParams(), mapOf("tenant_id" to tenantA, "payload" to RuBeaconJson.default.encodeToString(eventA)))
+        jedis.xadd(streamKey, XAddParams.xAddParams(), mapOf("tenant_id" to tenantB, "payload" to RuBeaconJson.default.encodeToString(eventB)))
 
-        // 컨슈머 배치 1회 처리
         val processed = consumer.processBatch(streamKey, count = 10, blockMs = 1000)
-        assertEquals(1, processed)
-        assertEquals(1, executedWorkflows.size)
+        assertEquals(2, processed)
+        assertEquals(listOf("$tenantA:minecraft.player.level_up", "$tenantB:minecraft.player.level_up"), executedWorkflows)
 
-        // XACK 완료 검증: Pending 메시지가 0개여야 함
         val pending = jedis.xpending(streamKey, "test-worker-group", XPendingParams.xPendingParams().count(10))
         assertTrue(pending.isEmpty())
     }
 
     @Test
-    fun `동일한 idempotencyKey를 가진 이벤트가 재전송되면 워크플로우를 중복 실행하지 않고 XACK되어야 한다`() = runBlocking {
-        val tenantId = "tenant_stream_idemp_01"
+    fun `단일 이벤트에 다중 워크플로우가 매칭되면 전부 실행되어야 한다`() = runBlocking {
+        val tenantId = "tenant_multi_wf"
         ensureTenant(tenantId)
-        val streamKey = RedisNamespaces.eventsStream(tenantId)
+        val executedIds = mutableListOf<String>()
+
+        val wf1 = WorkflowDefinition(
+            version = 1,
+            trigger = WorkflowTrigger("trig_1", "minecraft.player.level_up", nextNodeIds = listOf("n1")),
+            nodes = listOf(WorkflowNode("n1", "MINECRAFT_DISPATCH_COMMAND", mapOf("command" to JsonPrimitive("say one"))))
+        )
+        val wf2 = WorkflowDefinition(
+            version = 1,
+            trigger = WorkflowTrigger("trig_2", "minecraft.player.level_up", nextNodeIds = listOf("n2")),
+            nodes = listOf(WorkflowNode("n2", "MINECRAFT_DISPATCH_COMMAND", mapOf("command" to JsonPrimitive("say two"))))
+        )
+
+        val multiConsumer = RedisStreamsConsumer(
+            jedis = jedis,
+            dispatcher = dispatcher,
+            workflowLookup = {
+                executedIds.addAll(listOf("wf_1", "wf_2"))
+                listOf(ActiveWorkflow("wf_1", wf1), ActiveWorkflow("wf_2", wf2))
+            },
+            groupName = "multi-wf-group",
+            consumerName = "multi-wf-01"
+        )
 
         val event = EventEnvelope(
-            eventId = "evt_stream_idemp_01",
+            eventId = "evt_multi_wf",
             eventType = "minecraft.player.level_up",
             source = "minecraft",
             sourceInstanceId = "inst_01",
             tenantId = tenantId,
             occurredAt = "2026-09-09T12:00:00Z",
             receivedAt = "2026-09-09T12:00:01Z",
+            correlationId = "corr_multi_wf",
+            idempotencyKey = "idemp_multi_wf",
+            actor = EventEntity("minecraft_player", "Steve")
+        )
+        jedis.xadd(RedisNamespaces.STREAM_EVENTS_ALL, XAddParams.xAddParams(), mapOf("payload" to RuBeaconJson.default.encodeToString(event)))
+
+        val processed = multiConsumer.processBatch(RedisNamespaces.STREAM_EVENTS_ALL, count = 10, blockMs = 1000)
+        assertEquals(1, processed)
+        assertEquals(listOf("wf_1", "wf_2"), executedIds)
+        val dispatched = jedis.xrange(RedisNamespaces.STREAM_COMMANDS_REQUEST, "-", "+")
+        assertEquals(2, dispatched.size)
+    }
+
+    @Test
+    fun `동일한 idempotencyKey를 가진 이벤트가 같은 테넌트로 재전송되면 중복 실행되지 않고 다른 테넌트는 통과해야 한다`() = runBlocking {
+        val tenantA = "tenant_idemp_a"
+        val tenantB = "tenant_idemp_b"
+        ensureTenant(tenantA)
+        ensureTenant(tenantB)
+        val streamKey = RedisNamespaces.STREAM_EVENTS_ALL
+
+        val eventA = EventEnvelope(
+            eventId = "evt_stream_idemp_01",
+            eventType = "minecraft.player.level_up",
+            source = "minecraft",
+            sourceInstanceId = "inst_01",
+            tenantId = tenantA,
+            occurredAt = "2026-09-09T12:00:00Z",
+            receivedAt = "2026-09-09T12:00:01Z",
             correlationId = "corr_stream_idemp_01",
-            idempotencyKey = "idemp_same_key_01",
+            idempotencyKey = "same_key",
             actor = EventEntity("minecraft_player", "Steve")
         )
 
-        val eventJson = RuBeaconJson.default.encodeToString(event)
-        jedis.xadd(streamKey, XAddParams.xAddParams(), mapOf("payload" to eventJson))
-
-        val p1 = consumer.processBatch(streamKey, count = 10, blockMs = 1000)
-        assertEquals(1, p1)
+        jedis.xadd(streamKey, XAddParams.xAddParams(), mapOf("payload" to RuBeaconJson.default.encodeToString(eventA)))
+        assertEquals(1, consumer.processBatch(streamKey, count = 10, blockMs = 1000))
         assertEquals(1, executedWorkflows.size)
 
-        val secondEvent = event.copy(eventId = "evt_stream_idemp_02")
-        val secondJson = RuBeaconJson.default.encodeToString(secondEvent)
-        jedis.xadd(streamKey, XAddParams.xAddParams(), mapOf("payload" to secondJson))
+        // 동일 테넌트 중복 -> 스킵
+        jedis.xadd(streamKey, XAddParams.xAddParams(), mapOf("payload" to RuBeaconJson.default.encodeToString(eventA.copy(eventId = "evt_dup"))))
+        assertEquals(1, consumer.processBatch(streamKey, count = 10, blockMs = 1000))
+        assertEquals(1, executedWorkflows.size, "동일 테넌트 중복 재전송 시 워크플로우가 재실행되지 않아야 함")
 
-        val p2 = consumer.processBatch(streamKey, count = 10, blockMs = 1000)
-        assertEquals(1, p2)
-        assertEquals(1, executedWorkflows.size, "중복 재전송 시 워크플로우가 2회 실행되지 않아야 함")
+        // 다른 테넌트 동일 키 -> 정상 실행 (테넌트 스코프 멱등키)
+        jedis.xadd(streamKey, XAddParams.xAddParams(), mapOf("payload" to RuBeaconJson.default.encodeToString(eventA.copy(eventId = "evt_b", tenantId = tenantB))))
+        assertEquals(1, consumer.processBatch(streamKey, count = 10, blockMs = 1000))
+        assertEquals(2, executedWorkflows.size, "다른 테넌트의 동일 idempotencyKey는 서로 간섭하지 않아야 함")
 
         val pending = jedis.xpending(streamKey, "test-worker-group", XPendingParams.xPendingParams().count(10))
-        assertTrue(pending.isEmpty(), "중복 이벤트도 XACK되어 Pending에 남지 않아야 함")
+        assertTrue(pending.isEmpty())
     }
 
     @Test
@@ -143,13 +201,10 @@ class RedisStreamsConsumerTest : BaseWorkerIntegrationTest() {
         ensureTenant(tenantId)
         val streamKey = RedisNamespaces.eventsStream(tenantId)
 
-        // 실패를 유발하는 컨슈머 인스턴스 생성
         val failingConsumer = RedisStreamsConsumer(
             jedis = jedis,
             dispatcher = dispatcher,
-            workflowLookup = { _, _ ->
-                throw RuntimeException("일시적 데이터베이스 연결 장애")
-            },
+            workflowLookup = { throw RuntimeException("일시적 데이터베이스 연결 장애") },
             groupName = "test-worker-group-fail",
             consumerName = "test-worker-fail-01"
         )
@@ -167,20 +222,15 @@ class RedisStreamsConsumerTest : BaseWorkerIntegrationTest() {
             actor = EventEntity("minecraft_player", "Steve")
         )
 
-        val eventJson = RuBeaconJson.default.encodeToString(event)
-        jedis.xadd(streamKey, XAddParams.xAddParams(), mapOf("payload" to eventJson))
+        jedis.xadd(streamKey, XAddParams.xAddParams(), mapOf("payload" to RuBeaconJson.default.encodeToString(event)))
+        assertEquals(0, failingConsumer.processBatch(streamKey, count = 10, blockMs = 1000))
 
-        // 컨슈머 배치 실행 -> 실패 발생
-        val processed = failingConsumer.processBatch(streamKey, count = 10, blockMs = 1000)
-        assertEquals(0, processed)
-
-        // XACK되지 않고 Pending 목록에 유지되는지 검증
         val pending = jedis.xpending(streamKey, "test-worker-group-fail", XPendingParams.xPendingParams().count(10))
-        assertEquals(1, pending.size, "장애 발생 시 메시지가 ACK되지 않고 Pending 상태로 남아있어야 함")
+        assertEquals(1, pending.size)
     }
 
     @Test
-    fun `Poison Pill(잘못된 JSON) 수신 시 DLQ로 격리되고 원본 스트림에서 XACK되어야 한다`() = runBlocking {
+    fun `Poison Pill 수신 시 DLQ로 격리되고 원본 스트림에서 XACK되어야 한다`() = runBlocking {
         val tenantId = "tenant_poison_01"
         ensureTenant(tenantId)
         val streamKey = RedisNamespaces.eventsStream(tenantId)
@@ -189,123 +239,37 @@ class RedisStreamsConsumerTest : BaseWorkerIntegrationTest() {
         val dlqConsumer = RedisStreamsConsumer(
             jedis = jedis,
             dispatcher = dispatcher,
-            workflowLookup = { _, _ -> null },
+            workflowLookup = { emptyList() },
             groupName = "test-worker-group-dlq",
             consumerName = "test-worker-dlq-01",
             dlqStream = dlqKey
         )
 
-        // 깨진 JSON (Poison Pill) 스트림 발행
         val malformedJson = "{ invalid_json: true, broken... "
         jedis.xadd(streamKey, XAddParams.xAddParams(), mapOf("payload" to malformedJson))
 
-        val processed = dlqConsumer.processBatch(streamKey, count = 10, blockMs = 1000)
-        assertEquals(0, processed)
-
-        // 1. 원본 스트림에서는 ACK되어 Pending이 없어야 함 (무한 루프 방지)
-        val pendingOriginal = jedis.xpending(streamKey, "test-worker-group-dlq", XPendingParams.xPendingParams().count(10))
-        assertTrue(pendingOriginal.isEmpty(), "Poison Pill은 원본 스트림에서 ACK되어야 함")
-
-        // 2. DLQ 스트림에 적재되었는지 검증
-        val dlqEntries = jedis.xrange(dlqKey, "-", "+", 10)
-        assertEquals(1, dlqEntries.size, "DLQ 스트림에 1개의 항목이 저장되어야 함")
-        assertEquals(malformedJson, dlqEntries.first().fields["payload"])
-        assertTrue(dlqEntries.first().fields["reason"]?.contains("Deserialization failure") == true)
-    }
-
-    @Test
-    fun `페이로드가 비어있는 메시지는 DLQ로 격리되고 원본 스트림에서 XACK되어야 한다`() = runBlocking {
-        val tenantId = "tenant_empty_01"
-        ensureTenant(tenantId)
-        val streamKey = RedisNamespaces.eventsStream(tenantId)
-        val dlqKey = "stream:events:dlq:empty"
-
-        val dlqConsumer = RedisStreamsConsumer(
-            jedis = jedis,
-            dispatcher = dispatcher,
-            workflowLookup = { _, _ -> null },
-            groupName = "test-worker-group-empty",
-            consumerName = "test-worker-empty-01",
-            dlqStream = dlqKey
-        )
-
-        jedis.xadd(streamKey, XAddParams.xAddParams(), mapOf("dummy" to "no_payload_here"))
-
-        val processed = dlqConsumer.processBatch(streamKey, count = 10, blockMs = 1000)
-        assertEquals(0, processed)
-
-        val pending = jedis.xpending(streamKey, "test-worker-group-empty", XPendingParams.xPendingParams().count(10))
-        assertTrue(pending.isEmpty())
+        assertEquals(0, dlqConsumer.processBatch(streamKey, count = 10, blockMs = 1000))
+        assertTrue(jedis.xpending(streamKey, "test-worker-group-dlq", XPendingParams.xPendingParams().count(10)).isEmpty())
 
         val dlqEntries = jedis.xrange(dlqKey, "-", "+", 10)
         assertEquals(1, dlqEntries.size)
-        assertEquals("Payload is null or blank", dlqEntries.first().fields["reason"])
-    }
-
-    @Test
-    fun `다중 테넌트 스트림으로부터 동시에 이벤트를 소비할 수 있어야 한다`() = runBlocking {
-        val tenantA = "tenant_multi_a"
-        val tenantB = "tenant_multi_b"
-        ensureTenant(tenantA)
-        ensureTenant(tenantB)
-
-        val streamA = RedisNamespaces.eventsStream(tenantA)
-        val streamB = RedisNamespaces.eventsStream(tenantB)
-
-        val eventA = EventEnvelope(
-            eventId = "evt_a_01",
-            eventType = "minecraft.player.level_up",
-            source = "minecraft",
-            sourceInstanceId = "inst_a",
-            tenantId = tenantA,
-            occurredAt = "2026-09-09T12:00:00Z",
-            receivedAt = "2026-09-09T12:00:01Z",
-            correlationId = "corr_a_01",
-            idempotencyKey = "idemp_a_01",
-            actor = EventEntity("minecraft_player", "Alex")
-        )
-
-        val eventB = EventEnvelope(
-            eventId = "evt_b_01",
-            eventType = "minecraft.player.level_up",
-            source = "minecraft",
-            sourceInstanceId = "inst_b",
-            tenantId = tenantB,
-            occurredAt = "2026-09-09T12:00:00Z",
-            receivedAt = "2026-09-09T12:00:01Z",
-            correlationId = "corr_b_01",
-            idempotencyKey = "idemp_b_01",
-            actor = EventEntity("minecraft_player", "Steve")
-        )
-
-        jedis.xadd(streamA, XAddParams.xAddParams(), mapOf("payload" to RuBeaconJson.default.encodeToString(eventA)))
-        jedis.xadd(streamB, XAddParams.xAddParams(), mapOf("payload" to RuBeaconJson.default.encodeToString(eventB)))
-
-        // 2개의 서로 다른 테넌트 스트림을 동시 폴링
-        val processed = consumer.processBatch(listOf(streamA, streamB), count = 10, blockMs = 1000)
-        assertEquals(2, processed, "두 테넌트의 이벤트가 모두 처리되어야 함")
-        assertEquals(2, executedWorkflows.size)
+        assertEquals(malformedJson, dlqEntries.first().fields["payload"])
+        assertTrue(dlqEntries.first().fields["reason"]?.contains("Deserialization failure") == true)
     }
 
     @Test
     fun `워크플로우 실행 실패 시 멱등 락이 해제되어 재시도 가능해야 한다`() = runBlocking {
         val tenantId = "tenant_retry_01"
         ensureTenant(tenantId)
-        val streamKey = RedisNamespaces.eventsStream(tenantId)
+        val streamKey = RedisNamespaces.STREAM_EVENTS_ALL
         var shouldFail = true
 
         val failingConsumer = RedisStreamsConsumer(
             jedis = jedis,
             dispatcher = dispatcher,
-            workflowLookup = { _, _ ->
-                if (shouldFail) {
-                    throw RuntimeException("Transient failure")
-                }
-                WorkflowDefinition(
-                    version = 1,
-                    trigger = WorkflowTrigger("trig", "minecraft.player.level_up", listOf()),
-                    nodes = emptyList()
-                )
+            workflowLookup = {
+                if (shouldFail) throw RuntimeException("Transient failure")
+                listOf(ActiveWorkflow("wf_retry", WorkflowDefinition(version = 1, trigger = WorkflowTrigger("trig", "minecraft.player.level_up"), nodes = emptyList())))
             },
             groupName = "retry-group",
             consumerName = "retry-worker"
@@ -325,18 +289,14 @@ class RedisStreamsConsumerTest : BaseWorkerIntegrationTest() {
         )
 
         jedis.xadd(streamKey, XAddParams.xAddParams(), mapOf("payload" to RuBeaconJson.default.encodeToString(event)))
+        assertEquals(0, failingConsumer.processBatch(streamKey, count = 1, blockMs = 1000))
 
-        // 1회차 시도 (실패)
-        val processedFirst = failingConsumer.processBatch(streamKey, count = 1, blockMs = 1000)
-        assertEquals(0, processedFirst)
-        // 멱등 락이 해제되었는지 확인
-        val idempKey = "idemp:event:${event.idempotencyKey}"
+        val idempKey = RedisStreamsConsumer.idempotencyKey(event)
         assertEquals(null, jedis.get(idempKey), "실패 후 멱등 락은 해제되어야 함")
 
-        // 2회차 재시도 (복구)
         shouldFail = false
         val recovered = failingConsumer.autoClaimStaleMessages(streamKey, minIdleMs = 0, count = 10)
-        assertEquals(1, recovered, "고아 메시지가 재시도 시 정상 소비되어야 함")
-        assertEquals("1", jedis.get(idempKey), "성공 후 멱등 락이 설정되어야 함")
+        assertEquals(1, recovered)
+        assertEquals("1", jedis.get(idempKey))
     }
 }

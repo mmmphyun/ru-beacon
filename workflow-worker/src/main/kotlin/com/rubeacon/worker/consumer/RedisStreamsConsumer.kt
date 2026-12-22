@@ -3,8 +3,8 @@ package com.rubeacon.worker.consumer
 import com.rubeacon.common.event.EventEnvelope
 import com.rubeacon.common.redis.RedisNamespaces
 import com.rubeacon.common.serialization.RuBeaconJson
+import com.rubeacon.worker.engine.ActiveWorkflow
 import com.rubeacon.worker.engine.DagWorkflowDispatcher
-import com.rubeacon.worker.engine.WorkflowDefinition
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -12,33 +12,41 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.slf4j.LoggerFactory
 import redis.clients.jedis.JedisPooled
 import redis.clients.jedis.StreamEntryID
 import redis.clients.jedis.exceptions.JedisDataException
+import redis.clients.jedis.params.SetParams
+import redis.clients.jedis.params.XAddParams
 import redis.clients.jedis.params.XAutoClaimParams
 import redis.clients.jedis.params.XPendingParams
 import redis.clients.jedis.params.XReadGroupParams
-
+import redis.clients.jedis.resps.StreamEntry
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
-import redis.clients.jedis.params.SetParams
-import redis.clients.jedis.params.XAddParams
 
 /**
- * Redis Streams 이벤트 안전 소비 및 복구(XAUTOCLAIM) 컨슈머.
- * docs/MILESTONES.md [마일스톤 4], docs/REFACTORING_PLAN.md [Batch 2] 규격을 준수함.
+ * Redis Streams 공유 이벤트(`stream:events:all`) 소비 및 복구(XAUTOCLAIM) 컨슈머.
+ * 모든 Jedis 블로킹 I/O는 Dispatchers.IO로 격리됨.
  */
 class RedisStreamsConsumer(
     private val jedis: JedisPooled,
     private val dispatcher: DagWorkflowDispatcher,
-    private val workflowLookup: suspend (eventType: String, tenantId: String) -> WorkflowDefinition?,
+    private val workflowLookup: suspend (event: EventEnvelope) -> List<ActiveWorkflow>,
     private val groupName: String = RedisNamespaces.GROUP_WORKER,
-    private val consumerName: String = "worker_${java.util.UUID.randomUUID().toString().take(8)}",
+    private val consumerName: String = "worker_${UUID.randomUUID().toString().take(8)}",
     private val dlqStream: String = DEFAULT_DLQ_STREAM,
     private val maxDeliveries: Long = 3
 ) {
     companion object {
-        const val DEFAULT_DLQ_STREAM = "stream:events:dlq"
+        const val DEFAULT_DLQ_STREAM = RedisNamespaces.STREAM_EVENTS_DLQ
+        private const val IDEMP_TTL_SECONDS = 86_400L
+
+        fun idempotencyKey(event: EventEnvelope): String {
+            val normalized = event.idempotencyKey.removePrefix("${event.tenantId}:")
+            return "idemp:event:${event.tenantId}:$normalized"
+        }
     }
 
     private val log = LoggerFactory.getLogger(RedisStreamsConsumer::class.java)
@@ -47,8 +55,8 @@ class RedisStreamsConsumer(
     /**
      * 컨슈머 그룹이 존재하지 않을 경우 자동 생성함 (MKSTREAM).
      */
-    fun ensureConsumerGroup(stream: String) {
-        if (initializedGroups.contains(stream)) return
+    suspend fun ensureConsumerGroup(stream: String) = withContext(Dispatchers.IO) {
+        if (initializedGroups.contains(stream)) return@withContext
         try {
             jedis.xgroupCreate(stream, groupName, StreamEntryID("0-0"), true)
             initializedGroups.add(stream)
@@ -62,15 +70,15 @@ class RedisStreamsConsumer(
     }
 
     /**
-     * 단일 스트림 배치 이벤트를 폴링하여 DAG 엔진으로 실행.
+     * 단일 스트림 배치 이벤트를 폴링하여 매칭된 모든 워크플로우를 실행.
      */
     suspend fun processBatch(stream: String, count: Int = 10, blockMs: Long = 1000): Int =
         processBatch(listOf(stream), count, blockMs)
 
     /**
-     * 다중 스트림 배치 이벤트를 폴링하여 DAG 엔진으로 실행.
+     * 다중 스트림 배치 이벤트를 폴링하여 매칭된 모든 워크플로우를 실행.
      *
-     * @return 성공적으로 실행 완료된 메시지 개수
+     * @return 성공적으로 XACK 처리된 메시지 개수
      */
     suspend fun processBatch(streams: List<String>, count: Int = 10, blockMs: Long = 1000): Int {
         if (streams.isEmpty()) return 0
@@ -80,7 +88,9 @@ class RedisStreamsConsumer(
 
         val streamsMap = streams.associateWith { StreamEntryID.UNRECEIVED_ENTRY }
         val readParams = XReadGroupParams.xReadGroupParams().count(count).block(blockMs.toInt())
-        val response = jedis.xreadGroup(groupName, consumerName, readParams, streamsMap) ?: return 0
+        val response = withContext(Dispatchers.IO) {
+            jedis.xreadGroup(groupName, consumerName, readParams, streamsMap)
+        } ?: return 0
 
         var processedCount = 0
         for (streamEntry in response) {
@@ -101,9 +111,11 @@ class RedisStreamsConsumer(
         ensureConsumerGroup(stream)
 
         val params = XAutoClaimParams.xAutoClaimParams().count(count)
-        val claimResult = runCatching {
-            jedis.xautoclaim(stream, groupName, consumerName, minIdleMs, StreamEntryID("0-0"), params)
-        }.getOrNull() ?: return 0
+        val claimResult = withContext(Dispatchers.IO) {
+            runCatching {
+                jedis.xautoclaim(stream, groupName, consumerName, minIdleMs, StreamEntryID("0-0"), params)
+            }.getOrNull()
+        } ?: return 0
 
         val entries = claimResult.value ?: return 0
         var recoveredCount = 0
@@ -129,11 +141,11 @@ class RedisStreamsConsumer(
 
     /**
      * 단일 스트림 엔트리 처리:
-     * - 성공 시: xack 호출 및 true 반환.
-     * - Poison Pill(페이로드 null/공백 또는 역직렬화 에러): DLQ로 격리 후 xack 호출 및 false 반환.
-     * - 장애 시: Pending 유지 (xack 미수행). 단, maxDeliveries 초과 시 DLQ 격리 후 xack.
+     * - Poison Pill(페이로드 null/공백 또는 역직렬화 에러): DLQ 격리 후 XACK.
+     * - 다중 워크플로우 중 개별 실패는 격리해 타 워크플로우 실행을 차단하지 않음.
+     * - 조회 예외 또는 전수 실패 시 Pending 유지(maxDeliveries 초과 시 DLQ 격리 후 XACK).
      */
-    private suspend fun processEntry(stream: String, entry: redis.clients.jedis.resps.StreamEntry): Boolean {
+    private suspend fun processEntry(stream: String, entry: StreamEntry): Boolean {
         val payloadJson = entry.fields["payload"] ?: entry.fields["data"]
         if (payloadJson.isNullOrBlank()) {
             log.error("Stream entry {} in {} payload is null or blank -> routing to DLQ", entry.id, stream)
@@ -149,26 +161,50 @@ class RedisStreamsConsumer(
             return false
         }
 
-        val idempKey = "idemp:event:${event.idempotencyKey}"
+        val idempKey = idempotencyKey(event)
         return try {
-            val acquired = jedis.set(idempKey, "1", SetParams.setParams().nx().ex(86400L))
+            val acquired = withContext(Dispatchers.IO) {
+                jedis.set(idempKey, "1", SetParams.setParams().nx().ex(IDEMP_TTL_SECONDS))
+            }
             if (acquired == null) {
-                log.warn("[{}] Duplicate event detected: entryId={}, idempotencyKey={}, acking", event.correlationId, entry.id, event.idempotencyKey)
-                jedis.xack(stream, groupName, entry.id)
+                log.warn("[{}] Duplicate event detected: entryId={}, idempotencyKey={}, acking", event.correlationId, entry.id, idempKey)
+                withContext(Dispatchers.IO) { jedis.xack(stream, groupName, entry.id) }
                 return true
             }
 
             log.info("[{}] Processing stream event: type={}, tenant={}, entryId={}", event.correlationId, event.eventType, event.tenantId, entry.id)
-            val workflow = workflowLookup(event.eventType, event.tenantId)
-            if (workflow != null) {
-                dispatcher.run(workflow, event)
+            val workflows = workflowLookup(event)
+            if (workflows.isEmpty()) {
+                log.warn("[{}] No workflow found for event type={} tenant={}", event.correlationId, event.eventType, event.tenantId)
             } else {
-                log.warn("[{}] No workflow found for event type={}", event.correlationId, event.eventType)
+                var lastError: Exception? = null
+                var succeeded = 0
+                for (wf in workflows) {
+                    try {
+                        dispatcher.run(wf.definition, event)
+                        succeeded++
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        lastError = e
+                        log.error(
+                            "[{}] Workflow '{}' execution failed (isolated): {}",
+                            event.correlationId,
+                            wf.workflowId,
+                            e.message,
+                            e
+                        )
+                    }
+                }
+                if (succeeded == 0 && lastError != null) {
+                    throw lastError
+                }
             }
-            jedis.xack(stream, groupName, entry.id)
+
+            withContext(Dispatchers.IO) { jedis.xack(stream, groupName, entry.id) }
             true
         } catch (e: CancellationException) {
-            runCatching { jedis.del(idempKey) }
+            withContext(Dispatchers.IO) { runCatching { jedis.del(idempKey) } }
             throw e
         } catch (e: Exception) {
             log.error("[{}] Workflow execution failed for entry {} in {}: {}", event.correlationId, entry.id, stream, e.message, e)
@@ -177,15 +213,14 @@ class RedisStreamsConsumer(
                 log.error("[{}] Entry {} exceeded max deliveries ({}) -> routing to DLQ", event.correlationId, entry.id, maxDeliveries)
                 routeToDlqAndAck(stream, entry, payloadJson, "Exceeded max deliveries ($deliveries): ${e.message}")
             } else {
-                // 일시적 장애인 경우 재시도를 위해 멱등성 락을 해제하고 Pending 유지
-                runCatching { jedis.del(idempKey) }
+                withContext(Dispatchers.IO) { runCatching { jedis.del(idempKey) } }
             }
             false
         }
     }
 
-    private fun getDeliveryCount(stream: String, entryId: StreamEntryID): Long {
-        return runCatching {
+    private suspend fun getDeliveryCount(stream: String, entryId: StreamEntryID): Long = withContext(Dispatchers.IO) {
+        runCatching {
             val pendingEntries = jedis.xpending(
                 stream,
                 groupName,
@@ -195,12 +230,12 @@ class RedisStreamsConsumer(
         }.getOrDefault(1L)
     }
 
-    private fun routeToDlqAndAck(
+    private suspend fun routeToDlqAndAck(
         stream: String,
-        entry: redis.clients.jedis.resps.StreamEntry,
+        entry: StreamEntry,
         payloadJson: String?,
         reason: String
-    ) {
+    ) = withContext(Dispatchers.IO) {
         try {
             val dlqFields = mutableMapOf(
                 "original_stream" to stream,
@@ -211,7 +246,11 @@ class RedisStreamsConsumer(
             if (payloadJson != null) {
                 dlqFields["payload"] = payloadJson
             }
-            jedis.xadd(dlqStream, XAddParams.xAddParams().maxLen(RedisNamespaces.STREAM_MAX_LEN).approximateTrimming(), dlqFields)
+            jedis.xadd(
+                dlqStream,
+                XAddParams.xAddParams().maxLen(RedisNamespaces.STREAM_MAX_LEN).approximateTrimming(),
+                dlqFields
+            )
         } catch (e: Exception) {
             log.error("Failed to write entry {} to DLQ {}: {}", entry.id, dlqStream, e.message, e)
         } finally {
@@ -247,15 +286,9 @@ class RedisStreamsConsumer(
         }
     }
 
-    /**
-     * 정적 다중 스트림 폴링 루프 실행.
-     */
     fun start(scope: CoroutineScope, streams: List<String>): Job =
         start(scope) { streams }
 
-    /**
-     * 단일 스트림 폴링 루프 실행 (하위 호환).
-     */
-    fun start(scope: CoroutineScope, stream: String): Job =
+    fun start(scope: CoroutineScope, stream: String = RedisNamespaces.STREAM_EVENTS_ALL): Job =
         start(scope, listOf(stream))
 }

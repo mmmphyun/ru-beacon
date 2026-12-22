@@ -9,7 +9,8 @@ import kotlinx.serialization.json.JsonElement
 data class WorkflowTrigger(
     val id: String,
     @SerialName("event_type") val eventType: String,
-    @SerialName("next_node_ids") val nextNodeIds: List<String> = emptyList()
+    @SerialName("next_node_ids") val nextNodeIds: List<String> = emptyList(),
+    val filters: Map<String, String> = emptyMap()
 )
 
 @Serializable
@@ -27,7 +28,9 @@ data class WorkflowDefinition(
     val version: Int = 1,
     val variables: Map<String, String> = emptyMap(),
     val trigger: WorkflowTrigger,
-    val nodes: List<WorkflowNode> = emptyList()
+    val nodes: List<WorkflowNode> = emptyList(),
+    @SerialName("cooldown_seconds") val cooldownSeconds: Int = 0,
+    @SerialName("ui_layout") val uiLayout: Map<String, JsonElement>? = null
 ) {
     fun findNode(id: String): WorkflowNode {
         return nodes.find { it.id == id }
@@ -35,11 +38,17 @@ data class WorkflowDefinition(
     }
 }
 
+data class ActiveWorkflow(
+    val workflowId: String,
+    val definition: WorkflowDefinition
+)
+
 data class WorkflowContext(
     val tenantId: String,
     val correlationId: String,
     val initialEvent: EventEnvelope,
-    val variables: Map<String, Any?> = emptyMap()
+    val variables: Map<String, Any?> = emptyMap(),
+    val currentNodeId: String? = null
 ) {
     fun withVariable(key: String, value: Any?): WorkflowContext {
         return copy(variables = variables + (key to value))
