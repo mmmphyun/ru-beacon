@@ -20,6 +20,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -110,7 +111,7 @@ internal fun sanitizeMentions(text: String): String =
 
 internal fun parseRetryAfterHeader(raw: String?): Long? {
     val sec = raw?.trim()?.toDoubleOrNull() ?: return null
-    if (sec <= 0.0) return null
+    if (!sec.isFinite() || sec <= 0.0) return null
     return (sec * 1000.0).toLong().coerceIn(50L, 10_000L)
 }
 
@@ -234,17 +235,21 @@ class DiscordActionConsumer(
                 processSingleAction(fields)
                 withContext(Dispatchers.IO) { jedis.xack(streamKey, groupName, entry.id) }
             } catch (e: CancellationException) {
-                withContext(Dispatchers.IO) { runCatching { jedis.del(idempKey) } }
+                withContext(NonCancellable + Dispatchers.IO) { runCatching { jedis.del(idempKey) } }
                 throw e
             } catch (e: DiscordApiException) {
                 if (e.statusCode == 429 || e.statusCode in 500..599) {
                     handleTransientFailure(entry, idempKey, correlationId, "Discord API ${e.statusCode}: ${e.message}")
                 } else {
                     log.error("[{}] 영구 오류({}) -> DLQ 격리 및 XACK: entryId={}, err={}", correlationId, e.statusCode, entry.id, e.message)
-                    routeToDlqAndAck(entry, "Discord API ${e.statusCode}: ${e.message}")
+                    if (!routeToDlqAndAck(entry, "Discord API ${e.statusCode}: ${e.message}")) {
+                        withContext(NonCancellable + Dispatchers.IO) { runCatching { jedis.del(idempKey) } }
+                    }
                 }
             } catch (e: IllegalArgumentException) {
-                routeToDlqAndAck(entry, "Invalid action payload: ${e.message}")
+                if (!routeToDlqAndAck(entry, "Invalid action payload: ${e.message}")) {
+                    withContext(NonCancellable + Dispatchers.IO) { runCatching { jedis.del(idempKey) } }
+                }
             } catch (e: Exception) {
                 handleTransientFailure(entry, idempKey, correlationId, "Transient error: ${e.message}")
             }
@@ -422,10 +427,12 @@ class DiscordActionConsumer(
         val deliveries = getDeliveryCount(entry.id)
         if (deliveries >= maxDeliveries) {
             log.error("[{}] maxDeliveries({}) 초과 -> DLQ 격리 및 XACK: entryId={}, reason={}", correlationId, maxDeliveries, entry.id, reason)
-            routeToDlqAndAck(entry, "Exceeded max deliveries ($deliveries): $reason")
+            if (!routeToDlqAndAck(entry, "Exceeded max deliveries ($deliveries): $reason")) {
+                withContext(NonCancellable + Dispatchers.IO) { runCatching { jedis.del(idempKey) } }
+            }
         } else {
             log.warn("[{}] 일시 오류({}/{}), 멱등키 해제 및 Pending 유지: entryId={}, reason={}", correlationId, deliveries, maxDeliveries, entry.id, reason)
-            withContext(Dispatchers.IO) { runCatching { jedis.del(idempKey) } }
+            withContext(NonCancellable + Dispatchers.IO) { runCatching { jedis.del(idempKey) } }
         }
     }
 
@@ -436,8 +443,7 @@ class DiscordActionConsumer(
         }.getOrDefault(1L)
     }
 
-    private suspend fun routeToDlqAndAck(entry: StreamEntry, reason: String) = withContext(Dispatchers.IO) {
-        onDlq()
+    private suspend fun routeToDlqAndAck(entry: StreamEntry, reason: String): Boolean = withContext(Dispatchers.IO) {
         val written = runCatching {
             val dlqFields = mapOf(
                 "original_stream" to streamKey,
@@ -454,8 +460,10 @@ class DiscordActionConsumer(
             log.error("DLQ xadd 실패(원본 Pending 유지): entryId={}, err={}", entry.id, e.message)
         }.isSuccess
         if (written) {
+            onDlq()
             runCatching { jedis.xack(streamKey, groupName, entry.id) }
         }
+        written
     }
 
     private fun parseButtons(raw: String?): List<BotPanelButton> =

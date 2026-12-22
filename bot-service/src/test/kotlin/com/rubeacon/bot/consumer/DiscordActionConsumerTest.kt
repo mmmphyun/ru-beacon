@@ -277,10 +277,24 @@ class DiscordActionConsumerTest : BaseBotIntegrationTest() {
         assertEquals(2L, jedis.xlen(RedisNamespaces.STREAM_EVENTS_DLQ))
         assertEquals(0, jedis.xpending(streamKey, RedisNamespaces.GROUP_BOT, XPendingParams.xPendingParams().count(10)).size)
 
-        // 5) Retry-After 헤더 초 단위 파싱 및 10초 캡
+        // 5) Retry-After 헤더 초 단위 파싱 및 10초 캡, NaN/Infinity 차단
         assertEquals(1500L, parseRetryAfterHeader("1.5"))
         assertEquals(10_000L, parseRetryAfterHeader("60"))
         assertNull(parseRetryAfterHeader("invalid"))
+        assertNull(parseRetryAfterHeader("NaN"))
+        assertNull(parseRetryAfterHeader("Infinity"))
+
+        // 5b) DLQ xadd 실패(WRONGTYPE) 시 idempKey 해제 + onDlq 미증가 + Pending 유지
+        jedis.del(RedisNamespaces.STREAM_EVENTS_DLQ)
+        jedis.set(RedisNamespaces.STREAM_EVENTS_DLQ, "not-a-stream")
+        val dlqCount = AtomicInteger(0)
+        val dlqFailConsumer = DiscordActionConsumer(jedis = jedis, restPort = always500, maxRetryAttempts = 0, baseBackoffMs = 5L, maxDeliveries = 1, onDlq = { dlqCount.incrementAndGet() })
+        jedis.xadd(streamKey, XAddParams.xAddParams(), mapOf("action" to "SEND_MESSAGE", "channel_id" to "112233445566778899", "content" to "dlqfail", "correlation_id" to "c_dlqfail", "node_id" to "n1"))
+        dlqFailConsumer.processEntries(readGroupEntries(1))
+        assertEquals(0, dlqCount.get(), "DLQ 적재 실패 시 onDlq 카운터가 증가하지 않아야 함")
+        assertNull(jedis.get("idemp:discord:action:c_dlqfail:n1"), "DLQ 적재 실패 시 idempKey가 해제되어야 함")
+        assertEquals(1, jedis.xpending(streamKey, RedisNamespaces.GROUP_BOT, XPendingParams.xPendingParams().count(10)).size)
+        jedis.del(RedisNamespaces.STREAM_EVENTS_DLQ)
 
         // 6) ChannelThrottleBuffer maxChannels 상한 및 만료 정리
         var fakeNow = 0L
