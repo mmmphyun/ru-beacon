@@ -1,7 +1,6 @@
 package com.rubeacon.api.auth
 
 import com.rubeacon.api.db.Tenants
-import java.security.MessageDigest
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.createRouteScopedPlugin
@@ -13,11 +12,16 @@ import io.ktor.server.routing.RouteSelectorEvaluation
 import io.ktor.server.routing.RoutingResolveContext
 import io.ktor.server.sessions.get
 import io.ktor.server.sessions.sessions
+import io.ktor.util.AttributeKey
+import org.jetbrains.exposed.sql.ResultRow
 import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.transactions.transaction
 import org.slf4j.LoggerFactory
+import java.security.MessageDigest
 
 private val logger = LoggerFactory.getLogger("TenantAuthorization")
+
+val VerifiedTenantAttributeKey = AttributeKey<ResultRow>("VerifiedTenantRow")
 
 /**
  * 개발/로컬 모드 및 슈퍼 어드민 환경 설정.
@@ -77,8 +81,93 @@ class TenantAuthConfiguration {
 }
 
 /**
+ * 단일 테넌트 RBAC 검증 헬퍼 (401 -> 404 -> 403 순서 보장, 트랜잭션 순도 준수).
+ * 검증 통과 시 조회한 Tenants ResultRow를 반환함.
+ */
+suspend fun ApplicationCall.requireTenantAccess(
+    tenantId: String,
+    oauthService: DiscordOAuthService,
+    requireOwner: Boolean = false
+): ResultRow? {
+    val session = resolveUserSession()
+    if (session == null) {
+        respond(HttpStatusCode.Unauthorized, mapOf("error" to "인증 세션이 필요합니다."))
+        return null
+    }
+
+    val tenantRow = transaction {
+        Tenants.selectAll().where { Tenants.id eq tenantId }.singleOrNull()
+    }
+    if (tenantRow == null) {
+        respond(HttpStatusCode.NotFound, mapOf("error" to "존재하지 않는 테넌트입니다."))
+        return null
+    }
+
+    if (AuthConfig.isDevMockAuth) {
+        val mockRole = request.headers["X-Dev-Mock-Role"] ?: "OWNER"
+        if (requireOwner && mockRole != "OWNER") {
+            respond(HttpStatusCode.Forbidden, mapOf("error" to "서버장(소유자) 권한이 필요합니다."))
+            return null
+        }
+        return tenantRow
+    }
+
+    val guildId = tenantRow[Tenants.discordGuildId]
+    val adminRoleId = tenantRow[Tenants.adminRoleId]
+    val cachedGuilds = oauthService.getCachedUserGuilds(session.discordUserId)
+    val guild = cachedGuilds.find { it.id == guildId }
+    if (guild == null) {
+        respond(HttpStatusCode.Forbidden, mapOf("error" to "해당 서버에 소속되어 있지 않습니다."))
+        return null
+    }
+
+    val isOwner = guild.isOwner
+    val hasAdminRole = oauthService.hasTenantAdminRole(session.discordUserId, guild, adminRoleId)
+    if (requireOwner && !isOwner) {
+        respond(HttpStatusCode.Forbidden, mapOf("error" to "해당 작업은 서버장(소유자) 권한이 필요합니다."))
+        return null
+    }
+    if (!isOwner && !hasAdminRole) {
+        respond(HttpStatusCode.Forbidden, mapOf("error" to "해당 테넌트의 관리자 권한이 없습니다."))
+        return null
+    }
+    return tenantRow
+}
+
+/**
+ * 플랫폼 운영자 이중 검증 헬퍼 (1차 ID 화이트리스트 + 2차 X-Platform-Admin-Secret).
+ */
+suspend fun ApplicationCall.requirePlatformSuperAdmin(): UserSession? {
+    val session = resolveUserSession()
+    if (session == null) {
+        respond(HttpStatusCode.Unauthorized, mapOf("error" to "인증 세션이 필요합니다."))
+        return null
+    }
+    val isSuperAdminId = AuthConfig.superAdminUserIds.contains(session.discordUserId) ||
+        (AuthConfig.isDevMockAuth && request.headers["X-Dev-Mock-Super-Admin"] == "true")
+    if (!isSuperAdminId) {
+        logger.warn("[Security] 비인가 플랫폼 운영자 접근 시도: userId={}", session.discordUserId)
+        respond(HttpStatusCode.Forbidden, mapOf("error" to "플랫폼 운영자 권한이 없습니다."))
+        return null
+    }
+    val secretHeader = request.headers["X-Platform-Admin-Secret"]
+    val secretMatches = !secretHeader.isNullOrBlank() &&
+        AuthConfig.platformAdminSecret.isNotBlank() &&
+        MessageDigest.isEqual(
+            secretHeader.toByteArray(Charsets.UTF_8),
+            AuthConfig.platformAdminSecret.toByteArray(Charsets.UTF_8)
+        )
+    if (!secretMatches) {
+        logger.warn("[Security] 플랫폼 운영자 2차 시크릿 검증 실패: userId={}", session.discordUserId)
+        respond(HttpStatusCode.Forbidden, mapOf("error" to "플랫폼 2차 인증 보안 키가 일치하지 않습니다."))
+        return null
+    }
+    return session
+}
+
+/**
  * 멀티테넌트 RBAC 인가 플러그인.
- * 세션 유저가 대상 테넌트의 소유자(Owner) 또는 위임 관리자 역할(Admin Role)을 보유했는지 검증함.
+ * 검증된 Tenants 행을 VerifiedTenantAttributeKey에 캐싱하여 하위 라우트 중복 DB 조회를 방지함.
  */
 val TenantAuthPlugin = createRouteScopedPlugin(
     name = "TenantAuthPlugin",
@@ -88,96 +177,26 @@ val TenantAuthPlugin = createRouteScopedPlugin(
     val oauthService = pluginConfig.oauthService
 
     onCall { call ->
-        val session = call.resolveUserSession()
-        if (session == null) {
-            call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "인증 세션이 필요합니다."))
-            return@onCall
-        }
-
         val tenantId = call.extractTenantId()
         if (tenantId.isNullOrBlank()) {
             call.respond(HttpStatusCode.BadRequest, mapOf("error" to "tenantId가 지정되지 않았습니다."))
             return@onCall
         }
-
-        // DEV_MOCK_AUTH 모드 바이패스 처리
-        if (AuthConfig.isDevMockAuth) {
-            val mockRole = call.request.headers["X-Dev-Mock-Role"] ?: "OWNER"
-            if (requireOwner && mockRole != "OWNER") {
-                call.respond(HttpStatusCode.Forbidden, mapOf("error" to "서버장(소유자) 권한이 필요합니다."))
-                return@onCall
-            }
+        val service = oauthService ?: run {
+            call.respond(HttpStatusCode.InternalServerError, mapOf("error" to "OAuth 서비스가 구성되지 않았습니다."))
             return@onCall
         }
-
-        // 테넌트 정보 조회
-        val tenantRow = transaction {
-            Tenants.selectAll().where { Tenants.id eq tenantId }.singleOrNull()
-        }
-        if (tenantRow == null) {
-            call.respond(HttpStatusCode.NotFound, mapOf("error" to "존재하지 않는 테넌트입니다."))
-            return@onCall
-        }
-
-        val guildId = tenantRow[Tenants.discordGuildId]
-        val adminRoleId = tenantRow[Tenants.adminRoleId]
-
-        val cachedGuilds = oauthService?.getCachedUserGuilds(session.discordUserId) ?: emptyList()
-        val guild = cachedGuilds.find { it.id == guildId }
-
-        if (guild == null) {
-            call.respond(HttpStatusCode.Forbidden, mapOf("error" to "해당 서버에 소속되어 있지 않습니다."))
-            return@onCall
-        }
-
-        val isOwner = guild.isOwner
-        val hasAdminRole = oauthService?.hasTenantAdminRole(session.discordUserId, guild, adminRoleId) == true
-
-        if (requireOwner && !isOwner) {
-            call.respond(HttpStatusCode.Forbidden, mapOf("error" to "해당 작업은 서버장(소유자) 권한이 필요합니다."))
-            return@onCall
-        }
-
-        if (!isOwner && !hasAdminRole) {
-            call.respond(HttpStatusCode.Forbidden, mapOf("error" to "해당 테넌트의 관리자 권한이 없습니다."))
-            return@onCall
-        }
+        val tenantRow = call.requireTenantAccess(tenantId, service, requireOwner) ?: return@onCall
+        call.attributes.put(VerifiedTenantAttributeKey, tenantRow)
     }
 }
 
 /**
  * 플랫폼 운영자 이중 검증 플러그인.
- * 1차: Discord User ID 화이트리스트 검증
- * 2차: X-Platform-Admin-Secret 헤더 비밀키 검증
  */
 val PlatformSuperAdminPlugin = createRouteScopedPlugin(name = "PlatformSuperAdminPlugin") {
     onCall { call ->
-        val session = call.resolveUserSession()
-        if (session == null) {
-            call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "인증 세션이 필요합니다."))
-            return@onCall
-        }
-
-        // 1차 검증: 플랫폼 슈퍼 관리자 ID 화이트리스트 확인
-        val isSuperAdminId = AuthConfig.superAdminUserIds.contains(session.discordUserId) ||
-                (AuthConfig.isDevMockAuth && call.request.headers["X-Dev-Mock-Super-Admin"] == "true")
-
-        if (!isSuperAdminId) {
-            logger.warn("[Security] 비인가 플랫폼 운영자 접근 시도: userId={}", session.discordUserId)
-            call.respond(HttpStatusCode.Forbidden, mapOf("error" to "플랫폼 운영자 권한이 없습니다."))
-            return@onCall
-        }
-
-        // 2차 검증: 비밀키 헤더 검증
-        val secretHeader = call.request.headers["X-Platform-Admin-Secret"]
-        val secretMatches = !secretHeader.isNullOrBlank() &&
-                AuthConfig.platformAdminSecret.isNotBlank() &&
-                MessageDigest.isEqual(secretHeader.toByteArray(Charsets.UTF_8), AuthConfig.platformAdminSecret.toByteArray(Charsets.UTF_8))
-        if (!secretMatches) {
-            logger.warn("[Security] 플랫폼 운영자 2차 시크릿 검증 실패: userId={}", session.discordUserId)
-            call.respond(HttpStatusCode.Forbidden, mapOf("error" to "플랫폼 2차 인증 보안 키가 일치하지 않습니다."))
-            return@onCall
-        }
+        call.requirePlatformSuperAdmin() ?: return@onCall
     }
 }
 

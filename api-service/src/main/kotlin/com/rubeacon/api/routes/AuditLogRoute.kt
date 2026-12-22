@@ -1,11 +1,9 @@
 package com.rubeacon.api.routes
 
-import com.rubeacon.api.auth.AuthConfig
 import com.rubeacon.api.auth.DiscordOAuthService
-import com.rubeacon.api.auth.resolveUserSession
-import java.security.MessageDigest
+import com.rubeacon.api.auth.requirePlatformSuperAdmin
+import com.rubeacon.api.auth.requireTenantAccess
 import com.rubeacon.api.db.AuditLogs
-import com.rubeacon.api.db.Tenants
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.call
 import io.ktor.server.response.respond
@@ -15,11 +13,12 @@ import io.ktor.server.routing.route
 import kotlinx.serialization.Serializable
 import org.jetbrains.exposed.sql.SortOrder
 import org.jetbrains.exposed.sql.andWhere
+import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.transactions.transaction
-import org.slf4j.LoggerFactory
 import java.time.OffsetDateTime
 import java.time.format.DateTimeParseException
+import java.util.UUID
 
 @Serializable
 data class AuditLogDto(
@@ -69,59 +68,51 @@ fun maskIpAddress(ip: String?): String? {
     }
 }
 
-private val logger = LoggerFactory.getLogger("AuditLogRoute")
+private val IPV4_OR_IPV6_REGEX = Regex("^[0-9a-fA-F:.]{3,45}$")
+
+/**
+ * 현재 Exposed 트랜잭션 내에서 민감 변경 감사 로그를 기록함.
+ */
+fun recordAuditLogInTx(
+    tenantId: String,
+    actorId: String,
+    action: String,
+    targetType: String? = null,
+    targetId: String? = null,
+    actorType: String = "DISCORD_USER",
+    status: String = "SUCCESS",
+    detailsJson: String = "{}",
+    ipAddress: String? = null
+) {
+    AuditLogs.insert {
+        it[id] = "audit_" + UUID.randomUUID().toString().replace("-", "").take(20)
+        it[AuditLogs.tenantId] = tenantId
+        it[correlationId] = "corr_" + UUID.randomUUID().toString().replace("-", "").take(16)
+        it[AuditLogs.actorType] = actorType
+        it[AuditLogs.actorId] = actorId
+        it[AuditLogs.action] = action
+        it[AuditLogs.targetType] = targetType
+        it[AuditLogs.targetId] = targetId
+        it[AuditLogs.status] = status
+        it[details] = detailsJson
+        it[AuditLogs.ipAddress] = ipAddress?.takeIf { ip -> IPV4_OR_IPV6_REGEX.matches(ip) }
+        it[createdAt] = OffsetDateTime.now()
+    }
+}
 
 fun Route.auditLogRoutes(oauthService: DiscordOAuthService) {
     route("/api/v1/audit-logs") {
         get {
-            val session = call.resolveUserSession()
-            if (session == null) {
-                call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "인증 세션이 필요합니다."))
-                return@get
-            }
-
             val tenantId = call.request.queryParameters["tenantId"]
             val limitParam = call.request.queryParameters["limit"]?.toIntOrNull() ?: 50
             val limit = limitParam.coerceIn(1, 100)
             val cursor = call.request.queryParameters["cursor"]
 
-            // 1. 권한 인가 분기
+            // 1. 권한 인가 분기 (단일 헬퍼 재사용)
             if (tenantId.isNullOrBlank()) {
-                // 테넌트 미지정 시: 플랫폼 운영자 전수 조회 (이중 검증 필수)
-                val isSuperAdmin = AuthConfig.superAdminUserIds.contains(session.discordUserId) ||
-                        (AuthConfig.isDevMockAuth && call.request.headers["X-Dev-Mock-Super-Admin"] == "true")
-                val secretHeader = call.request.headers["X-Platform-Admin-Secret"]
-                val secretMatches = !secretHeader.isNullOrBlank() &&
-                        AuthConfig.platformAdminSecret.isNotBlank() &&
-                        MessageDigest.isEqual(secretHeader.toByteArray(Charsets.UTF_8), AuthConfig.platformAdminSecret.toByteArray(Charsets.UTF_8))
-
-                if (!isSuperAdmin || !secretMatches) {
-                    call.respond(HttpStatusCode.Forbidden, mapOf("error" to "전체 감사 로그 전수 조회는 플랫폼 운영자 이중 검증 통과가 필수입니다."))
-                    return@get
-                }
+                call.requirePlatformSuperAdmin() ?: return@get
             } else {
-                // 특정 테넌트 조회 시: 해당 테넌트 관리자(OWNER/ADMIN)인지 검증
-                if (!AuthConfig.isDevMockAuth) {
-                    val tenantRow = transaction {
-                        Tenants.selectAll().where { Tenants.id eq tenantId }.singleOrNull()
-                    }
-                    if (tenantRow == null) {
-                        call.respond(HttpStatusCode.NotFound, mapOf("error" to "존재하지 않는 테넌트입니다."))
-                        return@get
-                    }
-
-                    val guildId = tenantRow[Tenants.discordGuildId]
-                    val adminRoleId = tenantRow[Tenants.adminRoleId]
-                    val cachedGuilds = oauthService.getCachedUserGuilds(session.discordUserId)
-                    val guild = cachedGuilds.find { it.id == guildId }
-                    val isOwner = guild?.isOwner == true
-                    val hasAdminRole = guild != null && oauthService.hasTenantAdminRole(session.discordUserId, guild, adminRoleId)
-
-                    if (!isOwner && !hasAdminRole) {
-                        call.respond(HttpStatusCode.Forbidden, mapOf("error" to "해당 테넌트의 감사 로그를 열람할 권한이 없습니다."))
-                        return@get
-                    }
-                }
+                call.requireTenantAccess(tenantId, oauthService, requireOwner = false) ?: return@get
             }
 
             // 2. 커서 기반 페이징 쿼리 (idx_audit_logs_tenant_created 활용)

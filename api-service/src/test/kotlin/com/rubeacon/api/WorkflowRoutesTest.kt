@@ -1,6 +1,7 @@
 package com.rubeacon.api
 
 import com.rubeacon.api.db.Admin2faPolicies
+import com.rubeacon.api.db.AuditLogs
 import com.rubeacon.api.db.MinecraftInstances
 import com.rubeacon.api.db.MinecraftNetworks
 import com.rubeacon.api.db.Tenants
@@ -39,6 +40,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.jetbrains.exposed.sql.deleteAll
 import org.jetbrains.exposed.sql.insert
+import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.transactions.transaction
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -210,10 +212,22 @@ class WorkflowRoutesTest : BaseIntegrationTest() {
                 name = "테스트 마인크래프트 커뮤니티",
                 discordGuildId = "999888777666555444",
                 authChannelId = "1234567890",
-                policyMode = "ENFORCE"
+                policyMode = "MONITOR"
             )))
         }
         assertEquals(HttpStatusCode.OK, onboardRes.status)
+
+        // v0.3 이연 대상 ENFORCE는 400 차단 (DEC-081)
+        val enforceRes = client.post("/api/v1/tenants/onboarding") {
+            contentType(ContentType.Application.Json)
+            setBody(Json.encodeToString(OnboardingRequest(
+                tenantId = tenantId,
+                name = "ENFORCE 차단 테스트",
+                discordGuildId = "123456789012345678",
+                policyMode = "ENFORCE"
+            )))
+        }
+        assertEquals(HttpStatusCode.BadRequest, enforceRes.status)
 
         // 2. 마인크래프트 인스턴스 토큰 발급 (POST /api/v1/instances/token)
         val tokenRes = client.post("/api/v1/instances/token") {
@@ -236,7 +250,14 @@ class WorkflowRoutesTest : BaseIntegrationTest() {
         assertEquals(HttpStatusCode.OK, detailRes.status)
         val detailText = detailRes.bodyAsText()
         assertTrue(detailText.contains("야생 1서버"))
-        assertTrue(detailText.contains("ENFORCE"))
+        assertTrue(detailText.contains("MONITOR"))
+
+        // 4. 온보딩 및 토큰 발급 감사 로그 적재 검증
+        val auditActions = transaction(database) {
+            AuditLogs.selectAll().where { AuditLogs.tenantId eq tenantId }.map { it[AuditLogs.action] }
+        }
+        assertTrue("TENANT_ONBOARDING" in auditActions)
+        assertTrue("INSTANCE_TOKEN_ISSUE" in auditActions)
     }
 
     @Test
@@ -351,7 +372,7 @@ class WorkflowRoutesTest : BaseIntegrationTest() {
             )))
         }
         assertEquals(HttpStatusCode.NotFound, res.status)
-        assertTrue(res.bodyAsText().contains("Tenant 'non_existent_tenant_999' not found"))
+        assertTrue(res.bodyAsText().contains("존재하지 않는 테넌트입니다."))
     }
 
     @Test
@@ -513,5 +534,37 @@ class WorkflowRoutesTest : BaseIntegrationTest() {
         val overRes = client.post("/api/v1/workflows/$eleventhId/deploy")
         assertEquals(HttpStatusCode.Conflict, overRes.status)
         assertTrue(overRes.bodyAsText().contains("WORKFLOW_QUOTA_EXCEEDED"))
+    }
+
+    @Test
+    fun `미인증 단건 조회는 404가 아닌 401을 반환하고 스키마 위반 워크플로우는 400으로 차단되어야 한다`() = testApplication {
+        application {
+            module(database = database, jedis = jedis)
+        }
+        val client = createClient {}
+
+        // 스키마 위반 (trigger.event_type 누락, 음수 cooldown_seconds)
+        val noTriggerRes = client.post("/api/v1/workflows") {
+            contentType(ContentType.Application.Json)
+            setBody(Json.encodeToString(CreateWorkflowRequest(tenantId, "NoTrigger", definition = """{"version":1,"nodes":[]}""")))
+        }
+        assertEquals(HttpStatusCode.BadRequest, noTriggerRes.status)
+
+        val negCooldownRes = client.post("/api/v1/workflows") {
+            contentType(ContentType.Application.Json)
+            setBody(Json.encodeToString(CreateWorkflowRequest(
+                tenantId, "NegCooldown",
+                definition = """{"version":1,"cooldown_seconds":-5,"trigger":{"id":"t1","event_type":"T"},"nodes":[]}"""
+            )))
+        }
+        assertEquals(HttpStatusCode.BadRequest, negCooldownRes.status)
+
+        // 미인증 ID 열거 방지 -> 401 Unauthorized
+        System.setProperty("DEV_MOCK_AUTH", "false")
+        try {
+            assertEquals(HttpStatusCode.Unauthorized, client.get("/api/v1/workflows/wf_nonexistent").status)
+        } finally {
+            System.setProperty("DEV_MOCK_AUTH", "true")
+        }
     }
 }

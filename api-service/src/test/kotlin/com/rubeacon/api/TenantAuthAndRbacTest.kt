@@ -42,8 +42,8 @@ class TenantAuthAndRbacTest : BaseIntegrationTest() {
 
     private val tenantA = "tenant_alpha"
     private val tenantB = "tenant_beta"
-    private val guildA = "guild_111"
-    private val guildB = "guild_222"
+    private val guildA = "111111111111111111"
+    private val guildB = "222222222222222222"
     private val adminRoleA = "role_admin_alpha"
 
     @BeforeEach
@@ -202,6 +202,11 @@ class TenantAuthAndRbacTest : BaseIntegrationTest() {
         )))
 
         transaction(database) {
+            MinecraftNetworks.insert {
+                it[id] = "net_" + tenantB
+                it[tenantId] = tenantB
+                it[name] = "베타 기본 네트워크"
+            }
             MinecraftInstances.insert {
                 it[id] = "inst_owned_by_alpha"
                 it[tenantId] = tenantA
@@ -348,9 +353,10 @@ class TenantAuthAndRbacTest : BaseIntegrationTest() {
     fun `온보딩 덮어쓰기 탈취 시도는 403 Forbidden이고 타 테넌트 길드 중복은 409 Conflict로 차단되어야 한다`() = testApplication {
         val oauthService = DiscordOAuthService(jedis)
         val attackerUser = "user_attacker_guild"
-        val attackerGuild = "guild_attacker_999"
+        val attackerGuild = "333333333333333333"
         jedis.setex("rubeacon:discord:user:$attackerUser:guilds", 300, Json.encodeToString(listOf(
-            DiscordGuildInfo(id = attackerGuild, name = "공격자 서버", isOwner = true)
+            DiscordGuildInfo(id = attackerGuild, name = "공격자 서버", isOwner = true),
+            DiscordGuildInfo(id = guildB, name = "베타 서버", isOwner = true)
         )))
 
         application {
@@ -375,12 +381,22 @@ class TenantAuthAndRbacTest : BaseIntegrationTest() {
         }
         assertEquals(HttpStatusCode.Forbidden, hijackRes.status)
 
+        val unownedGuildRes = client.post("/api/v1/tenants/onboarding") {
+            contentType(ContentType.Application.Json)
+            setBody(Json.encodeToString(OnboardingRequest(
+                tenantId = "tenant_unowned_probe",
+                name = "타인 길드 열거 시도",
+                discordGuildId = guildA
+            )))
+        }
+        assertEquals(HttpStatusCode.Forbidden, unownedGuildRes.status)
+
         val dupGuildRes = client.post("/api/v1/tenants/onboarding") {
             contentType(ContentType.Application.Json)
             setBody(Json.encodeToString(OnboardingRequest(
                 tenantId = "tenant_new_dup",
                 name = "길드 중복",
-                discordGuildId = guildA
+                discordGuildId = guildB
             )))
         }
         assertEquals(HttpStatusCode.Conflict, dupGuildRes.status)
@@ -438,6 +454,20 @@ class TenantAuthAndRbacTest : BaseIntegrationTest() {
             setBody(Json.encodeToString(IssueInstanceTokenRequest(tenantA, "inst_q_0", "서버 0 갱신")))
         }
         assertEquals(HttpStatusCode.Created, reissueRes.status)
+
+        // 타 테넌트 네트워크 FK 참조 차단 (403 Forbidden)
+        transaction(database) {
+            MinecraftNetworks.insert {
+                it[id] = "net_beta_secret"
+                it[tenantId] = tenantB
+                it[name] = "베타 네트워크"
+            }
+        }
+        val crossNetRes = client.post("/api/v1/instances/token") {
+            contentType(ContentType.Application.Json)
+            setBody(Json.encodeToString(IssueInstanceTokenRequest(tenantA, "inst_q_0", "교차 참조", networkId = "net_beta_secret")))
+        }
+        assertEquals(HttpStatusCode.Forbidden, crossNetRes.status)
     }
 
     @Test
