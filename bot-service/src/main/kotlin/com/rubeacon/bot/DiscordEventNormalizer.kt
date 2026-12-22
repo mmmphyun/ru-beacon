@@ -3,6 +3,7 @@ package com.rubeacon.bot
 import com.rubeacon.common.event.EventEntity
 import com.rubeacon.common.event.EventEnvelope
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.time.Instant
@@ -50,7 +51,7 @@ object DiscordEventNormalizer {
             receivedAt = now,
             correlationId = "corr_discord_$interactionId",
             causationId = null,
-            idempotencyKey = "discord:interaction:$interactionId",
+            idempotencyKey = "$tenantId:discord:interaction:$interactionId",
             actor = EventEntity(type = "discord_user", id = userId),
             subject = EventEntity(type = "discord_user", id = userId),
             schemaVersion = 1,
@@ -93,7 +94,7 @@ object DiscordEventNormalizer {
             receivedAt = now,
             correlationId = "corr_discord_$interactionId",
             causationId = null,
-            idempotencyKey = "discord:interaction:$interactionId",
+            idempotencyKey = "$tenantId:discord:interaction:$interactionId",
             actor = EventEntity(type = "discord_user", id = userId),
             subject = EventEntity(type = "discord_user", id = userId),
             schemaVersion = 1,
@@ -119,9 +120,16 @@ object DiscordEventNormalizer {
     ): EventEnvelope {
         val now = Instant.now().toString()
         val payload = buildJsonObject {
+            put("custom_id", modalId)
             put("modal_id", modalId)
             put("user_id", userId)
-            values.forEach { (k, v) -> put(k, v) }
+            put("interaction_id", interactionId)
+            put("inputs", JsonObject(values.mapValues { JsonPrimitive(it.value) }))
+            values.forEach { (k, v) ->
+                if (k !in setOf("custom_id", "modal_id", "user_id", "interaction_id", "inputs")) {
+                    put(k, v)
+                }
+            }
         }
 
         return EventEnvelope(
@@ -134,7 +142,7 @@ object DiscordEventNormalizer {
             receivedAt = now,
             correlationId = "corr_discord_$interactionId",
             causationId = null,
-            idempotencyKey = "discord:interaction:$interactionId",
+            idempotencyKey = "$tenantId:discord:interaction:$interactionId",
             actor = EventEntity(type = "discord_user", id = userId),
             subject = EventEntity(type = "discord_user", id = userId),
             schemaVersion = 1,

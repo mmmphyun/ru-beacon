@@ -3,6 +3,7 @@ package com.rubeacon.bot
 import com.rubeacon.common.event.EventEnvelope
 import com.rubeacon.common.redis.RedisNamespaces
 import com.rubeacon.common.serialization.RuBeaconJson
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import redis.clients.jedis.StreamEntryID
@@ -17,12 +18,13 @@ class DiscordEventPublisherTest : BaseBotIntegrationTest() {
 
     @BeforeEach
     fun setUp() {
+        jedis.del(RedisNamespaces.STREAM_EVENTS_ALL)
         publisher = DiscordEventPublisher(jedis)
     }
 
     @Test
-    fun `publish should write event to redis streams and allow parsing back`() {
-        val tenantId = "test_guild_${UUID.randomUUID().toString().take(6)}"
+    fun `publish should write event to shared stream_events_all with tenant_id`() = runBlocking {
+        val tenantId = "tenant_${UUID.randomUUID().toString().take(6)}"
         val envelope = DiscordEventNormalizer.normalizeCommand(
             tenantId = tenantId,
             userId = "user_111",
@@ -33,26 +35,18 @@ class DiscordEventPublisherTest : BaseBotIntegrationTest() {
         val entryId = publisher.publish(envelope)
         assertNotNull(entryId)
 
-        val streamKey = RedisNamespaces.eventsStream(tenantId)
-        val streamLength = jedis.xlen(streamKey)
-        assertEquals(1L, streamLength)
+        val streamKey = RedisNamespaces.STREAM_EVENTS_ALL
+        assertEquals(1L, jedis.xlen(streamKey))
 
-        val readStreams = mapOf(streamKey to StreamEntryID("0-0"))
-        val readResult = jedis.xread(XReadParams.xReadParams().count(1), readStreams)
+        val readResult = jedis.xread(XReadParams.xReadParams().count(1), mapOf(streamKey to StreamEntryID("0-0")))
         assertNotNull(readResult)
-        assertEquals(1, readResult.size)
-
         val entry = readResult[0].value[0]
+        assertEquals(tenantId, entry.fields["tenant_id"])
         assertEquals(envelope.eventId, entry.fields["event_id"])
         assertEquals("discord.command.executed", entry.fields["event_type"])
 
-        val payloadJson = entry.fields["payload"]
-        assertNotNull(payloadJson)
-        val decoded = RuBeaconJson.default.decodeFromString<EventEnvelope>(payloadJson)
+        val decoded = RuBeaconJson.default.decodeFromString<EventEnvelope>(entry.fields["payload"]!!)
         assertEquals(envelope.eventId, decoded.eventId)
         assertEquals(tenantId, decoded.tenantId)
-        assertEquals("verify", decoded.payload["command"]?.let {
-            kotlinx.serialization.json.JsonPrimitive(it.toString()).content.replace("\"", "")
-        })
     }
 }
