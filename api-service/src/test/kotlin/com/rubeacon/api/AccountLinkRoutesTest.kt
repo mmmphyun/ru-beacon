@@ -37,6 +37,8 @@ class AccountLinkRoutesTest : BaseIntegrationTest() {
 
     @BeforeEach
     fun clearData() {
+        jedis.del("ratelimit:ip:localhost")
+        jedis.del("ratelimit:account-verify:ip:localhost")
         transaction(database) {
             AccountLinks.deleteAll()
             MinecraftInstances.deleteAll()
@@ -183,7 +185,7 @@ class AccountLinkRoutesTest : BaseIntegrationTest() {
 
         System.setProperty("INTERNAL_SERVICE_SECRET", internalSecret)
         application {
-            module(database = database, jedis = jedis, authService = authService)
+            module(database = database, jedis = jedis, authService = authService, ipRateLimitCapacity = 100L)
         }
 
         val client = createClient { install(HttpCookies) }
@@ -250,15 +252,77 @@ class AccountLinkRoutesTest : BaseIntegrationTest() {
             // 6. 동일 UUID에 대해 6회 연속 호출 -> 429 Too Many Requests
             val rateUuid = UUID.randomUUID().toString()
             jedis.del("ratelimit:account-verify:$tenantId:$rateUuid")
+            jedis.del("ratelimit:account-verify:ip:localhost")
             var lastStatus = HttpStatusCode.OK
             repeat(6) {
                 lastStatus = unauthClient.post("/api/v1/accounts/link/verify") {
                     contentType(ContentType.Application.Json)
                     header("X-Internal-Service-Secret", internalSecret)
-                    setBody(RuBeaconJson.default.encodeToString(VerifyRequestDto(tenantId, rateUuid, "BADCOD")))
+                    setBody(RuBeaconJson.default.encodeToString(VerifyRequestDto(tenantId, rateUuid, code = "BADCOD")))
                 }.status
             }
             assertEquals(HttpStatusCode.TooManyRequests, lastStatus)
+
+            // 7. 미인증 6회 스팸은 대상 UUID 버킷을 소모하지 않아야 함 (잠금 DoS 차단)
+            System.setProperty("DEV_MOCK_AUTH", "true")
+            val dosUuid = UUID.randomUUID().toString()
+            val dosCode = RuBeaconJson.default.decodeFromString<ApiResponse>(
+                client.post("/api/v1/accounts/link/request") {
+                    contentType(ContentType.Application.Json)
+                    setBody(RuBeaconJson.default.encodeToString(LinkRequestDto(tenantId, "discord_dos_victim", dosUuid, "Victim")))
+                }.bodyAsText()
+            ).code!!
+            System.setProperty("DEV_MOCK_AUTH", "false")
+            jedis.del("ratelimit:account-verify:ip:localhost")
+            jedis.del("ratelimit:account-verify:$tenantId:$dosUuid")
+            repeat(6) {
+                assertEquals(
+                    HttpStatusCode.Unauthorized,
+                    unauthClient.post("/api/v1/accounts/link/verify") {
+                        contentType(ContentType.Application.Json)
+                        setBody(RuBeaconJson.default.encodeToString(VerifyRequestDto(tenantId, dosUuid, code = "BADCOD")))
+                    }.status
+                )
+            }
+            val legitimateRes = unauthClient.post("/api/v1/accounts/link/verify") {
+                contentType(ContentType.Application.Json)
+                header("X-Internal-Service-Secret", internalSecret)
+                setBody(RuBeaconJson.default.encodeToString(VerifyRequestDto(tenantId, dosUuid, code = dosCode)))
+            }
+            assertEquals(HttpStatusCode.OK, legitimateRes.status)
+
+            // 8. Discord /verify code:<code> 경로 (minecraft_uuid = null, discord_user_id + code)
+            System.setProperty("DEV_MOCK_AUTH", "true")
+            val dcUuid = UUID.randomUUID().toString()
+            val dcCode = RuBeaconJson.default.decodeFromString<ApiResponse>(
+                client.post("/api/v1/accounts/link/request") {
+                    contentType(ContentType.Application.Json)
+                    setBody(RuBeaconJson.default.encodeToString(LinkRequestDto(tenantId, "discord_slash_user", dcUuid, "SlashPlayer")))
+                }.bodyAsText()
+            ).code!!
+            // 타인 미만료 PENDING 덮어쓰기 차단 -> 409 Conflict
+            assertEquals(
+                HttpStatusCode.Conflict,
+                client.post("/api/v1/accounts/link/request") {
+                    contentType(ContentType.Application.Json)
+                    setBody(RuBeaconJson.default.encodeToString(LinkRequestDto(tenantId, "discord_thief", dcUuid, "SlashPlayer")))
+                }.status
+            )
+            // 미존재 테넌트 요청 -> 404 Not Found
+            assertEquals(
+                HttpStatusCode.NotFound,
+                client.post("/api/v1/accounts/link/request") {
+                    contentType(ContentType.Application.Json)
+                    setBody(RuBeaconJson.default.encodeToString(LinkRequestDto("tenant_no_such", "discord_u", UUID.randomUUID().toString(), "Ghost")))
+                }.status
+            )
+            System.setProperty("DEV_MOCK_AUTH", "false")
+            val dcVerifyRes = unauthClient.post("/api/v1/accounts/link/verify") {
+                contentType(ContentType.Application.Json)
+                header("X-Internal-Service-Secret", internalSecret)
+                setBody(RuBeaconJson.default.encodeToString(VerifyRequestDto(tenantId, minecraftUuid = null, discordUserId = "discord_slash_user", code = dcCode)))
+            }
+            assertEquals(HttpStatusCode.OK, dcVerifyRes.status)
         } finally {
             System.clearProperty("INTERNAL_SERVICE_SECRET")
             System.setProperty("DEV_MOCK_AUTH", "true")

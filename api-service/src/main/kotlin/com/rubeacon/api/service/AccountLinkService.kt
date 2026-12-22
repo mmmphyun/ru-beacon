@@ -2,13 +2,13 @@ package com.rubeacon.api.service
 
 import com.rubeacon.api.db.AccountLinks
 import com.rubeacon.api.db.Tenants
-import org.jetbrains.exposed.sql.SortOrder
+import org.jetbrains.exposed.sql.ResultRow
 import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.transactions.transaction
 import org.jetbrains.exposed.sql.update
-import org.jetbrains.exposed.sql.upsert
+import java.security.MessageDigest
 import java.security.SecureRandom
 import java.time.OffsetDateTime
 import java.util.UUID
@@ -20,6 +20,7 @@ sealed interface LinkResult {
     data class Success(val linkId: String, val code: String, val expiresAt: OffsetDateTime) : LinkResult
     data class LimitExceeded(val maxAllowed: Int) : LinkResult
     data class AlreadyLinked(val existingDiscordUserId: String) : LinkResult
+    data object TenantNotFound : LinkResult
 }
 
 sealed interface VerifyResult {
@@ -58,7 +59,8 @@ class AccountLinkService {
         val tenant = Tenants
             .selectAll()
             .where { Tenants.id eq tenantId }
-            .singleOrNull() ?: throw IllegalArgumentException("존재하지 않는 테넌트입니다: $tenantId")
+            .forUpdate()
+            .singleOrNull() ?: return@transaction LinkResult.TenantNotFound
 
         val maxAllowed = tenant[Tenants.maxAccountLinksPerUser]
 
@@ -89,10 +91,14 @@ class AccountLinkService {
             .singleOrNull()
 
         if (existing != null) {
-            // 이미 다른 디스코드 유저에게 ACTIVE 상태로 연동된 마인크래프트 계정 가로채기(Hijacking) 차단
             val currentStatus = existing[AccountLinks.status]
             val linkedDiscordUser = existing[AccountLinks.discordUserId]
-            if (currentStatus == "ACTIVE" && linkedDiscordUser != discordUserId) {
+            val existingExpiresAt = existing[AccountLinks.codeExpiresAt]
+            // 기존 ACTIVE 연동(본인 포함) 강등 차단 및 타인 미만료 PENDING 덮어쓰기 차단
+            if (currentStatus == "ACTIVE") {
+                return@transaction LinkResult.AlreadyLinked(linkedDiscordUser)
+            }
+            if (linkedDiscordUser != discordUserId && existingExpiresAt != null && now.isBefore(existingExpiresAt)) {
                 return@transaction LinkResult.AlreadyLinked(linkedDiscordUser)
             }
 
@@ -126,7 +132,7 @@ class AccountLinkService {
     }
 
     /**
-     * 마인크래프트 인게임에서 입력한 인증 코드를 검증하고 ACTIVE 상태로 전환함.
+     * 마인크래프트 인게임(UUID 기반) 인증 코드를 검증하고 ACTIVE 상태로 전환함 (행 잠금 + 상수 시간 비교).
      */
     fun verifyCode(
         tenantId: String,
@@ -141,10 +147,47 @@ class AccountLinkService {
                         (AccountLinks.minecraftUuid eq minecraftUuid) and
                         (AccountLinks.status eq "PENDING")
             }
+            .forUpdate()
             .singleOrNull() ?: return@transaction VerifyResult.NotFound
 
+        verifyLinkRow(link, code, expectedDiscordUserId)
+    }
+
+    /**
+     * Discord `/verify code:<code>` 경로(discordUserId + code 기반) 검증.
+     */
+    fun verifyByDiscordUserAndCode(
+        tenantId: String,
+        discordUserId: String,
+        code: String
+    ): VerifyResult = transaction {
+        val pending = AccountLinks
+            .selectAll()
+            .where {
+                (AccountLinks.tenantId eq tenantId) and
+                        (AccountLinks.discordUserId eq discordUserId) and
+                        (AccountLinks.status eq "PENDING")
+            }
+            .forUpdate()
+            .toList()
+        val matched = pending.firstOrNull { row ->
+            val expected = row[AccountLinks.verificationCode] ?: return@firstOrNull false
+            MessageDigest.isEqual(
+                expected.uppercase().toByteArray(Charsets.UTF_8),
+                code.trim().uppercase().toByteArray(Charsets.UTF_8)
+            )
+        } ?: pending.firstOrNull() ?: return@transaction VerifyResult.NotFound
+
+        verifyLinkRow(matched, code, discordUserId)
+    }
+
+    private fun verifyLinkRow(
+        link: ResultRow,
+        code: String,
+        expectedDiscordUserId: String?
+    ): VerifyResult {
         if (expectedDiscordUserId != null && link[AccountLinks.discordUserId] != expectedDiscordUserId) {
-            return@transaction VerifyResult.Forbidden
+            return VerifyResult.Forbidden
         }
 
         val linkId = link[AccountLinks.id]
@@ -153,32 +196,26 @@ class AccountLinkService {
         val expiresAt = link[AccountLinks.codeExpiresAt]
         val now = OffsetDateTime.now()
 
-        // 5회 이상 실패 시 잠금
-        if (failedAttempts >= 5) {
-            return@transaction VerifyResult.TooManyAttempts
-        }
+        if (failedAttempts >= 5) return VerifyResult.TooManyAttempts
+        if (expiresAt == null || now.isAfter(expiresAt)) return VerifyResult.Expired
 
-        // 만료 체크
-        if (expiresAt == null || now.isAfter(expiresAt)) {
-            return@transaction VerifyResult.Expired
-        }
-
-        // 코드 불일치 체크
-        if (expectedCode == null || !expectedCode.equals(code.trim(), ignoreCase = true)) {
+        val codeMatches = expectedCode != null && MessageDigest.isEqual(
+            expectedCode.uppercase().toByteArray(Charsets.UTF_8),
+            code.trim().uppercase().toByteArray(Charsets.UTF_8)
+        )
+        if (!codeMatches) {
             val newAttempts = failedAttempts + 1
             AccountLinks.update({ AccountLinks.id eq linkId }) {
                 it[AccountLinks.failedAttempts] = newAttempts
                 if (newAttempts >= 5) {
-                    // 무차별 대입 공격 차단: 5회 실패 시 일회성 코드 즉시 파기
                     it[AccountLinks.verificationCode] = null
                     it[AccountLinks.codeExpiresAt] = null
                 }
                 it[AccountLinks.updatedAt] = now
             }
-            return@transaction if (newAttempts >= 5) VerifyResult.TooManyAttempts else VerifyResult.InvalidCode
+            return if (newAttempts >= 5) VerifyResult.TooManyAttempts else VerifyResult.InvalidCode
         }
 
-        // 인증 성공: ACTIVE 전환 및 1회용 코드 파기
         AccountLinks.update({ AccountLinks.id eq linkId }) {
             it[AccountLinks.status] = "ACTIVE"
             it[AccountLinks.verificationCode] = null
@@ -186,7 +223,6 @@ class AccountLinkService {
             it[AccountLinks.verifiedAt] = now
             it[AccountLinks.updatedAt] = now
         }
-
-        VerifyResult.Success
+        return VerifyResult.Success
     }
 }

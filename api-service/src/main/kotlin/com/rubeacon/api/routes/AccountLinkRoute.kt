@@ -10,6 +10,7 @@ import com.rubeacon.api.service.VerifyResult
 import com.rubeacon.common.transport.TransportConstants
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.call
+import io.ktor.server.plugins.origin
 import io.ktor.server.request.receive
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
@@ -32,8 +33,9 @@ data class LinkRequestDto(
 @Serializable
 data class VerifyRequestDto(
     @SerialName("tenant_id") val tenantId: String,
-    @SerialName("minecraft_uuid") val minecraftUuid: String,
-    val code: String
+    @SerialName("minecraft_uuid") val minecraftUuid: String? = null,
+    val code: String,
+    @SerialName("discord_user_id") val discordUserId: String? = null
 )
 
 @Serializable
@@ -50,7 +52,8 @@ data class ApiResponse(
 fun Route.accountLinkRoutes(
     accountLinkService: AccountLinkService,
     authService: InstanceAuthService = InstanceAuthService(),
-    rateLimiter: TokenBucketRateLimiter? = null
+    rateLimiter: TokenBucketRateLimiter? = null,
+    onRateLimited: () -> Unit = {}
 ) {
     route("/api/v1/accounts/link") {
         post("/request") {
@@ -100,6 +103,9 @@ fun Route.accountLinkRoutes(
                         )
                     )
                 }
+                is LinkResult.TenantNotFound -> {
+                    call.respond(HttpStatusCode.NotFound, ApiResponse(success = false, message = "존재하지 않는 테넌트입니다"))
+                }
                 is LinkResult.AlreadyLinked -> {
                     call.respond(
                         HttpStatusCode.Conflict,
@@ -120,29 +126,30 @@ fun Route.accountLinkRoutes(
                 return@post
             }
 
-            val uuid = try {
-                UUID.fromString(req.minecraftUuid)
-            } catch (e: Exception) {
-                call.respond(HttpStatusCode.BadRequest, ApiResponse(success = false, message = "유효하지 않은 UUID입니다"))
-                return@post
-            }
-
-            if (rateLimiter != null) {
-                val limitResult = rateLimiter.check(
-                    key = "ratelimit:account-verify:${req.tenantId}:${req.minecraftUuid}",
-                    capacity = 5L,
-                    refillRatePerSec = 5.0 / 60.0
-                )
-                if (!limitResult.allowed) {
-                    call.response.header("Retry-After", limitResult.retryAfterSeconds.toString())
-                    call.respond(
-                        HttpStatusCode.TooManyRequests,
-                        ApiResponse(success = false, message = "인증 코드 검증 요청이 너무 많습니다. 잠시 후 다시 시도하세요")
-                    )
+            val uuid = req.minecraftUuid?.takeIf { it.isNotBlank() }?.let { raw ->
+                try {
+                    UUID.fromString(raw)
+                } catch (e: Exception) {
+                    call.respond(HttpStatusCode.BadRequest, ApiResponse(success = false, message = "유효하지 않은 UUID입니다"))
                     return@post
                 }
             }
 
+            // 1. 미인증 IP 기반 스팸 방어 (피해자 UUID 버킷 소모 방지)
+            val clientIp = (call.request.headers["CF-Connecting-IP"]
+                ?: call.request.headers["X-Forwarded-For"]?.split(",")?.firstOrNull()?.trim()
+                ?: call.request.origin.remoteHost).trim().take(64).ifBlank { "unknown" }
+            if (rateLimiter != null) {
+                val ipLimit = rateLimiter.check("ratelimit:account-verify:ip:$clientIp", capacity = 20L, refillRatePerSec = 20.0 / 60.0)
+                if (!ipLimit.allowed) {
+                    onRateLimited()
+                    call.response.header("Retry-After", ipLimit.retryAfterSeconds.toString())
+                    call.respond(HttpStatusCode.TooManyRequests, ApiResponse(success = false, message = "인증 요청이 너무 많습니다"))
+                    return@post
+                }
+            }
+
+            // 2. 인증 가드 (대상별 버킷 차감 이전 수행 -> 미인증 잠금 DoS 차단)
             var expectedDiscordUserId: String? = null
             if (!AuthConfig.isDevMockAuth) {
                 val internalSecretHeader = call.request.headers["X-Internal-Service-Secret"]
@@ -160,7 +167,9 @@ fun Route.accountLinkRoutes(
                     !instanceToken.isNullOrBlank() &&
                     authService.authenticate(req.tenantId, instanceId, instanceToken)
 
-                if (!isInternalService && !isValidInstance) {
+                if (isInternalService) {
+                    expectedDiscordUserId = req.discordUserId?.takeIf { it.isNotBlank() }
+                } else if (!isValidInstance) {
                     val session = call.resolveUserSession()
                     if (session == null) {
                         call.respond(HttpStatusCode.Unauthorized, ApiResponse(success = false, message = "인증이 필요합니다"))
@@ -168,9 +177,41 @@ fun Route.accountLinkRoutes(
                     }
                     expectedDiscordUserId = session.discordUserId
                 }
+            } else {
+                expectedDiscordUserId = req.discordUserId?.takeIf { it.isNotBlank() }
             }
 
-            when (accountLinkService.verifyCode(req.tenantId, uuid, req.code, expectedDiscordUserId)) {
+            val targetKey = uuid?.toString() ?: expectedDiscordUserId
+            if (targetKey == null) {
+                call.respond(HttpStatusCode.BadRequest, ApiResponse(success = false, message = "minecraft_uuid 또는 discord_user_id가 필요합니다"))
+                return@post
+            }
+
+            // 3. 인증 통과 후 대상별 레이트리밋(5회/분)
+            if (rateLimiter != null) {
+                val limitResult = rateLimiter.check(
+                    key = "ratelimit:account-verify:${req.tenantId}:$targetKey",
+                    capacity = 5L,
+                    refillRatePerSec = 5.0 / 60.0
+                )
+                if (!limitResult.allowed) {
+                    onRateLimited()
+                    call.response.header("Retry-After", limitResult.retryAfterSeconds.toString())
+                    call.respond(
+                        HttpStatusCode.TooManyRequests,
+                        ApiResponse(success = false, message = "인증 코드 검증 요청이 너무 많습니다. 잠시 후 다시 시도하세요")
+                    )
+                    return@post
+                }
+            }
+
+            val verifyResult = if (uuid != null) {
+                accountLinkService.verifyCode(req.tenantId, uuid, req.code, expectedDiscordUserId)
+            } else {
+                accountLinkService.verifyByDiscordUserAndCode(req.tenantId, expectedDiscordUserId!!, req.code)
+            }
+
+            when (verifyResult) {
                 VerifyResult.Success -> {
                     call.respond(HttpStatusCode.OK, ApiResponse(success = true, message = "계정 연동이 완료되었습니다"))
                 }

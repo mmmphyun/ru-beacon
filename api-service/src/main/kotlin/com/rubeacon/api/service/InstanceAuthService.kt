@@ -3,6 +3,7 @@ package com.rubeacon.api.service
 import com.rubeacon.api.db.MinecraftInstances
 import com.rubeacon.common.redis.RedisNamespaces
 import org.jetbrains.exposed.sql.and
+import org.jetbrains.exposed.sql.or
 import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.transactions.transaction
 import org.jetbrains.exposed.sql.update
@@ -77,9 +78,13 @@ class InstanceAuthService {
         if (staleIds.isEmpty()) return 0
 
         val now = OffsetDateTime.now()
+        val staleCutoff = now.minusSeconds(RedisNamespaces.HEARTBEAT_TTL_SECONDS)
         return transaction {
+            // 리퍼 도중 재연결된 인스턴스를 STALE로 덮어쓰지 않도록 lastHeartbeatAt 유예 조건 추가
             MinecraftInstances.update({
-                (MinecraftInstances.id inList staleIds) and (MinecraftInstances.status eq "ONLINE")
+                (MinecraftInstances.id inList staleIds) and
+                    (MinecraftInstances.status eq "ONLINE") and
+                    (MinecraftInstances.lastHeartbeatAt.isNull() or (MinecraftInstances.lastHeartbeatAt less staleCutoff))
             }) {
                 it[status] = "STALE"
                 it[updatedAt] = now
