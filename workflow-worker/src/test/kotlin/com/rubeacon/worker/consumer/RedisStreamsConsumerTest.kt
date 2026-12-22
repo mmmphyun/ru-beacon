@@ -354,5 +354,24 @@ class RedisStreamsConsumerTest : BaseWorkerIntegrationTest() {
         assertEquals(1, hooked.processBatch(streamKey, count = 10, blockMs = 500))
         assertEquals(1, hookRunCount.get())
         assertTrue(jedis.xpending(streamKey, "hook-iso-group", XPendingParams.xPendingParams().count(10)).isEmpty())
+
+        // 3) DLQ xadd 실패(WRONGTYPE) 시 XACK 생략 및 idempKey 해제로 무음 유실 차단
+        jedis.del(streamKey)
+        val brokenDlq = "dlq:wrongtype:string"
+        jedis.set(brokenDlq, "not-a-stream")
+        val dlqFailConsumer = RedisStreamsConsumer(
+            jedis = jedis,
+            dispatcher = dispatcher,
+            workflowLookup = { throw RuntimeException("fail") },
+            groupName = "dlq-fail-group",
+            consumerName = "dlq-fail-worker",
+            dlqStream = brokenDlq,
+            maxDeliveries = 1
+        )
+        val ev3 = ev1.copy(eventId = "evt_dlq_fail", idempotencyKey = "idemp_dlq_fail", correlationId = "corr_dlq_fail")
+        jedis.xadd(streamKey, XAddParams.xAddParams(), mapOf("payload" to RuBeaconJson.default.encodeToString(ev3)))
+        assertEquals(0, dlqFailConsumer.processBatch(streamKey, count = 1, blockMs = 500))
+        assertEquals(null, jedis.get(RedisStreamsConsumer.idempotencyKey(ev3)), "DLQ xadd 실패 시 idempKey가 해제되어야 함")
+        assertEquals(1, jedis.xpending(streamKey, "dlq-fail-group", XPendingParams.xPendingParams().count(10)).size)
     }
 }

@@ -9,6 +9,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -222,9 +223,13 @@ class RedisStreamsConsumer(
             val deliveries = getDeliveryCount(stream, entry.id)
             if (deliveries >= maxDeliveries) {
                 log.error("[{}] Entry {} exceeded max deliveries ({}) -> routing to DLQ", event.correlationId, entry.id, maxDeliveries)
-                routeToDlqAndAck(stream, entry, payloadJson, "Exceeded max deliveries ($deliveries): ${e.message}")
+                val routed = routeToDlqAndAck(stream, entry, payloadJson, "Exceeded max deliveries ($deliveries): ${e.message}")
+                if (!routed) {
+                    // DLQ 적재 실패 시 다음 XAUTOCLAIM 재시도가 중복으로 오인해 유실되지 않도록 멱등키 해제
+                    withContext(NonCancellable + Dispatchers.IO) { runCatching { jedis.del(idempKey) } }
+                }
             } else {
-                withContext(Dispatchers.IO) { runCatching { jedis.del(idempKey) } }
+                withContext(NonCancellable + Dispatchers.IO) { runCatching { jedis.del(idempKey) } }
             }
             false
         }
@@ -246,7 +251,7 @@ class RedisStreamsConsumer(
         entry: StreamEntry,
         payloadJson: String?,
         reason: String
-    ) = withContext(Dispatchers.IO) {
+    ): Boolean = withContext(Dispatchers.IO) {
         val dlqFields = mutableMapOf(
             "original_stream" to stream,
             "original_entry_id" to entry.id.toString(),
@@ -274,6 +279,7 @@ class RedisStreamsConsumer(
                 log.error("Failed to ACK entry {} after routing to DLQ: {}", entry.id, e.message, e)
             }
         }
+        written
     }
 
     /**
