@@ -6,6 +6,9 @@ import com.rubeacon.worker.db.AuditLogger
 import com.rubeacon.worker.engine.AttendanceReservationExecutor
 import com.rubeacon.worker.engine.ConditionBranchExecutor
 import com.rubeacon.worker.engine.DagWorkflowDispatcher
+import com.rubeacon.worker.engine.DiscordAddRoleExecutor
+import com.rubeacon.worker.engine.DiscordOpenModalExecutor
+import com.rubeacon.worker.engine.DiscordSendEmbedExecutor
 import com.rubeacon.worker.engine.DiscordSendMessageExecutor
 import com.rubeacon.worker.engine.MinecraftDispatchCommandExecutor
 import com.zaxxer.hikari.HikariConfig
@@ -82,17 +85,23 @@ fun main() {
     val auditLogger = AuditLogger()
     val mcCommandExecutor = MinecraftDispatchCommandExecutor(jedis)
     val discordMessageExecutor = DiscordSendMessageExecutor(jedis)
+    val discordEmbedExecutor = DiscordSendEmbedExecutor(jedis)
+    val discordAddRoleExecutor = DiscordAddRoleExecutor(jedis)
+    val discordOpenModalExecutor = DiscordOpenModalExecutor(jedis)
     val conditionExecutor = ConditionBranchExecutor()
-    val attendanceExecutor = AttendanceReservationExecutor(jedis)
+    val attendanceExecutor = AttendanceReservationExecutor(jedis, database)
 
     val executors = listOf(
         mcCommandExecutor,
         discordMessageExecutor,
+        discordEmbedExecutor,
+        discordAddRoleExecutor,
+        discordOpenModalExecutor,
         conditionExecutor,
         attendanceExecutor
     ).associateBy { it.supportedNodeType }
 
-    val dispatcher = DagWorkflowDispatcher(executors, auditLogger)
+    val dispatcher = DagWorkflowDispatcher(executors, auditLogger, jedis = jedis, database = database)
     val json = Json { ignoreUnknownKeys = true }
 
     val cachedWorkflowLookup = CachedWorkflowLookup(

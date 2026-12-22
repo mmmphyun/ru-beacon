@@ -1,5 +1,7 @@
 package com.rubeacon.worker
 
+import com.rubeacon.worker.db.AccountLinks
+import com.rubeacon.worker.db.Admin2faPolicies
 import com.rubeacon.worker.db.AttendanceQuotas
 import com.rubeacon.worker.db.AuditLogs
 import com.rubeacon.worker.db.RewardReservations
@@ -95,6 +97,8 @@ abstract class BaseWorkerIntegrationTest {
                 AttendanceQuotas.deleteAll()
                 WorkflowVersions.deleteAll()
                 Workflows.deleteAll()
+                Admin2faPolicies.deleteAll()
+                AccountLinks.deleteAll()
                 Tenants.deleteAll()
             }
         }

@@ -322,4 +322,71 @@ class AttendanceConcurrencyIntegrationTest : BaseWorkerIntegrationTest() {
             assertEquals(1, quota[AttendanceQuotas.committedCount], "중복 COMMIT에도 committedCount는 1로 유지되어야 함")
         }
     }
+
+    @Test
+    fun `미연동 Discord 유저의 출석 예약 시 랜덤 UUID를 생성하지 않고 ACCOUNT_NOT_LINKED로 거부해야 한다`() = runBlocking {
+        val executor = AttendanceReservationExecutor(jedis, database)
+        val unlinkedUser = "555666777888999000"
+        val event = EventEnvelope(
+            eventId = "evt_unlinked",
+            eventType = "discord.command.executed",
+            source = "discord",
+            sourceInstanceId = "bot-01",
+            tenantId = tenantId,
+            occurredAt = "2026-12-22T00:00:00Z",
+            receivedAt = "2026-12-22T00:00:00Z",
+            correlationId = "corr_unlinked",
+            idempotencyKey = "idemp_unlinked",
+            actor = EventEntity("discord_user", unlinkedUser)
+        )
+        val res = executor.execute(
+            WorkflowContext(tenantId, "corr_unlinked", event),
+            mapOf("action" to JsonPrimitive("RESERVE"), "total_limit" to JsonPrimitive("10"))
+        )
+        assertTrue(res is NodeResult.Failure)
+        assertEquals("ACCOUNT_NOT_LINKED", res.errorCode)
+        assertEquals(0L, jedis.scard(AttendanceReservationExecutor.playersKey(tenantId, rewardDate)))
+        transaction(database) {
+            assertEquals(0L, RewardReservations.selectAll().count())
+        }
+    }
+
+    @Test
+    fun `연동된 Discord 유저의 2회 출석 시 동일 UUID로 ALREADY_RESERVED 차단 및 RELEASE 시 Redis Set 원복 검증`() = runBlocking {
+        val linkedUser = "444555666777888999"
+        val linkedUuid = UUID.randomUUID()
+        transaction(database) {
+            com.rubeacon.worker.db.AccountLinks.insert {
+                it[id] = "link_att_1"
+                it[com.rubeacon.worker.db.AccountLinks.tenantId] = this@AttendanceConcurrencyIntegrationTest.tenantId
+                it[com.rubeacon.worker.db.AccountLinks.discordUserId] = linkedUser
+                it[com.rubeacon.worker.db.AccountLinks.minecraftUuid] = linkedUuid
+                it[com.rubeacon.worker.db.AccountLinks.minecraftUsername] = "AttPlayer"
+                it[com.rubeacon.worker.db.AccountLinks.status] = "ACTIVE"
+                it[com.rubeacon.worker.db.AccountLinks.verifiedAt] = OffsetDateTime.now()
+            }
+        }
+        val executor = AttendanceReservationExecutor(jedis, database)
+        val event = EventEnvelope(
+            eventId = "evt_linked_1",
+            eventType = "discord.button.clicked",
+            source = "discord",
+            sourceInstanceId = "bot-01",
+            tenantId = tenantId,
+            occurredAt = "2026-12-22T00:00:00Z",
+            receivedAt = "2026-12-22T00:00:00Z",
+            correlationId = "corr_linked_1",
+            idempotencyKey = "idemp_linked_1",
+            actor = EventEntity("discord_user", linkedUser)
+        )
+        val r1 = executor.execute(WorkflowContext(tenantId, "corr_linked_1", event), mapOf("action" to JsonPrimitive("RESERVE"), "total_limit" to JsonPrimitive("5")))
+        assertTrue(r1 is NodeResult.Success)
+        val r2 = executor.execute(WorkflowContext(tenantId, "corr_linked_2", event.copy(correlationId = "corr_linked_2")), mapOf("action" to JsonPrimitive("RESERVE"), "total_limit" to JsonPrimitive("5")))
+        assertTrue(r2 is NodeResult.Failure)
+        assertEquals("ALREADY_RESERVED", r2.errorCode)
+
+        val rel = executor.execute(WorkflowContext(tenantId, "corr_linked_3", event.copy(correlationId = "corr_linked_3")), mapOf("action" to JsonPrimitive("RELEASE")))
+        assertTrue(rel is NodeResult.Success)
+        assertEquals(0L, jedis.scard(AttendanceReservationExecutor.playersKey(tenantId, rewardDate)))
+    }
 }
