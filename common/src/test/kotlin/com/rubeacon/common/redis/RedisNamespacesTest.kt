@@ -39,5 +39,9 @@ class RedisNamespacesTest {
             "cooldown:tenant_01:wf_01:player_01",
             RedisNamespaces.workflowCooldownKey("tenant_01", "wf_01", "player_01")
         )
+        assertEquals(
+            "rubeacon:chat-relay:config:tenant_01",
+            RedisNamespaces.chatRelayConfigKey("tenant_01")
+        )
     }
 }

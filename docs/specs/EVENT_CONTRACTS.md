@@ -191,7 +191,7 @@ discord.button.clicked / discord.command.executed (/attend)
 }
 ```
 
-- `DISCORD_DELIVERED` 페이로드는 `eventId`, `eventType`, `playerName`, `messageId`, `channelName`, `occurredAt`, `confirmedAt`, `rttMs`, `summary`, `embedTitle`, `embedColor`, `embedFields`를 포함해 인게임 3x2 지도 월과 실제 Discord Rich Embed를 1:1 스타일로 동기화한다.
+- `DISCORD_DELIVERED` 페이로드는 `event_id`, `event_type`, `player_name`, `message_id`, `channel_name`, `occurred_at`, `confirmed_at`, `rtt_ms`, `summary`, `embed_title`, `embed_color`, `embed_fields`를 포함해 인게임 3x2 지도 월과 실제 Discord Rich Embed를 1:1 스타일로 동기화한다.
 
 ## 10. 이벤트 계약 변경 규칙
 

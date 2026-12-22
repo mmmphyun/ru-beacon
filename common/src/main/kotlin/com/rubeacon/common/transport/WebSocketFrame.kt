@@ -41,7 +41,7 @@ enum class Opcode {
 /**
  * 마인크래프트 플러그인과 중앙 API 서버 간 아웃바운드 WebSocket 전송 프레임 DTO.
  *
- * docs/TRANSPORT_PROTOCOL_SPEC.md §1.2 규격을 따르며 UTF-8 JSON 텍스트 프레임으로 직렬화됨.
+ * docs/specs/EVENT_CONTRACTS.md §9.2 규격을 따르며 UTF-8 JSON 텍스트 프레임으로 직렬화됨.
  *
  * @property op 프레임의 목적을 나타내는 Opcode
  * @property traceId 분산 환경 트랜잭션 추적 식별자

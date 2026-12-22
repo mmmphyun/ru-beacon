@@ -2,7 +2,7 @@
 
 /**
  * WebSocket 통신 계층에서 사용하는 공통 프로토콜 상수.
- * docs/TRANSPORT_PROTOCOL_SPEC.md §1 참조.
+ * docs/specs/EVENT_CONTRACTS.md §9.2 참조.
  */
 object TransportConstants {
     const val HEADER_TENANT_ID = "X-Tenant-Id"

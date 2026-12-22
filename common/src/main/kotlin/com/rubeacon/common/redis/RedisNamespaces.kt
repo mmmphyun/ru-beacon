@@ -2,7 +2,7 @@ package com.rubeacon.common.redis
 
 /**
  * Ru-Beacon 백엔드 내부 서비스 간 통신용 Redis Streams 및 Pub/Sub 네임스페이스 정의.
- * docs/TRANSPORT_PROTOCOL_SPEC.md §2 참조.
+ * docs/specs/EVENT_CONTRACTS.md §9 참조.
  */
 object RedisNamespaces {
     const val STREAM_EVENTS_ALL = "stream:events:all"
@@ -32,14 +32,14 @@ object RedisNamespaces {
     fun eventsStream(tenantId: String): String = "stream:events:$tenantId"
 
     /**
-     * 특정 테넌트 전용 인게임-디스코드 양방향 채팅 Pub/Sub 채널 키 반환.
-     */
-    fun chatChannel(tenantId: String): String = "pubsub:chat:$tenantId"
-
-    /**
      * 무료 티어 일일 인입 이벤트 하드 쿼터 카운터 키 반환 (UTC yyyy-MM-dd 기준).
      */
     fun dailyEventQuotaKey(tenantId: String, date: String): String = "quota:events:$tenantId:$date"
+
+    /**
+     * 테넌트별 양방향 채팅 릴레이 설정 Redis 캐시 키 반환.
+     */
+    fun chatRelayConfigKey(tenantId: String): String = "rubeacon:chat-relay:config:$tenantId"
 
     /**
      * 플레이어·워크플로우 단위 도배 방지 쿨타임 키 반환.
