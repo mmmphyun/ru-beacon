@@ -29,6 +29,13 @@ import java.util.UUID
 
 private val logger = LoggerFactory.getLogger("AuthRoute")
 
+private data class TenantMeta(
+    val id: String,
+    val name: String,
+    val discordGuildId: String,
+    val adminRoleId: String?
+)
+
 fun Route.authRoutes(oauthService: DiscordOAuthService) {
     route("/api/v1/auth") {
         // Discord OAuth2 로그인 URL 리다이렉트
@@ -93,6 +100,7 @@ fun Route.authRoutes(oauthService: DiscordOAuthService) {
         post("/logout") {
             call.sessions.get<UserSession>()?.let { session ->
                 oauthService.clearOAuthTokens(session.discordUserId)
+                oauthService.invalidateGuildsCache(session.discordUserId)
             }
             call.sessions.clear<UserSession>()
             call.respond(HttpStatusCode.OK, mapOf("status" to "LOGGED_OUT"))
@@ -110,29 +118,40 @@ fun Route.authRoutes(oauthService: DiscordOAuthService) {
                     (AuthConfig.isDevMockAuth && call.request.headers["X-Dev-Mock-Super-Admin"] == "true")
 
             val cachedGuilds = oauthService.getCachedUserGuilds(session.discordUserId)
+            val guildIds = cachedGuilds.map { it.id }
 
-            val tenants = transaction {
-                Tenants.selectAll().mapNotNull { row ->
-                    val tenantId = row[Tenants.id]
-                    val tenantName = row[Tenants.name]
-                    val guildId = row[Tenants.discordGuildId]
-                    val adminRoleId = row[Tenants.adminRoleId]
+            // 트랜잭션 순도: DB에서는 메타데이터 행만 조회하고 외부 Redis/HTTP 호출은 트랜잭션 밖에서 실행
+            val candidateTenants = transaction {
+                val rows = when {
+                    isSuperAdmin || AuthConfig.isDevMockAuth -> Tenants.selectAll().toList()
+                    guildIds.isEmpty() -> emptyList()
+                    else -> Tenants.selectAll().where { Tenants.discordGuildId inList guildIds }.toList()
+                }
+                rows.map { row ->
+                    TenantMeta(
+                        id = row[Tenants.id],
+                        name = row[Tenants.name],
+                        discordGuildId = row[Tenants.discordGuildId],
+                        adminRoleId = row[Tenants.adminRoleId]
+                    )
+                }
+            }
 
-                    val guild = cachedGuilds.find { it.id == guildId }
-                    val isOwner = guild?.isOwner == true
-                    val hasAdminRole = guild != null && oauthService.hasTenantAdminRole(session.discordUserId, guild, adminRoleId)
+            val tenants = candidateTenants.mapNotNull { meta ->
+                val guild = cachedGuilds.find { it.id == meta.discordGuildId }
+                val isOwner = guild?.isOwner == true
+                val hasAdminRole = guild != null && oauthService.hasTenantAdminRole(session.discordUserId, guild, meta.adminRoleId)
 
-                    if (isOwner || hasAdminRole || isSuperAdmin || AuthConfig.isDevMockAuth) {
-                        TenantSummaryDto(
-                            id = tenantId,
-                            name = tenantName,
-                            discordGuildId = guildId,
-                            isOwner = isOwner,
-                            hasAdminRole = hasAdminRole
-                        )
-                    } else {
-                        null
-                    }
+                if (isOwner || hasAdminRole || isSuperAdmin || AuthConfig.isDevMockAuth) {
+                    TenantSummaryDto(
+                        id = meta.id,
+                        name = meta.name,
+                        discordGuildId = meta.discordGuildId,
+                        isOwner = isOwner,
+                        hasAdminRole = hasAdminRole
+                    )
+                } else {
+                    null
                 }
             }
 

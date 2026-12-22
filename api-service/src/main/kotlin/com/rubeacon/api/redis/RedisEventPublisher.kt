@@ -7,6 +7,8 @@ import com.rubeacon.common.transport.ChatRelayPayload
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.slf4j.LoggerFactory
 import redis.clients.jedis.JedisPooled
 import redis.clients.jedis.params.XAddParams
@@ -94,7 +96,10 @@ class RedisEventPublisher(private val jedis: JedisPooled) {
      */
     fun publishWorkflowInvalidate(tenantId: String, workflowId: String) {
         try {
-            val payload = """{"tenant_id":"$tenantId","workflow_id":"$workflowId"}"""
+            val payload = buildJsonObject {
+                put("tenant_id", tenantId)
+                put("workflow_id", workflowId)
+            }.toString()
             jedis.publish(RedisNamespaces.PUBSUB_WORKFLOW_INVALIDATE, payload)
         } catch (e: Exception) {
             log.warn("워크플로우 캐시 무효화 Pub/Sub 발행 실패: tenantId={}, workflowId={}, error={}", tenantId, workflowId, e.message)

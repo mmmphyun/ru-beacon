@@ -10,6 +10,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -99,7 +100,9 @@ class RedisCommandConsumer(
             )
 
             val tenantId = fields["tenant_id"]
-            if (instanceId != "all" && sessionRegistry.hasSession(instanceId)) {
+            if (tenantId.isNullOrBlank()) {
+                log.warn("[Security] tenant_id 누락 명령 스트림 엔트리 차단: id={}, instanceId={}", entry.id, instanceId)
+            } else if (instanceId != "all" && sessionRegistry.hasSession(instanceId)) {
                 // 1. 대상 인스턴스 세션이 로컬에 존재: 테넌트 격리 검증 후 즉시 WebSocket 전송
                 if (sessionRegistry.hasSessionForTenant(instanceId, tenantId)) {
                     sessionRegistry.send(instanceId, frame)
@@ -150,6 +153,7 @@ class RedisCommandConsumer(
         val streams = mapOf(RedisNamespaces.STREAM_COMMANDS_REQUEST to StreamEntryID.UNRECEIVED_ENTRY)
         val readParams = XReadGroupParams.xReadGroupParams().count(10).block(1000)
 
+        var backoffMs = 1_000L
         while (isActive) {
             try {
                 val response = jedis.xreadGroup(
@@ -157,7 +161,9 @@ class RedisCommandConsumer(
                     consumerId,
                     readParams,
                     streams
-                ) ?: continue
+                )
+                backoffMs = 1_000L
+                if (response == null) continue
 
                 for (streamResult in response) {
                     for (entry in streamResult.value) {
@@ -168,7 +174,9 @@ class RedisCommandConsumer(
                 break
             } catch (e: Exception) {
                 if (!isActive) break
-                log.warn("RedisCommandConsumer 폴링 중 일시적 오류: {}", e.message)
+                log.warn("RedisCommandConsumer 폴링 중 일시적 오류 ({}ms 후 재시도): {}", backoffMs, e.message)
+                delay(backoffMs)
+                backoffMs = (backoffMs * 2).coerceAtMost(10_000L)
             }
         }
         log.info("RedisCommandConsumer 폴링 종료: consumerId={}", consumerId)

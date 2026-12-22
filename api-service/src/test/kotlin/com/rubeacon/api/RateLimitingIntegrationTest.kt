@@ -25,32 +25,36 @@ class RateLimitingIntegrationTest : BaseIntegrationTest() {
     }
 
     @Test
-    fun `테넌트 헤더 기반 요청은 버킷 소진 시 429 Too Many Requests가 반환된다`() = testApplication {
-        val testTenantId = "tenant-${UUID.randomUUID()}"
+    fun `미인증 상태에서 X-Tenant-Id 헤더를 매 요청 변조해도 IP 기반 레이트리밋에 의해 429 차단된다`() = testApplication {
+        val spoofIp = "192.168.10.77"
+        jedis.del("ratelimit:ip:$spoofIp")
 
         application {
             module(
                 database = database,
                 jedis = jedis,
-                tenantRateLimitCapacity = 3L,
-                tenantRateLimitRefillRate = 0.0, // 테스트 중 자동 리필 억제
+                tenantRateLimitCapacity = 50L,
+                ipRateLimitCapacity = 3L,
+                ipRateLimitRefillRate = 0.0,
                 startRedisCommandConsumer = false,
                 startStaleReaper = false
             )
         }
 
-        // 용량 3개 허용 (초기 버킷 소진)
-        repeat(3) {
+        // 매 요청 다른 X-Tenant-Id 스푸핑 전송 -> IP 버킷 3개 소진
+        repeat(3) { i ->
             val res = client.get("/api/v1/auth/me") {
-                header("X-Tenant-Id", testTenantId)
+                header("X-Forwarded-For", spoofIp)
+                header("X-Tenant-Id", "spoof-tenant-${UUID.randomUUID()}-$i")
             }
             assertTrue(res.status == HttpStatusCode.Unauthorized || res.status == HttpStatusCode.OK)
             assertEquals("3", res.headers["X-RateLimit-Limit"])
         }
 
-        // 4번째 요청: 한도 초과 429 응답 확인
+        // 4번째 요청: 다른 X-Tenant-Id여도 IP 한도 초과 429 차단
         val response = client.get("/api/v1/auth/me") {
-            header("X-Tenant-Id", testTenantId)
+            header("X-Forwarded-For", spoofIp)
+            header("X-Tenant-Id", "spoof-tenant-${UUID.randomUUID()}")
         }
 
         assertEquals(HttpStatusCode.TooManyRequests, response.status)

@@ -4,6 +4,7 @@ import com.rubeacon.api.redis.RedisEventPublisher
 import com.rubeacon.api.service.InstanceAuthService
 import com.rubeacon.api.service.SessionRegistry
 import com.rubeacon.api.service.TokenBucketRateLimiter
+import com.rubeacon.common.event.EventEnvelope
 import com.rubeacon.common.serialization.RuBeaconJson
 import com.rubeacon.common.transport.ChatRelayPayload
 import com.rubeacon.common.transport.CommandResponsePayload
@@ -28,11 +29,11 @@ private fun sanitizeDiscordMentions(text: String): String =
 /**
  * 마인크래프트 플러그인용 외부 WSS 인그레스 엔드포인트 라우트.
  *
- * docs/TRANSPORT_PROTOCOL_SPEC.md §1 규격을 준수함:
+ * docs/specs/EVENT_CONTRACTS.md §9.2 규격을 준수함:
  * 1. 핸드셰이크 시 인스턴스 토큰 SHA-256 해시 검증 및 실패 시 Close Code 4003 반환
  * 2. 세션 수명주기 동안 온라인 상태 갱신 및 메모리 레지스트리 등록
- * 3. PING 프레임 수신 시 PONG 응답 및 하트비트 타임스탬프 갱신
- * 4. EVENT 프레임 수신 시 테넌트 Redis Streams(`stream:events:{tenant_id}`)로 발행
+ * 3. 전 프레임(PING/EVENT/CHAT_RELAY/COMMAND_RES) 20/s 레이트리밋 적용
+ * 4. EVENT 프레임은 EventEnvelope·테넌트 일치 검증 후 공유 스트림(`stream:events:all`)으로 발행
  */
 fun Route.minecraftWebSocketRoutes(
     authService: InstanceAuthService,
@@ -74,14 +75,27 @@ fun Route.minecraftWebSocketRoutes(
                 if (frame !is Frame.Text) continue
                 val text = frame.readText()
                 val wsFrame = try {
-                    RuBeaconJson.default.decodeFromString<WebSocketFrame>(text)
+                    RuBeaconJson.default.decodeFromString<WebSocketFrame>(text).also { it.validate() }
                 } catch (_: Exception) {
                     continue // 잘못된 프레임 무시
                 }
 
+                // 모든 수신 프레임에 테넌트 WSS 레이트리밋(20/s) 일관 적용
+                if (wsFrame.op in setOf(Opcode.PING, Opcode.EVENT, Opcode.CHAT_RELAY, Opcode.COMMAND_RES)) {
+                    val wsAllowed = rateLimiter?.check(
+                        key = "ratelimit:ws:$tenantId",
+                        capacity = wsFrameRateLimitCapacity,
+                        refillRatePerSec = wsFrameRateLimitRefillRate
+                    )?.allowed ?: true
+                    if (!wsAllowed) {
+                        onWsRateLimited()
+                        wsLog.warn("WSS 프레임 레이트리밋 초과 드롭: op={}, tenantId={}, instanceId={}", wsFrame.op, tenantId, instanceId)
+                        continue
+                    }
+                }
+
                 when (wsFrame.op) {
                     Opcode.PING -> {
-                        // 결함 8 해결: 고빈도 PING 수신 시 PostgreSQL UPDATE를 제거하고 Redis TTL(60초) 갱신으로 RDB 부하 차단
                         try {
                             redisPublisher.recordHeartbeat(instanceId)
                         } catch (_: Exception) {
@@ -92,44 +106,39 @@ fun Route.minecraftWebSocketRoutes(
                     }
 
                     Opcode.EVENT -> {
-                        // 수신된 비즈니스 이벤트를 WSS 레이트리밋(20/s)·일일 쿼터(5,000/일) 검증 후 공유 스트림으로 발행
-                        val wsAllowed = rateLimiter?.check(
-                            key = "ratelimit:ws:$tenantId",
-                            capacity = wsFrameRateLimitCapacity,
-                            refillRatePerSec = wsFrameRateLimitRefillRate
-                        )?.allowed ?: true
-                        if (!wsAllowed) {
-                            onWsRateLimited()
-                            wsLog.warn("WSS 프레임 레이트리밋 초과 드롭: tenantId={}, instanceId={}", tenantId, instanceId)
-                            continue
-                        }
                         try {
+                            val envelope = wsFrame.decodePayload<EventEnvelope>()
+                            envelope.validate()
+                            if (envelope.tenantId != tenantId ||
+                                envelope.sourceInstanceId != instanceId ||
+                                envelope.source != EventEnvelope.SOURCE_MINECRAFT
+                            ) {
+                                wsLog.warn(
+                                    "[Security] 크로스 테넌트/위조 EVENT 드롭: authTenant={}, payloadTenant={}, authInst={}, payloadInst={}, source={}",
+                                    tenantId, envelope.tenantId, instanceId, envelope.sourceInstanceId, envelope.source
+                                )
+                                continue
+                            }
                             if (!redisPublisher.tryConsumeDailyEventQuota(tenantId, dailyEventQuotaLimit)) {
                                 onDailyQuotaBlocked()
                                 wsLog.warn("테넌트 일일 이벤트 쿼터 초과 드롭: tenantId={}, limit={}", tenantId, dailyEventQuotaLimit)
                                 continue
                             }
-                            redisPublisher.publishEvent(tenantId, wsFrame.payload.toString())
-                        } catch (_: Exception) {
-                            // 장애 격리: 세션 파괴 방지
+                            val normalizedIdemp = "$tenantId:${envelope.idempotencyKey.removePrefix("$tenantId:")}"
+                            val verifiedEnvelope = envelope.copy(idempotencyKey = normalizedIdemp)
+                            redisPublisher.publishEvent(tenantId, RuBeaconJson.default.encodeToString(verifiedEnvelope))
+                        } catch (e: Exception) {
+                            wsLog.warn("잘못된 EVENT 프레임 드롭: tenantId={}, instanceId={}, reason={}", tenantId, instanceId, e.message)
                         }
                     }
 
                     Opcode.CHAT_RELAY -> {
-                        val wsAllowed = rateLimiter?.check(
-                            key = "ratelimit:ws:$tenantId",
-                            capacity = wsFrameRateLimitCapacity,
-                            refillRatePerSec = wsFrameRateLimitRefillRate
-                        )?.allowed ?: true
-                        if (!wsAllowed) {
-                            wsLog.warn("WSS 채팅 릴레이 레이트리밋 초과 드롭: tenantId={}, instanceId={}", tenantId, instanceId)
-                            continue
-                        }
                         try {
                             val chatPayload = wsFrame.decodePayload<ChatRelayPayload>()
                             val sanitized = chatPayload.copy(
                                 direction = "MC_TO_DISCORD",
                                 instanceId = instanceId,
+                                author = sanitizeDiscordMentions(chatPayload.author).take(64),
                                 message = sanitizeDiscordMentions(chatPayload.message).take(1000)
                             )
                             redisPublisher.publishChatRelay(tenantId, instanceId, sanitized)

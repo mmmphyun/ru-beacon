@@ -24,13 +24,17 @@ import redis.clients.jedis.JedisPooled
 import redis.clients.jedis.JedisPubSub
 import java.util.concurrent.ConcurrentHashMap
 
+private data class RegisteredSession(
+    val tenantId: String,
+    val session: DefaultWebSocketServerSession
+)
+
 /**
- * 활성화된 마인크래프트 인스턴스 WebSocket 세션들을 관리하는 인메모리 레지스트리.
+ * 활성화된 마인크래프트 인스턴스 WebSocket 세션들을 원자적으로 관리하는 인메모리 레지스트리.
  */
 class SessionRegistry {
     private val log = LoggerFactory.getLogger(SessionRegistry::class.java)
-    private val sessions = ConcurrentHashMap<String, DefaultWebSocketServerSession>()
-    private val instanceTenants = ConcurrentHashMap<String, String>()
+    private val sessions = ConcurrentHashMap<String, RegisteredSession>()
 
     @Volatile
     private var pubSub: JedisPubSub? = null
@@ -39,70 +43,58 @@ class SessionRegistry {
     private var subscriberJob: Job? = null
 
     /**
-     * 신규 인스턴스 세션을 등록함.
-     * 동일 인스턴스 ID로 기존 연결이 존재하는 경우 덮어씌움.
+     * 신규 인스턴스 세션을 등록함. 동일 인스턴스 ID의 기존 연결은 덮어쓰고 종료함.
      */
     fun register(instanceId: String, tenantId: String, session: DefaultWebSocketServerSession) {
-        instanceTenants[instanceId] = tenantId
-        val old = sessions.put(instanceId, session)
-        if (old != null && old != session) {
-            old.launch {
+        val old = sessions.put(instanceId, RegisteredSession(tenantId, session))
+        if (old != null && old.session != session) {
+            old.session.launch {
                 runCatching {
-                    old.close(CloseReason(4009.toShort(), "Superseded by new session"))
+                    old.session.close(CloseReason(4009.toShort(), "Superseded by new session"))
                 }
             }
         }
     }
 
-    fun register(instanceId: String, session: DefaultWebSocketServerSession) {
-        register(instanceId, "", session)
-    }
-
-    /**
-     * 특정 인스턴스 세션이 로컬에 존재하는지 확인함.
-     */
     fun hasSession(instanceId: String): Boolean = sessions.containsKey(instanceId)
 
     /**
-     * 특정 인스턴스 세션이 로컬에 존재하며 지정 테넌트와 일치하는지 확인함.
+     * 특정 인스턴스 세션이 로컬에 존재하며 지정 테넌트와 일치하는지 확인함 (Fail-Closed).
      */
-    fun hasSessionForTenant(instanceId: String, tenantId: String?): Boolean =
-        sessions.containsKey(instanceId) && (tenantId.isNullOrBlank() || instanceTenants[instanceId] == tenantId)
+    fun hasSessionForTenant(instanceId: String, tenantId: String?): Boolean {
+        if (tenantId.isNullOrBlank()) return false
+        return sessions[instanceId]?.tenantId == tenantId
+    }
+
+    fun getSession(instanceId: String): DefaultWebSocketServerSession? = sessions[instanceId]?.session
 
     /**
-     * 특정 인스턴스의 활성 세션 객체를 조회함.
-     */
-    fun getSession(instanceId: String): DefaultWebSocketServerSession? = sessions[instanceId]
-
-    /**
-     * 연결이 끊긴 인스턴스 세션을 해제함.
-     * 세션 객체가 전달된 경우, 현재 활성 세션과 일치할 때만 원자적으로 제거하여 재연결 시 신규 세션 오삭제를 방지함.
-     *
-     * @return 실제로 세션이 레지스트리에서 제거되었으면 true
+     * 연결이 끊긴 인스턴스 세션을 원자적으로 해제함.
      */
     fun unregister(instanceId: String, session: DefaultWebSocketServerSession? = null): Boolean {
-        val removed = if (session != null) {
-            sessions.remove(instanceId, session)
-        } else {
-            sessions.remove(instanceId) != null
+        if (session == null) {
+            return sessions.remove(instanceId) != null
         }
-        if (removed) {
-            instanceTenants.remove(instanceId)
+        var removed = false
+        sessions.computeIfPresent(instanceId) { _, entry ->
+            if (entry.session === session) {
+                removed = true
+                null
+            } else {
+                entry
+            }
         }
         return removed
     }
 
-    /**
-     * 특정 인스턴스로 WebSocketFrame을 비동기 전송함.
-     */
     suspend fun send(instanceId: String, frame: WebSocketFrame): Boolean {
-        val session = sessions[instanceId] ?: return false
+        val entry = sessions[instanceId] ?: return false
         val text = RuBeaconJson.default.encodeToString(frame)
         return try {
-            session.send(Frame.Text(text))
+            entry.session.send(Frame.Text(text))
             true
         } catch (_: Exception) {
-            unregister(instanceId, session)
+            unregister(instanceId, entry.session)
             false
         }
     }
@@ -151,8 +143,8 @@ class SessionRegistry {
                                                 send(targetInstance, frame)
                                             }
                                         } else {
-                                            for ((id, tId) in instanceTenants) {
-                                                if (tId == deliveryMsg.tenantId) {
+                                            for ((id, entry) in sessions) {
+                                                if (entry.tenantId == deliveryMsg.tenantId) {
                                                     send(id, frame)
                                                 }
                                             }
@@ -178,8 +170,8 @@ class SessionRegistry {
                                                     send(targetInstance, frame)
                                                 }
                                             } else {
-                                                for ((id, tId) in instanceTenants) {
-                                                    if (tId == chatMsg.tenantId) {
+                                                for ((id, entry) in sessions) {
+                                                    if (entry.tenantId == chatMsg.tenantId) {
                                                         send(id, frame)
                                                     }
                                                 }
@@ -195,6 +187,10 @@ class SessionRegistry {
                                 scope.launch {
                                     try {
                                         val broadcast = RuBeaconJson.default.decodeFromString<CommandBroadcastMessage>(message)
+                                        if (broadcast.tenantId.isNullOrBlank()) {
+                                            log.warn("[Security] tenant_id 누락 브로드캐스트 명령 차단: instanceId={}, requestId={}", broadcast.instanceId, broadcast.requestId)
+                                            return@launch
+                                        }
                                         val frame = WebSocketFrame.commandReq(
                                             payload = CommandRequestPayload(
                                                 requestId = broadcast.requestId,
@@ -204,8 +200,8 @@ class SessionRegistry {
                                             traceId = broadcast.correlationId ?: broadcast.requestId
                                         )
                                         if (broadcast.instanceId == "all") {
-                                            for (id in sessions.keys) {
-                                                if (broadcast.tenantId == null || instanceTenants[id] == broadcast.tenantId) {
+                                            for ((id, entry) in sessions) {
+                                                if (entry.tenantId == broadcast.tenantId) {
                                                     send(id, frame)
                                                 }
                                             }

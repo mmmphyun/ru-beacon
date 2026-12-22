@@ -228,7 +228,7 @@ fun detectCycle(definitionJson: String): List<String>? {
     return null
 }
 
-private fun ApplicationCall.hasWorkflowTenantAccess(tenantId: String, oauthService: DiscordOAuthService): Boolean {
+private suspend fun ApplicationCall.hasWorkflowTenantAccess(tenantId: String, oauthService: DiscordOAuthService): Boolean {
     val session = resolveUserSession() ?: return false
     if (AuthConfig.isDevMockAuth) return true
     val tenantRow = transaction { Tenants.selectAll().where { Tenants.id eq tenantId }.singleOrNull() } ?: return false

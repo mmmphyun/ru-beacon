@@ -574,4 +574,49 @@ class DistributedSessionAndCommandRoutingIntegrationTest : BaseIntegrationTest()
             close()
         }
     }
+
+    @Test
+    fun `tenantId가 누락된 all 브로드캐스트 명령은 Fail-Closed로 차단되어야 한다`() = testApplication {
+        val tenantA = "tenant_fc_cmd_a"
+        val instA = "inst_fc_cmd_a"
+        registerTestInstance(tenantA, "net_fc_cmd_a", instA, "fc-cmd-token")
+
+        val sessionRegistry = SessionRegistry()
+        val scope = CoroutineScope(Dispatchers.IO)
+        val consumerJob = sessionRegistry.startBroadcastSubscriber(jedis, scope)
+        val deadline = System.currentTimeMillis() + 5000
+        while (!sessionRegistry.isBroadcastSubscribed() && System.currentTimeMillis() < deadline) delay(50)
+
+        application {
+            module(database = database, jedis = jedis, authService = authService, sessionRegistry = sessionRegistry, startRedisCommandConsumer = false)
+        }
+        val client = createClient { install(WebSockets) }
+        client.webSocket("/ws/minecraft/v1", request = {
+            header(TransportConstants.HEADER_TENANT_ID, tenantA)
+            header(TransportConstants.HEADER_INSTANCE_ID, instA)
+            header(TransportConstants.HEADER_INSTANCE_TOKEN, "fc-cmd-token")
+        }) {
+            send(Frame.Text(RuBeaconJson.default.encodeToString(WebSocketFrame.ping("trc_init"))))
+            incoming.receive()
+
+            // tenantId=null + instanceId="all" 브로드캐스트 -> 차단되어야 함
+            val badBroadcast = com.rubeacon.common.transport.CommandBroadcastMessage(
+                instanceId = "all",
+                tenantId = null,
+                requestId = "req_cross_all",
+                command = "say PWNED"
+            )
+            jedis.publish(RedisNamespaces.PUBSUB_COMMANDS_BROADCAST, RuBeaconJson.default.encodeToString(badBroadcast))
+            delay(150)
+
+            send(Frame.Text(RuBeaconJson.default.encodeToString(WebSocketFrame.ping("trc_check"))))
+            val next = withTimeout(5000) { incoming.receive() }
+            assertTrue(next is Frame.Text)
+            assertEquals(Opcode.PONG, RuBeaconJson.default.decodeFromString<WebSocketFrame>(next.readText()).op)
+            close()
+        }
+        sessionRegistry.stopBroadcastSubscriber()
+        consumerJob.cancel()
+        scope.cancel()
+    }
 }

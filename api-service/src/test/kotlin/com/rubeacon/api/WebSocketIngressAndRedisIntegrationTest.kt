@@ -560,14 +560,14 @@ class WebSocketIngressAndRedisIntegrationTest : BaseIntegrationTest() {
             repeat(3) { i ->
                 val env = EventEnvelope(
                     eventId = "evt_rl_$i", eventType = "minecraft.block.break", source = "minecraft",
-                    sourceInstanceId = instanceId, tenantId = tenantId, occurredAt = "2026-12-22T00:00:00Z",
+                    sourceInstanceId = instanceId, tenantId = tenantId, minecraftNetworkId = networkId,
+                    occurredAt = "2026-12-22T00:00:00Z",
                     receivedAt = "2026-12-22T00:00:00Z", correlationId = "corr_rl_$i", idempotencyKey = "idem_rl_$i",
                     payload = buildJsonObject { put("i", i) }
                 )
                 send(Frame.Text(RuBeaconJson.default.encodeToString(WebSocketFrame.event(env))))
             }
-            send(Frame.Text(RuBeaconJson.default.encodeToString(WebSocketFrame.ping("trc_rl_sync"))))
-            withTimeout(5000) { incoming.receive() }
+            kotlinx.coroutines.delay(250)
             close()
         }
         assertEquals(2, jedis.xrange(RedisNamespaces.STREAM_EVENTS_ALL, "-", "+").size)
@@ -623,7 +623,8 @@ class WebSocketIngressAndRedisIntegrationTest : BaseIntegrationTest() {
             repeat(3) { i ->
                 val env = EventEnvelope(
                     eventId = "evt_q_$i", eventType = "minecraft.block.break", source = "minecraft",
-                    sourceInstanceId = instanceId, tenantId = tenantId, occurredAt = "2026-12-22T00:00:00Z",
+                    sourceInstanceId = instanceId, tenantId = tenantId, minecraftNetworkId = networkId,
+                    occurredAt = "2026-12-22T00:00:00Z",
                     receivedAt = "2026-12-22T00:00:00Z", correlationId = "corr_q_$i", idempotencyKey = "idem_q_$i",
                     payload = buildJsonObject { put("i", i) }
                 )
@@ -690,7 +691,7 @@ class WebSocketIngressAndRedisIntegrationTest : BaseIntegrationTest() {
         }) {
             val chat = com.rubeacon.common.transport.ChatRelayPayload(
                 direction = "MC_TO_DISCORD",
-                author = "Steve",
+                author = "Steve @everyone",
                 message = "안녕 @everyone @here"
             )
             send(Frame.Text(RuBeaconJson.default.encodeToString(WebSocketFrame.chatRelay(chat, "trc_chat"))))
@@ -698,10 +699,70 @@ class WebSocketIngressAndRedisIntegrationTest : BaseIntegrationTest() {
             assertEquals(tenantId, msg.tenantId)
             assertEquals(instanceId, msg.instanceId)
             assertEquals("MC_TO_DISCORD", msg.payload.direction)
+            assertTrue(!msg.payload.author.contains("@everyone"), "author 멘션도 이스케이프되어야 합니다")
             assertTrue(!msg.payload.message.contains("@everyone"), "@everyone 멘션은 이스케이프되어야 합니다")
             assertTrue(!msg.payload.message.contains("@here"), "@here 멘션은 이스케이프되어야 합니다")
             close()
         }
         subJob.cancel()
+    }
+
+    @Test
+    fun `크로스 테넌트 위조 EVENT 및 discord source 위조 프레임은 드롭되어야 한다`() = testApplication {
+        val tenantId = "tenant_ws_spoof_src"
+        val networkId = "net_ws_spoof_src"
+        val instanceId = "inst_ws_spoof_src"
+        val rawToken = "ws-spoof-token"
+        transaction(database) {
+            Tenants.insert {
+                it[id] = tenantId
+                it[name] = "Spoof Src"
+                it[discordGuildId] = "guild_ws_spoof_src"
+            }
+            MinecraftNetworks.insert {
+                it[id] = networkId
+                it[this.tenantId] = tenantId
+                it[name] = "Spoof Net"
+            }
+            MinecraftInstances.insert {
+                it[id] = instanceId
+                it[this.networkId] = networkId
+                it[this.tenantId] = tenantId
+                it[instanceType] = "BACKEND"
+                it[name] = "Spoof Inst"
+                it[tokenHash] = authService.hashToken(rawToken)
+                it[status] = "OFFLINE"
+            }
+        }
+        jedis.del(RedisNamespaces.STREAM_EVENTS_ALL)
+        jedis.del("ratelimit:ws:$tenantId")
+
+        application {
+            module(database = database, jedis = jedis, authService = authService, sessionRegistry = sessionRegistry)
+        }
+        val client = createClient { install(WebSockets) }
+        client.webSocket("/ws/minecraft/v1", request = {
+            header(TransportConstants.HEADER_TENANT_ID, tenantId)
+            header(TransportConstants.HEADER_INSTANCE_ID, instanceId)
+            header(TransportConstants.HEADER_INSTANCE_TOKEN, rawToken)
+        }) {
+            val forgedTenantEnv = EventEnvelope(
+                eventId = "evt_forged_tenant", eventType = "minecraft.player.level_up", source = "minecraft",
+                sourceInstanceId = instanceId, tenantId = "tenant_victim_target", minecraftNetworkId = networkId,
+                occurredAt = "2026-12-22T00:00:00Z", receivedAt = "2026-12-22T00:00:00Z",
+                correlationId = "corr_f1", idempotencyKey = "idem_f1",
+                payload = buildJsonObject { put("level", 99) }
+            )
+            val forgedSourceEnv = forgedTenantEnv.copy(
+                eventId = "evt_forged_source", tenantId = tenantId, source = "discord",
+                eventType = "discord.button.clicked", idempotencyKey = "idem_f2"
+            )
+            send(Frame.Text(RuBeaconJson.default.encodeToString(WebSocketFrame.event(forgedTenantEnv))))
+            send(Frame.Text(RuBeaconJson.default.encodeToString(WebSocketFrame.event(forgedSourceEnv))))
+            send(Frame.Text(RuBeaconJson.default.encodeToString(WebSocketFrame.ping("trc_spoof_sync"))))
+            withTimeout(5000) { incoming.receive() }
+            close()
+        }
+        assertEquals(0, jedis.xrange(RedisNamespaces.STREAM_EVENTS_ALL, "-", "+").size)
     }
 }

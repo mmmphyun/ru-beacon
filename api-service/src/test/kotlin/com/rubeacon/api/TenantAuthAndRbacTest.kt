@@ -439,4 +439,55 @@ class TenantAuthAndRbacTest : BaseIntegrationTest() {
         }
         assertEquals(HttpStatusCode.Created, reissueRes.status)
     }
+
+    @Test
+    fun `빈 역할 목록도 단기 캐시되어 중복 외부 HTTP 호출을 막고 invalidateGuildsCache 시 함께 삭제되어야 한다`() = testApplication {
+        val roleCalls = java.util.concurrent.atomic.AtomicInteger(0)
+        val mockServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val port = mockServer.address.port
+        mockServer.createContext("/api/users/@me/guilds") { ex ->
+            val body = """[{"id":"$guildA","name":"알파 서버","owner":false,"permissions":"0"}]""".toByteArray(Charsets.UTF_8)
+            ex.sendResponseHeaders(200, body.size.toLong())
+            ex.responseBody.use { it.write(body) }
+        }
+        mockServer.createContext("/api/users/@me/guilds/$guildA/member") { ex ->
+            roleCalls.incrementAndGet()
+            val body = """{"roles":[]}""".toByteArray(Charsets.UTF_8)
+            ex.sendResponseHeaders(200, body.size.toLong())
+            ex.responseBody.use { it.write(body) }
+        }
+        mockServer.start()
+
+        try {
+            val testUserId = "user_empty_roles_01"
+            val oauthService = DiscordOAuthService(
+                jedis = jedis,
+                sessionSecret = "unit-test-aes-secret",
+                discordApiBaseUrl = "http://127.0.0.1:$port/api"
+            )
+            oauthService.storeOAuthTokens(testUserId, DiscordOAuthTokens(accessToken = "token-empty-roles"))
+            oauthService.invalidateGuildsCache(testUserId)
+
+            application {
+                module(database = database, jedis = jedis, sessionSecret = "unit-test-aes-secret", oauthService = oauthService)
+            }
+            val client = createClient { install(HttpCookies) }
+            System.setProperty("DEV_MOCK_AUTH", "true")
+            client.post("/api/v1/auth/dev-mock-login") {
+                contentType(ContentType.Application.Json)
+                setBody(Json.encodeToString(DevMockLoginRequest(discordUserId = testUserId, username = "NoRoleUser")))
+            }
+            System.setProperty("DEV_MOCK_AUTH", "false")
+
+            assertEquals(HttpStatusCode.OK, client.get("/api/v1/auth/me").status)
+            assertEquals(HttpStatusCode.OK, client.get("/api/v1/auth/me").status)
+            assertEquals(1, roleCalls.get(), "빈 역할 목록도 캐시되어 2차 /me에서 외부 HTTP가 재호출되지 않아야 합니다")
+
+            oauthService.invalidateGuildsCache(testUserId)
+            assertEquals(HttpStatusCode.OK, client.get("/api/v1/auth/me").status)
+            assertEquals(2, roleCalls.get(), "invalidateGuildsCache 호출 후 역할 캐시도 삭제되어 재조회되어야 합니다")
+        } finally {
+            mockServer.stop(0)
+        }
+    }
 }

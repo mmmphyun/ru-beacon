@@ -104,6 +104,17 @@ fun runFlyway(dataSource: DataSource) {
 }
 
 /**
+ * JVM 표준 메트릭이 바인딩된 PrometheusMeterRegistry 생성 헬퍼.
+ */
+fun createPrometheusRegistry(): PrometheusMeterRegistry = PrometheusMeterRegistry(PrometheusConfig.DEFAULT).apply {
+    ClassLoaderMetrics().bindTo(this)
+    JvmMemoryMetrics().bindTo(this)
+    JvmGcMetrics().bindTo(this)
+    ProcessorMetrics().bindTo(this)
+    JvmThreadMetrics().bindTo(this)
+}
+
+/**
  * Ktor API Service 메인 모듈.
  */
 fun Application.module(
@@ -127,13 +138,7 @@ fun Application.module(
     wsFrameRateLimitCapacity: Long = 20L,
     wsFrameRateLimitRefillRate: Double = 20.0,
     dailyEventQuotaLimit: Long = 5_000L,
-    meterRegistry: PrometheusMeterRegistry = PrometheusMeterRegistry(PrometheusConfig.DEFAULT).apply {
-        ClassLoaderMetrics().bindTo(this)
-        JvmMemoryMetrics().bindTo(this)
-        JvmGcMetrics().bindTo(this)
-        ProcessorMetrics().bindTo(this)
-        JvmThreadMetrics().bindTo(this)
-    },
+    meterRegistry: PrometheusMeterRegistry = createPrometheusRegistry(),
     enableSimulation: Boolean = System.getenv("ENABLE_SIMULATION")?.toBooleanStrictOrNull()
         ?: (!System.getenv("ENVIRONMENT").equals("production", ignoreCase = true)),
     startRedisCommandConsumer: Boolean = true,
@@ -150,7 +155,7 @@ fun Application.module(
         }
     }
     val sessionSignKey = MessageDigest.getInstance("SHA-256")
-        .digest(effectiveSessionSecret.toByteArray(Charsets.UTF_8))
+        .digest("session-hmac:$effectiveSessionSecret".toByteArray(Charsets.UTF_8))
 
     org.jetbrains.exposed.sql.transactions.TransactionManager.defaultDatabase = database
 
@@ -202,16 +207,17 @@ fun Application.module(
             return@intercept
         }
 
-        val tenantId = call.request.headers["X-Tenant-Id"]
         val userId = call.sessions.get<UserSession>()?.discordUserId
-        val clientIp = call.request.headers["CF-Connecting-IP"]
+        val rawClientIp = call.request.headers["CF-Connecting-IP"]
             ?: call.request.headers["X-Forwarded-For"]?.split(",")?.firstOrNull()?.trim()
             ?: call.request.origin.remoteHost
+        val clientIp = rawClientIp.trim().take(64).ifBlank { "unknown" }
 
-        val (key, capacity, refillRate) = when {
-            !userId.isNullOrBlank() -> Triple("ratelimit:user:$userId", tenantRateLimitCapacity, tenantRateLimitRefillRate)
-            !tenantId.isNullOrBlank() -> Triple("ratelimit:tenant:$tenantId:ip:$clientIp", tenantRateLimitCapacity, tenantRateLimitRefillRate)
-            else -> Triple("ratelimit:ip:$clientIp", ipRateLimitCapacity, ipRateLimitRefillRate)
+        // 미인증 X-Tenant-Id 헤더 스푸핑으로 인한 레이트리밋 우회 및 Redis 키 폭주 차단
+        val (key, capacity, refillRate) = if (!userId.isNullOrBlank()) {
+            Triple("ratelimit:user:$userId", tenantRateLimitCapacity, tenantRateLimitRefillRate)
+        } else {
+            Triple("ratelimit:ip:$clientIp", ipRateLimitCapacity, ipRateLimitRefillRate)
         }
 
         val result = rateLimiter.check(key, capacity, refillRate)
@@ -301,13 +307,7 @@ fun main() {
 
     log.info("API Service 기동 중... (Port: {}, DB: {}, Redis: {}:{})", port, jdbcUrl, redisHost, redisPort)
 
-    val meterRegistry = PrometheusMeterRegistry(PrometheusConfig.DEFAULT).apply {
-        ClassLoaderMetrics().bindTo(this)
-        JvmMemoryMetrics().bindTo(this)
-        JvmGcMetrics().bindTo(this)
-        ProcessorMetrics().bindTo(this)
-        JvmThreadMetrics().bindTo(this)
-    }
+    val meterRegistry = createPrometheusRegistry()
     val dataSource = createDataSource(jdbcUrl, dbUser, dbPass, meterRegistry)
     runFlyway(dataSource)
     val database = Database.connect(dataSource)

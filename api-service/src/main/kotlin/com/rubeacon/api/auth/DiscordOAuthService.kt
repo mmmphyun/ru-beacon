@@ -1,5 +1,7 @@
 package com.rubeacon.api.auth
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -8,6 +10,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.slf4j.LoggerFactory
 import redis.clients.jedis.JedisPooled
+import redis.clients.jedis.params.ScanParams
 import java.net.URI
 import java.net.URLEncoder
 import java.net.http.HttpClient
@@ -55,14 +58,16 @@ class DiscordOAuthService(
     private val logger = LoggerFactory.getLogger(javaClass)
     private val secureRandom = SecureRandom()
     private val tokenAesKey: SecretKeySpec by lazy {
+        val secret = "oauth-aes:" + sessionSecret.ifBlank { "ru-beacon-local-dev-session" }
         val digest = MessageDigest.getInstance("SHA-256")
-            .digest(sessionSecret.ifBlank { "ru-beacon-local-dev-session" }.toByteArray(Charsets.UTF_8))
+            .digest(secret.toByteArray(Charsets.UTF_8))
         SecretKeySpec(digest, "AES")
     }
 
     companion object {
         private const val REDIS_CACHE_PREFIX = "rubeacon:discord:user:"
         private const val REDIS_CACHE_TTL_SECONDS = 900L // 15분
+        private const val EMPTY_ROLES_CACHE_TTL_SECONDS = 180L // 빈 역할 목록 단기 캐시(HTTP 폭주 방지)
         private const val OAUTH_TOKEN_TTL_SECONDS = 604_800L // 7일 (세션 쿠키 만료와 동일)
         private const val GCM_IV_LENGTH = 12
         private const val GCM_TAG_BITS = 128
@@ -132,12 +137,13 @@ class DiscordOAuthService(
     /**
      * Discord 인가 코드를 Access/Refresh Token 쌍으로 교환함.
      */
-    fun exchangeCodeForTokens(code: String): DiscordOAuthTokens? {
-        val formBody = "client_id=" + clientId +
-                "&client_secret=" + clientSecret +
-                "&grant_type=authorization_code" +
-                "&code=" + code +
-                "&redirect_uri=" + URLEncoder.encode(redirectUri, StandardCharsets.UTF_8)
+    suspend fun exchangeCodeForTokens(code: String): DiscordOAuthTokens? = withContext(Dispatchers.IO) {
+        val enc = { s: String -> URLEncoder.encode(s, StandardCharsets.UTF_8) }
+        val formBody = "client_id=${enc(clientId)}" +
+            "&client_secret=${enc(clientSecret)}" +
+            "&grant_type=authorization_code" +
+            "&code=${enc(code)}" +
+            "&redirect_uri=${enc(redirectUri)}"
 
         val request = HttpRequest.newBuilder()
             .uri(URI.create("$discordApiBaseUrl/oauth2/token"))
@@ -146,11 +152,11 @@ class DiscordOAuthService(
             .timeout(Duration.ofSeconds(10))
             .build()
 
-        return try {
+        try {
             val response = httpClient.send(request, HttpResponse.BodyHandlers.ofString())
             if (response.statusCode() in 200..299) {
                 val element = json.parseToJsonElement(response.body()).jsonObject
-                val access = element["access_token"]?.jsonPrimitive?.content ?: return null
+                val access = element["access_token"]?.jsonPrimitive?.content ?: return@withContext null
                 val refresh = element["refresh_token"]?.jsonPrimitive?.content
                 DiscordOAuthTokens(accessToken = access, refreshToken = refresh)
             } else {
@@ -164,18 +170,14 @@ class DiscordOAuthService(
     }
 
     /**
-     * Discord 인가 코드를 Access Token으로 교환함.
-     */
-    fun exchangeCodeForToken(code: String): String? = exchangeCodeForTokens(code)?.accessToken
-
-    /**
      * 만료된 OAuth Access Token을 Refresh Token으로 갱신함.
      */
-    fun refreshAccessToken(refreshToken: String): DiscordOAuthTokens? {
-        val formBody = "client_id=" + clientId +
-                "&client_secret=" + clientSecret +
-                "&grant_type=refresh_token" +
-                "&refresh_token=" + URLEncoder.encode(refreshToken, StandardCharsets.UTF_8)
+    suspend fun refreshAccessToken(refreshToken: String): DiscordOAuthTokens? = withContext(Dispatchers.IO) {
+        val enc = { s: String -> URLEncoder.encode(s, StandardCharsets.UTF_8) }
+        val formBody = "client_id=${enc(clientId)}" +
+            "&client_secret=${enc(clientSecret)}" +
+            "&grant_type=refresh_token" +
+            "&refresh_token=${enc(refreshToken)}"
 
         val request = HttpRequest.newBuilder()
             .uri(URI.create("$discordApiBaseUrl/oauth2/token"))
@@ -184,11 +186,11 @@ class DiscordOAuthService(
             .timeout(Duration.ofSeconds(10))
             .build()
 
-        return try {
+        try {
             val response = httpClient.send(request, HttpResponse.BodyHandlers.ofString())
             if (response.statusCode() in 200..299) {
                 val element = json.parseToJsonElement(response.body()).jsonObject
-                val access = element["access_token"]?.jsonPrimitive?.content ?: return null
+                val access = element["access_token"]?.jsonPrimitive?.content ?: return@withContext null
                 val refresh = element["refresh_token"]?.jsonPrimitive?.content ?: refreshToken
                 DiscordOAuthTokens(accessToken = access, refreshToken = refresh)
             } else {
@@ -204,7 +206,7 @@ class DiscordOAuthService(
     /**
      * Discord 유저 프로필(@me) 조회.
      */
-    fun fetchUserProfile(accessToken: String): UserSession? {
+    suspend fun fetchUserProfile(accessToken: String): UserSession? = withContext(Dispatchers.IO) {
         val request = HttpRequest.newBuilder()
             .uri(URI.create("$discordApiBaseUrl/users/@me"))
             .header("Authorization", "Bearer " + accessToken)
@@ -212,11 +214,11 @@ class DiscordOAuthService(
             .timeout(Duration.ofSeconds(5))
             .build()
 
-        return try {
+        try {
             val response = httpClient.send(request, HttpResponse.BodyHandlers.ofString())
             if (response.statusCode() in 200..299) {
                 val obj = json.parseToJsonElement(response.body()).jsonObject
-                val id = obj["id"]?.jsonPrimitive?.content ?: return null
+                val id = obj["id"]?.jsonPrimitive?.content ?: return@withContext null
                 val username = obj["username"]?.jsonPrimitive?.content ?: "Unknown"
                 val avatar = obj["avatar"]?.jsonPrimitive?.content
                 UserSession(discordUserId = id, username = username, avatar = avatar)
@@ -232,7 +234,7 @@ class DiscordOAuthService(
     /**
      * 사용자의 길드 목록 및 역할 정보를 조회함 (Redis 캐싱 15분 + 만료 시 암호화 OAuth 토큰으로 자동 재조회).
      */
-    fun getCachedUserGuilds(userId: String, accessToken: String? = null): List<DiscordGuildInfo> {
+    suspend fun getCachedUserGuilds(userId: String, accessToken: String? = null): List<DiscordGuildInfo> {
         val cacheKey = REDIS_CACHE_PREFIX + userId + ":guilds"
         try {
             val cachedJson = jedis.get(cacheKey)
@@ -272,33 +274,49 @@ class DiscordOAuthService(
 
     /**
      * 테넌트 위임 관리자 역할(adminRoleId) 보유 여부를 확인함.
-     * 길드 목록 캐시에 roles가 비어있으면 Redis 역할 캐시 → OAuth → Bot REST 순으로 조회함.
+     * 빈 역할 목록(2xx)도 단기 캐시하여 매 요청 외부 HTTP 폭주를 차단함.
      */
-    fun hasTenantAdminRole(userId: String, guild: DiscordGuildInfo, adminRoleId: String?): Boolean {
+    suspend fun hasTenantAdminRole(userId: String, guild: DiscordGuildInfo, adminRoleId: String?): Boolean {
         if (adminRoleId.isNullOrBlank()) return false
         if (guild.roles.contains(adminRoleId)) return true
 
         val roleCacheKey = memberRolesKey(userId, guild.id)
         try {
             val cachedRoles = jedis.get(roleCacheKey)
-            if (!cachedRoles.isNullOrBlank()) {
+            if (cachedRoles != null) {
                 return json.decodeFromString<List<String>>(cachedRoles).contains(adminRoleId)
             }
         } catch (e: Exception) {
             logger.warn("Redis 역할 캐시 조회 실패: userId={}, guildId={}, error={}", userId, guild.id, e.message)
         }
 
-        val oauthToken = loadOAuthTokens(userId)?.accessToken
-        val roles = when {
-            !oauthToken.isNullOrBlank() -> fetchMemberRolesForGuild(guild.id, oauthToken)
-                .ifEmpty { if (botToken.isNotBlank()) fetchMemberRolesViaBot(guild.id, userId) else emptyList() }
-            botToken.isNotBlank() -> fetchMemberRolesViaBot(guild.id, userId)
-            else -> emptyList()
+        val storedTokens = loadOAuthTokens(userId)
+        var (status, roles) = if (!storedTokens?.accessToken.isNullOrBlank()) {
+            fetchMemberRolesForGuildWithStatus(guild.id, storedTokens!!.accessToken)
+        } else {
+            0 to emptyList()
+        }
+        if (status == 401 && storedTokens?.refreshToken != null) {
+            val refreshed = refreshAccessToken(storedTokens.refreshToken)
+            if (refreshed != null) {
+                storeOAuthTokens(userId, refreshed)
+                val retry = fetchMemberRolesForGuildWithStatus(guild.id, refreshed.accessToken)
+                status = retry.first
+                roles = retry.second
+            }
+        }
+        if (roles.isEmpty() && botToken.isNotBlank()) {
+            val botRes = fetchMemberRolesViaBotWithStatus(guild.id, userId)
+            if (botRes.first in 200..299) {
+                status = botRes.first
+                roles = botRes.second
+            }
         }
 
-        if (roles.isNotEmpty()) {
+        if (status in 200..299) {
+            val ttl = if (roles.isNotEmpty()) REDIS_CACHE_TTL_SECONDS else EMPTY_ROLES_CACHE_TTL_SECONDS
             try {
-                jedis.setex(roleCacheKey, REDIS_CACHE_TTL_SECONDS, json.encodeToString(roles))
+                jedis.setex(roleCacheKey, ttl, json.encodeToString(roles))
             } catch (e: Exception) {
                 logger.warn("Redis 역할 캐시 적재 실패: {}", e.message)
             }
@@ -307,22 +325,31 @@ class DiscordOAuthService(
     }
 
     /**
-     * Redis 길드 캐시 강제 무효화. (암호화 OAuth 토큰은 유지하여 다음 조회 시 자동 재적재)
+     * Redis 길드 및 멤버 역할 캐시 강제 무효화. (암호화 OAuth 토큰은 유지)
      */
     fun invalidateGuildsCache(userId: String) {
         val cacheKey = REDIS_CACHE_PREFIX + userId + ":guilds"
         try {
             jedis.del(cacheKey)
-            logger.info("Redis 길드 캐시 무효화 완료: userId={}", userId)
+            var cursor = ScanParams.SCAN_POINTER_START
+            val params = ScanParams().match("$REDIS_CACHE_PREFIX$userId:guild:*:roles").count(100)
+            do {
+                val res = jedis.scan(cursor, params)
+                if (res.result.isNotEmpty()) {
+                    jedis.del(*res.result.toTypedArray())
+                }
+                cursor = res.cursor
+            } while (cursor != ScanParams.SCAN_POINTER_START)
+            logger.info("Redis 길드/역할 캐시 무효화 완료: userId={}", userId)
         } catch (e: Exception) {
-            logger.warn("Redis 길드 캐시 삭제 실패: {}", e.message)
+            logger.warn("Redis 길드/역할 캐시 삭제 실패: {}", e.message)
         }
     }
 
     /**
      * Discord API로부터 사용자가 소속된 길드 목록 및 HTTP 상태 코드를 조회함.
      */
-    private fun fetchGuildsFromDiscordWithStatus(accessToken: String): Pair<Int, List<DiscordGuildInfo>> {
+    private suspend fun fetchGuildsFromDiscordWithStatus(accessToken: String): Pair<Int, List<DiscordGuildInfo>> = withContext(Dispatchers.IO) {
         val request = HttpRequest.newBuilder()
             .uri(URI.create("$discordApiBaseUrl/users/@me/guilds"))
             .header("Authorization", "Bearer " + accessToken)
@@ -330,7 +357,7 @@ class DiscordOAuthService(
             .timeout(Duration.ofSeconds(8))
             .build()
 
-        return try {
+        try {
             val response = httpClient.send(request, HttpResponse.BodyHandlers.ofString())
             if (response.statusCode() in 200..299) {
                 val array = json.parseToJsonElement(response.body()).jsonArray
@@ -362,7 +389,10 @@ class DiscordOAuthService(
     /**
      * 특정 길드에서 사용자가 보유한 역할(Role IDs) 조회.
      */
-    fun fetchMemberRolesForGuild(guildId: String, accessToken: String): List<String> {
+    suspend fun fetchMemberRolesForGuild(guildId: String, accessToken: String): List<String> =
+        fetchMemberRolesForGuildWithStatus(guildId, accessToken).second
+
+    private suspend fun fetchMemberRolesForGuildWithStatus(guildId: String, accessToken: String): Pair<Int, List<String>> = withContext(Dispatchers.IO) {
         val request = HttpRequest.newBuilder()
             .uri(URI.create("$discordApiBaseUrl/users/@me/guilds/$guildId/member"))
             .header("Authorization", "Bearer " + accessToken)
@@ -370,41 +400,43 @@ class DiscordOAuthService(
             .timeout(Duration.ofSeconds(5))
             .build()
 
-        return try {
+        try {
             val response = httpClient.send(request, HttpResponse.BodyHandlers.ofString())
             if (response.statusCode() in 200..299) {
                 val obj = json.parseToJsonElement(response.body()).jsonObject
-                val rolesArray = obj["roles"]?.jsonArray ?: return emptyList()
-                rolesArray.map { it.jsonPrimitive.content }
+                val roles = obj["roles"]?.jsonArray?.map { it.jsonPrimitive.content } ?: emptyList()
+                response.statusCode() to roles
             } else {
-                emptyList()
+                response.statusCode() to emptyList()
             }
         } catch (e: Exception) {
             logger.warn("Discord 길드 멤버 역할 조회 실패: guildId={}, error={}", guildId, e.message)
-            emptyList()
+            0 to emptyList()
         }
     }
 
-    private fun fetchMemberRolesViaBot(guildId: String, userId: String): List<String> {
+    private suspend fun fetchMemberRolesViaBotWithStatus(guildId: String, userId: String): Pair<Int, List<String>> = withContext(Dispatchers.IO) {
+        val base = discordApiBaseUrl.trimEnd('/')
+        val url = if (base.endsWith("/v10")) "$base/guilds/$guildId/members/$userId" else "$base/v10/guilds/$guildId/members/$userId"
         val request = HttpRequest.newBuilder()
-            .uri(URI.create("$discordApiBaseUrl/v10/guilds/$guildId/members/$userId"))
+            .uri(URI.create(url))
             .header("Authorization", "Bot $botToken")
             .GET()
             .timeout(Duration.ofSeconds(5))
             .build()
 
-        return try {
+        try {
             val response = httpClient.send(request, HttpResponse.BodyHandlers.ofString())
             if (response.statusCode() in 200..299) {
                 val obj = json.parseToJsonElement(response.body()).jsonObject
-                val rolesArray = obj["roles"]?.jsonArray ?: return emptyList()
-                rolesArray.map { it.jsonPrimitive.content }
+                val roles = obj["roles"]?.jsonArray?.map { it.jsonPrimitive.content } ?: emptyList()
+                response.statusCode() to roles
             } else {
-                emptyList()
+                response.statusCode() to emptyList()
             }
         } catch (e: Exception) {
             logger.warn("Discord Bot 멤버 역할 조회 실패: guildId={}, userId={}, error={}", guildId, userId, e.message)
-            emptyList()
+            0 to emptyList()
         }
     }
 }
