@@ -27,11 +27,21 @@ class ChannelThrottleBuffer(
 
     private val states = ConcurrentHashMap<String, ChannelState>()
 
+    private fun evictExpiredIfNeeded(now: Long) {
+        if (states.size < maxChannels) return
+        states.entries.removeIf { (_, st) ->
+            synchronized(st) {
+                st.pendingLines.isEmpty() && (now - st.windowStartMs >= windowMs) && st.flushJob?.isActive != true
+            }
+        }
+    }
+
     /**
      * 즉시 발송 가능하면 true를 반환하고 카운트를 증가시킴.
      */
     fun tryAcquireImmediate(channelId: String): Boolean {
         val now = nowMs()
+        evictExpiredIfNeeded(now)
         val state = states.compute(channelId) { _, existing ->
             if (existing == null) {
                 if (states.size >= maxChannels) return@compute null
@@ -64,10 +74,10 @@ class ChannelThrottleBuffer(
         onFlush: suspend (channelId: String, mergedSummary: String, count: Int) -> Unit
     ): Boolean {
         val now = nowMs()
-        val state = states.computeIfAbsent(channelId) {
-            if (states.size >= maxChannels) return@computeIfAbsent ChannelState(now, maxImmediatePerWindow)
-            ChannelState(now, maxImmediatePerWindow)
-        }
+        evictExpiredIfNeeded(now)
+        val state = states.compute(channelId) { _, existing ->
+            existing ?: if (states.size >= maxChannels) null else ChannelState(now, maxImmediatePerWindow)
+        } ?: return false
         val cleanLine = summaryLine.replace("\r", "").replace("\n", " ").take(120)
 
         synchronized(state) {

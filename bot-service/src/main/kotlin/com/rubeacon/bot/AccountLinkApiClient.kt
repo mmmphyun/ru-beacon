@@ -50,6 +50,10 @@ class AccountLinkApiClient(
     private val codeRegex = Regex("^[A-Za-z0-9]{4,16}$")
 
     suspend fun verify(tenantId: String, discordUserId: String, code: String): AccountLinkVerifyResponse {
+        if (internalServiceSecret.isBlank()) {
+            log.warn("INTERNAL_SERVICE_SECRET 미설정으로 /verify 호출을 중단합니다.")
+            return AccountLinkVerifyResponse(VerifyLinkStatus.UNAVAILABLE, "내부 인증 설정이 누락되었습니다.")
+        }
         val trimmed = code.trim()
         if (!codeRegex.matches(trimmed)) {
             return AccountLinkVerifyResponse(VerifyLinkStatus.INVALID_CODE_FORMAT, "인증 코드는 4-16자 영문/숫자여야 합니다.")

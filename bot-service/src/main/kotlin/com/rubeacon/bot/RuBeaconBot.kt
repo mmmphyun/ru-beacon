@@ -134,7 +134,7 @@ class RuBeaconBot(
                         val res = accountLinkClient.verify(tenantId, userId, code)
                         if (res.status == VerifyLinkStatus.SUCCESS) {
                             publisher.publish(
-                                DiscordEventNormalizer.normalizeCommand(tenantId, userId, "verify", mapOf("code" to code), interactionId)
+                                DiscordEventNormalizer.normalizeCommand(tenantId, userId, "verify", emptyMap(), interactionId)
                             )
                         }
                         deferred.respond { content = DiscordResponseRenderer.verifyResult(res.status) }

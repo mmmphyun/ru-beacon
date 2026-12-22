@@ -45,6 +45,14 @@ class AccountLinkApiClientTest {
             nextStatus.set(409); assertEquals(VerifyLinkStatus.CONFLICT, client.verify("t1", "111222333444555666", "ABC123").status)
             nextStatus.set(410); assertEquals(VerifyLinkStatus.EXPIRED, client.verify("t1", "111222333444555666", "ABC123").status)
             nextStatus.set(429); assertEquals(VerifyLinkStatus.RATE_LIMITED, client.verify("t1", "111222333444555666", "ABC123").status)
+            nextStatus.set(401); assertEquals(VerifyLinkStatus.UNAVAILABLE, client.verify("t1", "111222333444555666", "ABC123").status)
+            nextStatus.set(500); assertEquals(VerifyLinkStatus.UNAVAILABLE, client.verify("t1", "111222333444555666", "ABC123").status)
+
+            // 빈 시크릿 fail-fast
+            val blankClient = AccountLinkApiClient("http://127.0.0.1:${server.address.port}", "")
+            seenSecret.set(null)
+            assertEquals(VerifyLinkStatus.UNAVAILABLE, blankClient.verify("t1", "111222333444555666", "ABC123").status)
+            assertNull(seenSecret.get())
         } finally {
             server.stop(0)
         }

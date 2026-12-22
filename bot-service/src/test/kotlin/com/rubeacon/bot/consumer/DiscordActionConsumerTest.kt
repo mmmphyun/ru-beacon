@@ -230,4 +230,65 @@ class DiscordActionConsumerTest : BaseBotIntegrationTest() {
         assertEquals(0xF59E0B, port.sent.single().embedColor)
         assertTrue(port.sent.single().embedFields.first().value.contains("@\u200Beveryone"))
     }
+
+    @Test
+    fun `ADD_ROLE 교차 테넌트 guild_id 스푸핑은 DLQ 격리되고 maxDeliveries 초과 5xx 및 필드 멘션 이스케이프와 스로틀 상한이 동작해야 한다`() = runBlocking {
+        val sampleGuild = "555666777888999000"
+        val spoofGuild = "999888777666555444"
+        val sampleUser = "666777888999000111"
+        val sampleRole = "777888999000111222"
+        execWriteSql("INSERT INTO tenants(id, name, discord_guild_id) VALUES ('tenant_idor', 'I', '$sampleGuild');")
+
+        val port = FakeRestPort()
+        val resolver = GuildTenantResolver(jedis, readRepository)
+        val consumer = DiscordActionConsumer(jedis = jedis, restPort = port, resolver = resolver)
+        val streamKey = RedisNamespaces.STREAM_DISCORD_ACTIONS
+
+        // 1) ADD_ROLE guild_id 스푸핑 -> DLQ 격리 & 역할 미부여
+        jedis.xadd(streamKey, XAddParams.xAddParams(), mapOf("action" to "ADD_ROLE", "tenant_id" to "tenant_idor", "guild_id" to spoofGuild, "user_id" to sampleUser, "role_id" to sampleRole, "correlation_id" to "c_idor", "node_id" to "n1"))
+        consumer.processEntries(readGroupEntries(1))
+        assertTrue(port.roles.isEmpty())
+        assertEquals(1L, jedis.xlen(RedisNamespaces.STREAM_EVENTS_DLQ))
+
+        // 2) 동일 correlation_id + 상이한 워크플로우 node_id(wf_1:n1, wf_2:n1) 비충돌
+        jedis.xadd(streamKey, XAddParams.xAddParams(), mapOf("action" to "SEND_MESSAGE", "channel_id" to "112233445566778899", "content" to "w1", "correlation_id" to "c_wf", "node_id" to "wf_1:n1"))
+        jedis.xadd(streamKey, XAddParams.xAddParams(), mapOf("action" to "SEND_MESSAGE", "channel_id" to "112233445566778899", "content" to "w2", "correlation_id" to "c_wf", "node_id" to "wf_2:n1"))
+        consumer.processEntries(readGroupEntries(2))
+        assertEquals(2, port.sent.size)
+
+        // 3) SEND_EMBED 필드 멘션 이스케이프
+        consumer.processSingleAction(
+            mapOf(
+                "action" to "SEND_EMBED",
+                "channel_id" to "112233445566778899",
+                "embed_title" to "제목",
+                "embed_fields_json" to """[{"name":"@here","value":"@everyone 테스트","inline":false}]"""
+            )
+        )
+        val lastEmbed = port.sent.last()
+        assertTrue(lastEmbed.embedFields.single().name.contains("@\u200Bhere"))
+        assertTrue(lastEmbed.embedFields.single().value.contains("@\u200Beveryone"))
+
+        // 4) 5xx maxDeliveries 초과 -> DLQ 격리 및 XACK
+        val always500 = FakeRestPort { throw DiscordApiException(503, null, "unavailable") }
+        val dlqConsumer = DiscordActionConsumer(jedis = jedis, restPort = always500, maxRetryAttempts = 1, baseBackoffMs = 5L, maxDeliveries = 1)
+        jedis.xadd(streamKey, XAddParams.xAddParams(), mapOf("action" to "SEND_MESSAGE", "channel_id" to "112233445566778899", "content" to "err500", "correlation_id" to "c_500", "node_id" to "n1"))
+        dlqConsumer.processEntries(readGroupEntries(1))
+        assertEquals(2L, jedis.xlen(RedisNamespaces.STREAM_EVENTS_DLQ))
+        assertEquals(0, jedis.xpending(streamKey, RedisNamespaces.GROUP_BOT, XPendingParams.xPendingParams().count(10)).size)
+
+        // 5) Retry-After 헤더 초 단위 파싱 및 10초 캡
+        assertEquals(1500L, parseRetryAfterHeader("1.5"))
+        assertEquals(10_000L, parseRetryAfterHeader("60"))
+        assertNull(parseRetryAfterHeader("invalid"))
+
+        // 6) ChannelThrottleBuffer maxChannels 상한 및 만료 정리
+        var fakeNow = 0L
+        val buf = ChannelThrottleBuffer(windowMs = 100L, maxImmediatePerWindow = 1, maxChannels = 1, nowMs = { fakeNow })
+        assertTrue(buf.tryAcquireImmediate("ch1"))
+        assertTrue(!buf.tryAcquireImmediate("ch2"), "상한 도달 시 신규 채널 차단")
+        fakeNow = 200L
+        assertTrue(buf.tryAcquireImmediate("ch2"), "만료 채널 정리 후 신규 채널 허용")
+        buf.close()
+    }
 }

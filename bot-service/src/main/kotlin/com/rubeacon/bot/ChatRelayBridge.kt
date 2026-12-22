@@ -35,6 +35,13 @@ class ChatRelayBridge(
     private var sub: JedisPubSub? = null
 
     companion object {
+        private val FORMAT_TOKEN_REGEX = Regex("\\{(author|message)\\}")
+
+        fun renderFormat(template: String, author: String, message: String): String =
+            FORMAT_TOKEN_REGEX.replace(template) { m ->
+                if (m.groupValues[1] == "author") author else message
+            }
+
         fun sanitizeForDiscord(text: String, maxLen: Int): String =
             sanitizeMentions(text.replace("\r", "").replace("\n", " ").trim()).take(maxLen)
 
@@ -62,10 +69,7 @@ class ChatRelayBridge(
         if (!cfg.enabled || cfg.discordChannelId != channelId) return false
 
         val cleanAuthor = sanitizeForMinecraft(authorName, 64).ifBlank { "DiscordUser" }
-        val formatted = cfg.mcFormat
-            .replace("{author}", cleanAuthor)
-            .replace("{message}", cleanMsg)
-            .take(1000)
+        val formatted = renderFormat(cfg.mcFormat, cleanAuthor, cleanMsg).take(1000)
 
         val broadcast = ChatRelayBroadcastMessage(
             tenantId = tenantId,
@@ -102,9 +106,7 @@ class ChatRelayBridge(
         val safeMessage = sanitizeForDiscord(msg.payload.message, 1000)
         if (safeMessage.isBlank()) return false
 
-        val rendered = cfg.discordFormat
-            .replace("{author}", safeAuthor)
-            .replace("{message}", safeMessage)
+        val rendered = renderFormat(cfg.discordFormat, safeAuthor, safeMessage)
             .let { sanitizeMentions(it) }
             .take(1900)
 

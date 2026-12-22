@@ -85,4 +85,21 @@ class ChatRelayBridgeTest : BaseBotIntegrationTest() {
         assertFalse(bridge.handlePubSubMessage(RuBeaconJson.default.encodeToString(echo)))
         assertEquals(1, sent.size)
     }
+
+    @Test
+    fun `단일 패스 포맷 치환 및 1000자 1900자 상한 절삭이 동작해야 한다`() = runBlocking {
+        assertEquals("[{message}] hello", ChatRelayBridge.renderFormat("[{author}] {message}", "{message}", "hello"))
+        val longMc = "a".repeat(1500)
+        assertEquals(1000, ChatRelayBridge.sanitizeForMinecraft(longMc, 1000).length)
+        val sent = CopyOnWriteArrayList<Pair<String, String>>()
+        val resolver = GuildTenantResolver(jedis, readRepository)
+        val bridge = ChatRelayBridge(jedis, resolver, { ch, msg -> sent.add(ch to msg) })
+        val longMsg = ChatRelayBroadcastMessage(
+            tenantId = "tenant_chat",
+            payload = ChatRelayPayload(direction = "MC_TO_DISCORD", author = "{message}", message = "b".repeat(1500))
+        )
+        assertTrue(bridge.handlePubSubMessage(RuBeaconJson.default.encodeToString(longMsg)))
+        assertTrue(sent.single().second.startsWith("**[{message}]** "))
+        assertTrue(sent.single().second.length <= 1900)
+    }
 }

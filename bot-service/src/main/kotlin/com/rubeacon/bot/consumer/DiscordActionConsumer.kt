@@ -14,12 +14,14 @@ import dev.kord.core.Kord
 import dev.kord.rest.builder.message.actionRow
 import dev.kord.rest.builder.message.allowedMentions
 import dev.kord.rest.builder.message.embed
+import dev.kord.rest.request.KtorRequestException
 import dev.kord.rest.request.RestRequestException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -31,6 +33,7 @@ import redis.clients.jedis.StreamEntryID
 import redis.clients.jedis.params.SetParams
 import redis.clients.jedis.params.XAddParams
 import redis.clients.jedis.params.XAutoClaimParams
+import redis.clients.jedis.params.XPendingParams
 import redis.clients.jedis.params.XReadGroupParams
 import redis.clients.jedis.resps.StreamEntry
 import java.time.Duration
@@ -105,11 +108,23 @@ internal fun sanitizeMentions(text: String): String =
         .replace("<@&", "<@\u200B&")
         .replace("<@", "<@\u200B")
 
-private fun parseRetryAfterMs(message: String?): Long? {
+internal fun parseRetryAfterHeader(raw: String?): Long? {
+    val sec = raw?.trim()?.toDoubleOrNull() ?: return null
+    if (sec <= 0.0) return null
+    return (sec * 1000.0).toLong().coerceIn(50L, 10_000L)
+}
+
+internal fun parseRetryAfterMs(message: String?): Long? {
     if (message.isNullOrBlank()) return null
     val match = Regex(""""retry_after"\s*:\s*([0-9]+(?:\.[0-9]+)?)""").find(message) ?: return null
-    val sec = match.groupValues[1].toDoubleOrNull() ?: return null
-    return (sec * 1000.0).toLong().coerceIn(50L, 10_000L)
+    return parseRetryAfterHeader(match.groupValues[1])
+}
+
+internal fun extractRetryAfterMs(e: RestRequestException): Long? {
+    val headerVal = (e as? KtorRequestException)?.httpResponse?.headers?.let { h ->
+        h["Retry-After"] ?: h["X-RateLimit-Reset-After"]
+    }
+    return parseRetryAfterHeader(headerVal) ?: parseRetryAfterMs(e.message)
 }
 
 /**
@@ -131,7 +146,8 @@ class DiscordActionConsumer(
     private val onDlq: () -> Unit = {},
     private val onThrottled: () -> Unit = {},
     private val maxRetryAttempts: Int = 3,
-    private val baseBackoffMs: Long = 500L
+    private val baseBackoffMs: Long = 500L,
+    private val maxDeliveries: Long = 3
 ) {
     private val log = LoggerFactory.getLogger(DiscordActionConsumer::class.java)
     private val streamKey = RedisNamespaces.STREAM_DISCORD_ACTIONS
@@ -143,9 +159,9 @@ class DiscordActionConsumer(
     private var consumerJob: Job? = null
 
     fun start(scope: CoroutineScope = CoroutineScope(Dispatchers.IO)): Job {
-        initConsumerGroup()
         isRunning = true
         consumerJob = scope.launch(Dispatchers.IO) {
+            initConsumerGroup()
             log.info("DiscordActionConsumer 루프 시작: stream={}, group={}, consumer={}", streamKey, groupName, consumerId)
             while (isActive && isRunning) {
                 try {
@@ -166,9 +182,10 @@ class DiscordActionConsumer(
         isRunning = false
         consumerJob?.cancel()
         throttleBuffer.close()
+        flushScope.cancel()
     }
 
-    private fun initConsumerGroup() {
+    private suspend fun initConsumerGroup() = withContext(Dispatchers.IO) {
         runCatching {
             jedis.xgroupCreate(streamKey, groupName, StreamEntryID("0-0"), true)
         }.onFailure { e ->
@@ -221,8 +238,7 @@ class DiscordActionConsumer(
                 throw e
             } catch (e: DiscordApiException) {
                 if (e.statusCode == 429 || e.statusCode in 500..599) {
-                    log.warn("[{}] 일시 오류({}), 멱등키 해제 및 Pending 유지: entryId={}", correlationId, e.statusCode, entry.id)
-                    withContext(Dispatchers.IO) { runCatching { jedis.del(idempKey) } }
+                    handleTransientFailure(entry, idempKey, correlationId, "Discord API ${e.statusCode}: ${e.message}")
                 } else {
                     log.error("[{}] 영구 오류({}) -> DLQ 격리 및 XACK: entryId={}, err={}", correlationId, e.statusCode, entry.id, e.message)
                     routeToDlqAndAck(entry, "Discord API ${e.statusCode}: ${e.message}")
@@ -230,8 +246,7 @@ class DiscordActionConsumer(
             } catch (e: IllegalArgumentException) {
                 routeToDlqAndAck(entry, "Invalid action payload: ${e.message}")
             } catch (e: Exception) {
-                log.error("[{}] 일시 처리 실패 -> 멱등키 해제 및 Pending 유지: {}", correlationId, e.message)
-                withContext(Dispatchers.IO) { runCatching { jedis.del(idempKey) } }
+                handleTransientFailure(entry, idempKey, correlationId, "Transient error: ${e.message}")
             }
         }
     }
@@ -254,7 +269,9 @@ class DiscordActionConsumer(
                 val title = sanitizeMentions(fields["embed_title"] ?: fields["title"] ?: "")
                 val desc = sanitizeMentions(fields["embed_description"] ?: fields["description"] ?: "")
                 val color = (fields["embed_color"] ?: fields["color"])?.toIntOrNull() ?: 5793266
-                val embedFields = parseEmbedFields(fields["embed_fields_json"])
+                val embedFields = parseEmbedFields(fields["embed_fields_json"]).map {
+                    it.copy(name = sanitizeMentions(it.name), value = sanitizeMentions(it.value))
+                }
                 val buttons = parseButtons(fields["buttons_json"])
                 val summaryLine = (title.ifBlank { desc }).take(80)
                 if (!tryDispatchOrThrottle(channelId, summaryLine)) return
@@ -284,10 +301,13 @@ class DiscordActionConsumer(
                     ?: throw IllegalArgumentException("Invalid user_id")
                 val roleId = fields["role_id"]?.takeIf { snowflakeRegex.matches(it) }
                     ?: throw IllegalArgumentException("Invalid role_id")
-                val guildId = fields["guild_id"]?.takeIf { snowflakeRegex.matches(it) }
-                    ?: resolver?.resolveGuildId(tenantId)
+                val resolvedGuildId = resolver?.resolveGuildId(tenantId)
                     ?: throw IllegalArgumentException("Cannot resolve guild_id for tenant=$tenantId")
-                executeWithRetry { restPort?.addRole(guildId, userId, roleId) }
+                val claimedGuildId = fields["guild_id"]?.takeIf { it.isNotBlank() }
+                if (claimedGuildId != null && claimedGuildId != resolvedGuildId) {
+                    throw IllegalArgumentException("guild_id mismatch for tenant=$tenantId")
+                }
+                executeWithRetry { restPort?.addRole(resolvedGuildId, userId, roleId) }
             }
             "ADMIN_2FA_MONITOR" -> {
                 val channelId = fields["channel_id"]?.takeIf { it.isNotBlank() } ?: return
@@ -338,7 +358,7 @@ class DiscordActionConsumer(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: RestRequestException) {
-                val apiErr = DiscordApiException(e.status.code, parseRetryAfterMs(e.message), e.message ?: "RestRequestException")
+                val apiErr = DiscordApiException(e.status.code, extractRetryAfterMs(e), e.message ?: "RestRequestException")
                 if (apiErr.statusCode == 429) onRateLimited()
                 if ((apiErr.statusCode == 429 || apiErr.statusCode in 500..599) && attempt < maxRetryAttempts) {
                     val waitMs = (apiErr.retryAfterMs ?: (baseBackoffMs shl attempt)).coerceAtMost(10_000L)
@@ -393,9 +413,32 @@ class DiscordActionConsumer(
         }
     }
 
+    private suspend fun handleTransientFailure(
+        entry: StreamEntry,
+        idempKey: String,
+        correlationId: String,
+        reason: String
+    ) {
+        val deliveries = getDeliveryCount(entry.id)
+        if (deliveries >= maxDeliveries) {
+            log.error("[{}] maxDeliveries({}) 초과 -> DLQ 격리 및 XACK: entryId={}, reason={}", correlationId, maxDeliveries, entry.id, reason)
+            routeToDlqAndAck(entry, "Exceeded max deliveries ($deliveries): $reason")
+        } else {
+            log.warn("[{}] 일시 오류({}/{}), 멱등키 해제 및 Pending 유지: entryId={}, reason={}", correlationId, deliveries, maxDeliveries, entry.id, reason)
+            withContext(Dispatchers.IO) { runCatching { jedis.del(idempKey) } }
+        }
+    }
+
+    private suspend fun getDeliveryCount(entryId: StreamEntryID): Long = withContext(Dispatchers.IO) {
+        runCatching {
+            val pending = jedis.xpending(streamKey, groupName, XPendingParams.xPendingParams(entryId, entryId, 1))
+            pending.firstOrNull { it.id == entryId }?.deliveredTimes ?: 1L
+        }.getOrDefault(1L)
+    }
+
     private suspend fun routeToDlqAndAck(entry: StreamEntry, reason: String) = withContext(Dispatchers.IO) {
         onDlq()
-        runCatching {
+        val written = runCatching {
             val dlqFields = mapOf(
                 "original_stream" to streamKey,
                 "original_entry_id" to entry.id.toString(),
@@ -407,8 +450,12 @@ class DiscordActionConsumer(
                 XAddParams.xAddParams().maxLen(RedisNamespaces.STREAM_MAX_LEN).approximateTrimming(),
                 dlqFields
             )
+        }.onFailure { e ->
+            log.error("DLQ xadd 실패(원본 Pending 유지): entryId={}, err={}", entry.id, e.message)
+        }.isSuccess
+        if (written) {
+            runCatching { jedis.xack(streamKey, groupName, entry.id) }
         }
-        runCatching { jedis.xack(streamKey, groupName, entry.id) }
     }
 
     private fun parseButtons(raw: String?): List<BotPanelButton> =
