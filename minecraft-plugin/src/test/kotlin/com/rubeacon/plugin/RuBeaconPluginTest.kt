@@ -75,6 +75,7 @@ class RuBeaconPluginTest {
         server.pluginManager.callEvent(PlayerLevelChangeEvent(player, 0, 30))
 
         val outboundQueue = plugin.getOutboundQueue()
+            .filter { it.op == Opcode.EVENT && it.decodePayload<EventEnvelope>().eventType == "minecraft.player.level_up" }
         assertEquals(1, outboundQueue.size)
 
         val frame = outboundQueue.first()
@@ -117,6 +118,7 @@ class RuBeaconPluginTest {
         server.pluginManager.callEvent(PlayerAdvancementDoneEvent(player, advancement))
 
         val outboundQueue = plugin.getOutboundQueue()
+            .filter { it.op == Opcode.EVENT && it.decodePayload<EventEnvelope>().eventType == "minecraft.player.advancement_done" }
         assertEquals(1, outboundQueue.size)
 
         val frame = outboundQueue.first()
@@ -150,6 +152,7 @@ class RuBeaconPluginTest {
         server.pluginManager.callEvent(PlayerAdvancementDoneEvent(player, advancementWithoutDisplay))
 
         val outboundQueue = plugin.getOutboundQueue()
+            .filter { it.op == Opcode.EVENT && it.decodePayload<EventEnvelope>().eventType == "minecraft.player.advancement_done" }
         assertEquals(0, outboundQueue.size)
     }
 
@@ -243,6 +246,7 @@ class RuBeaconPluginTest {
         server.pluginManager.callEvent(event)
 
         val queue = plugin.getOutboundQueue()
+            .filter { it.op == Opcode.EVENT && it.decodePayload<EventEnvelope>().eventType == "minecraft.block.break" }
         assertEquals(1, queue.size)
         val frame = queue.first()
         assertEquals(Opcode.EVENT, frame.op)
@@ -267,6 +271,7 @@ class RuBeaconPluginTest {
         server.pluginManager.callEvent(event)
 
         val queue = plugin.getOutboundQueue()
+            .filter { it.op == Opcode.EVENT && it.decodePayload<EventEnvelope>().eventType == "minecraft.entity.kill" }
         assertEquals(1, queue.size)
         val frame = queue.first()
         assertEquals(Opcode.EVENT, frame.op)
@@ -276,5 +281,269 @@ class RuBeaconPluginTest {
         val payload = envelope.decodePayload<EntityKillPayload>()
         assertEquals("Alex", payload.playerName)
         assertEquals("ZOMBIE", payload.entityType)
+    }
+
+    @Test
+    fun `executeCommandOnMainTick은 로컬 하드 차단 명령을 실행하지 않고 실패 응답을 반환해야 한다`() = runTest {
+        val blockedPayloads = listOf(
+            CommandRequestPayload("req_blk_1", "minecraft:op", listOf("Steve")),
+            CommandRequestPayload("req_blk_2", "///BUKKIT:RELOAD", emptyList()),
+            CommandRequestPayload("req_blk_3", "execute", listOf("as", "@a", "run", "op", "Steve")),
+            CommandRequestPayload("req_blk_4", "whitelist", listOf("off"))
+        )
+
+        blockedPayloads.forEach { payload ->
+            val res = plugin.executeCommandOnMainTick(payload)
+            assertEquals(payload.requestId, res.requestId)
+            kotlin.test.assertFalse(res.success)
+            assertTrue(res.output.startsWith("Blocked:"), "예상치 못한 응답: ${res.output}")
+        }
+    }
+
+    @Test
+    fun `비관리자 플레이어는 reload 명령을 실행할 수 없어야 한다`() {
+        val player = server.addPlayer("NormalUser")
+        player.isOp = false
+
+        val cmd = server.getPluginCommand("rubeacon")!!
+        plugin.onCommand(player, cmd, "rubeacon", arrayOf("reload"))
+
+        val msg = player.nextMessage()
+        assertNotNull(msg)
+        assertTrue(msg.contains("권한"))
+    }
+
+    @Test
+    fun `관리자 reload는 config를 다시 읽어 보안 가드에 즉시 반영해야 한다`() = runTest {
+        val admin = server.addPlayer("AdminUser")
+        admin.isOp = true
+        plugin.config.set("command-extra-blocklist", listOf("give"))
+        plugin.saveConfig()
+
+        val cmd = server.getPluginCommand("rubeacon")!!
+        plugin.onCommand(admin, cmd, "rubeacon", arrayOf("reload"))
+
+        val res = plugin.executeCommandOnMainTick(CommandRequestPayload("req_give_blk", "give", listOf("AdminUser", "diamond", "1")))
+        kotlin.test.assertFalse(res.success)
+        assertTrue(res.output.contains("command-extra-blocklist"))
+    }
+
+    @Test
+    fun `verify 명령은 비플레이어·잘못된 코드·쿨타임을 방어하고 정상 REST 호출 시 완료 메시지를 전송해야 한다`() = runTest {
+        val cmd = server.getPluginCommand("rubeacon")!!
+        val console = server.consoleSender
+        plugin.onCommand(console, cmd, "rubeacon", arrayOf("verify", "ABC123"))
+
+        val player = server.addPlayer("Linker")
+        // 권한 미보유 차단 검증
+        plugin.onCommand(player, cmd, "rubeacon", arrayOf("verify", "AB12CD"))
+        assertTrue(player.nextMessage()!!.contains("권한"))
+
+        // MockBukkit에서 plugin.yml default:true 명시 바인딩
+        player.addAttachment(plugin, "rubeacon.verify", true)
+        plugin.onCommand(player, cmd, "rubeacon", arrayOf("verify", "a!"))
+        val invalidMsg = player.nextMessage()
+        assertNotNull(invalidMsg)
+        assertTrue(invalidMsg.contains("사용법"), "actual=$invalidMsg")
+
+        var receivedPath: String? = null
+        var receivedInstanceId: String? = null
+        var receivedToken: String? = null
+        var receivedBody: String? = null
+        val port = java.net.ServerSocket(0).use { it.localPort }
+        val httpServer = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", port), 0)
+        httpServer.createContext("/api/v1/accounts/link/verify") { ex ->
+            receivedPath = ex.requestURI.path
+            receivedInstanceId = ex.requestHeaders.getFirst("X-Instance-Id")
+            receivedToken = ex.requestHeaders.getFirst("X-Instance-Token")
+            receivedBody = ex.requestBody.bufferedReader(Charsets.UTF_8).readText()
+            val bytes = """{"success":true}""".toByteArray(Charsets.UTF_8)
+            ex.sendResponseHeaders(200, bytes.size.toLong())
+            ex.responseBody.use { it.write(bytes) }
+        }
+        httpServer.createContext("/redirect/api/v1/accounts/link/verify") { ex ->
+            ex.responseHeaders.add("Location", "http://127.0.0.1:$port/api/v1/accounts/link/verify")
+            ex.sendResponseHeaders(302, -1)
+            ex.close()
+        }
+        httpServer.start()
+
+        try {
+            plugin.config.set("api-base-url", "http://127.0.0.1:$port")
+            plugin.config.set("tenant-id", "tenant_verify")
+            plugin.config.set("instance-id", "inst_verify")
+            plugin.config.set("instance-token", "tok_verify")
+            plugin.saveConfig()
+            val admin = server.addPlayer("VerifyAdmin").apply { isOp = true }
+            plugin.onCommand(admin, cmd, "rubeacon", arrayOf("reload"))
+
+            // 정상 verify 호출
+            plugin.onCommand(player, cmd, "rubeacon", arrayOf("verify", "AB12CD"))
+            assertTrue(player.nextMessage()!!.contains("확인 중"))
+
+            var delivered: String? = null
+            for (i in 1..40) {
+                server.scheduler.performOneTick()
+                val next = player.nextMessage()
+                if (next != null) {
+                    delivered = next
+                    break
+                }
+                Thread.sleep(25)
+            }
+            assertNotNull(delivered)
+            assertTrue(delivered.contains("완료"))
+            assertEquals("/api/v1/accounts/link/verify", receivedPath)
+            assertEquals("inst_verify", receivedInstanceId)
+            assertEquals("tok_verify", receivedToken)
+            assertTrue(receivedBody!!.contains("tenant_verify"))
+            assertTrue(receivedBody!!.contains(player.uniqueId.toString()))
+            assertTrue(receivedBody!!.contains("AB12CD"))
+
+            // 5초 쿨타임 차단
+            plugin.onCommand(player, cmd, "rubeacon", arrayOf("verify", "AB12CD"))
+            assertTrue(player.nextMessage()!!.contains("쿨타임"))
+
+            // 비루프백 평문 HTTP 거부 및 302 리다이렉트 미추적 검증
+            val insecureCfg = plugin.ruConfig.copy(apiBaseUrl = "http://example.com")
+            assertEquals(null, insecureCfg.resolveVerifyBaseUrl())
+            val redirectResult = plugin.accountVerifyClient.verify(
+                plugin.ruConfig.copy(apiBaseUrl = "http://127.0.0.1:$port/redirect"),
+                player.uniqueId,
+                "AB12CD"
+            )
+            assertTrue(redirectResult is com.rubeacon.plugin.client.VerifyHttpResult.RedirectBlocked)
+        } finally {
+            httpServer.stop(0)
+        }
+    }
+
+    @Test
+    fun `플레이어 접속·퇴장·사망 이벤트가 계약 페이로드로 정규화되어야 한다`() {
+        val opPlayer = server.addPlayer("AdminJoiner").apply { isOp = true }
+        val normalPlayer = server.addPlayer("UserJoiner").apply { isOp = false }
+
+        server.pluginManager.callEvent(org.bukkit.event.player.PlayerJoinEvent(opPlayer, net.kyori.adventure.text.Component.text("joined")))
+        server.pluginManager.callEvent(org.bukkit.event.player.PlayerJoinEvent(normalPlayer, net.kyori.adventure.text.Component.text("joined")))
+        server.pluginManager.callEvent(
+            org.bukkit.event.player.PlayerQuitEvent(
+                normalPlayer,
+                net.kyori.adventure.text.Component.text("left"),
+                org.bukkit.event.player.PlayerQuitEvent.QuitReason.DISCONNECTED
+            )
+        )
+        server.pluginManager.callEvent(
+            org.bukkit.event.entity.PlayerDeathEvent(
+                normalPlayer,
+                mutableListOf(),
+                0,
+                net.kyori.adventure.text.Component.text("§cUserJoiner fell from a high place")
+            )
+        )
+        server.pluginManager.callEvent(
+            org.bukkit.event.entity.PlayerDeathEvent(
+                normalPlayer,
+                mutableListOf(),
+                0,
+                null as net.kyori.adventure.text.Component?
+            )
+        )
+
+        val envelopes = plugin.getOutboundQueue().map { it.decodePayload<EventEnvelope>() }
+        val opJoin = envelopes.last { it.eventType == "minecraft.player.joined" && it.actor?.id == opPlayer.uniqueId.toString() }
+            .decodePayload<com.rubeacon.plugin.listener.PlayerJoinPayload>()
+        assertTrue(opJoin.isOp)
+        assertEquals("AdminJoiner", opJoin.playerName)
+
+        val normalJoin = envelopes.last { it.eventType == "minecraft.player.joined" && it.actor?.id == normalPlayer.uniqueId.toString() }
+            .decodePayload<com.rubeacon.plugin.listener.PlayerJoinPayload>()
+        kotlin.test.assertFalse(normalJoin.isOp)
+
+        val quitPayload = envelopes.first { it.eventType == "minecraft.player.left" }
+            .decodePayload<com.rubeacon.plugin.listener.PlayerQuitPayload>()
+        assertEquals("UserJoiner", quitPayload.playerName)
+
+        val deaths = envelopes.filter { it.eventType == "minecraft.player.death" }
+            .map { it.decodePayload<com.rubeacon.plugin.listener.PlayerDeathPayload>() }
+        assertEquals(2, deaths.size)
+        assertEquals("UserJoiner fell from a high place", deaths[0].deathCause)
+        assertEquals("UNKNOWN", deaths[1].deathCause)
+    }
+
+    @Test
+    fun `AsyncChatEvent는 레거시 코드와 제어 문자를 제거하고 CHAT_RELAY MC_TO_DISCORD 프레임을 발행해야 한다`() {
+        val player = server.addPlayer("Chatter")
+        val chatEvent = io.papermc.paper.event.player.AsyncChatEvent(
+            true,
+            player,
+            mutableSetOf(),
+            io.papermc.paper.chat.ChatRenderer.defaultRenderer(),
+            net.kyori.adventure.text.Component.text("§a안녕\n하세요 §l" + "x".repeat(1200)),
+            net.kyori.adventure.text.Component.text("raw"),
+            net.kyori.adventure.chat.SignedMessage.system("msg", net.kyori.adventure.text.Component.text("msg"))
+        )
+        val blankEvent = io.papermc.paper.event.player.AsyncChatEvent(
+            true,
+            player,
+            mutableSetOf(),
+            io.papermc.paper.chat.ChatRenderer.defaultRenderer(),
+            net.kyori.adventure.text.Component.text("§c   \n\t "),
+            net.kyori.adventure.text.Component.text("raw"),
+            net.kyori.adventure.chat.SignedMessage.system("blank", net.kyori.adventure.text.Component.text("blank"))
+        )
+
+        val asyncThread = Thread {
+            server.pluginManager.callEvent(chatEvent)
+            server.pluginManager.callEvent(blankEvent)
+        }
+        asyncThread.start()
+        asyncThread.join()
+
+        val queue = plugin.getOutboundQueue().filter { it.op == Opcode.CHAT_RELAY }
+        assertEquals(1, queue.size)
+        val frame = queue.first()
+        assertEquals(Opcode.CHAT_RELAY, frame.op)
+        val relay = frame.decodePayload<com.rubeacon.common.transport.ChatRelayPayload>()
+        assertEquals("MC_TO_DISCORD", relay.direction)
+        assertEquals("Chatter", relay.author)
+        kotlin.test.assertFalse(relay.message.contains('§'))
+        kotlin.test.assertFalse(relay.message.contains('\n'))
+        assertEquals(1000, relay.message.length)
+    }
+
+    @Test
+    fun `handleInboundChatRelay는 에코·공백을 무시하고 Adventure 평문 Component로만 브로드캐스트해야 한다`() {
+        val listener = server.addPlayer("Listener")
+        // 방향 불일치(에코 루프) 및 공백 무시
+        plugin.handleInboundChatRelay(com.rubeacon.common.transport.ChatRelayPayload("MC_TO_DISCORD", "Bot", "echo"))
+        plugin.handleInboundChatRelay(com.rubeacon.common.transport.ChatRelayPayload("DISCORD_TO_MC", "Alice", "§a   "))
+        assertEquals(null, listener.nextComponentMessage())
+
+        // MiniMessage 클릭 태그·레거시 색상 코드 중립화 + 중복 접두사 방지
+        plugin.handleInboundChatRelay(
+            com.rubeacon.common.transport.ChatRelayPayload(
+                direction = "DISCORD_TO_MC",
+                author = "§cAlice",
+                message = "[Discord] Alice: <click:run_command:/op Steve>hi</click> §bworld"
+            )
+        )
+        val formatted = listener.nextComponentMessage()
+        assertNotNull(formatted)
+        val plainFormatted = net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText().serialize(formatted)
+        assertEquals("[Discord] Alice: <click:run_command:/op Steve>hi</click> world", plainFormatted)
+        assertEquals(null, formatted.clickEvent())
+
+        // 미포맷 메시지 브로드캐스트
+        plugin.handleInboundChatRelay(
+            com.rubeacon.common.transport.ChatRelayPayload(
+                direction = "DISCORD_TO_MC",
+                author = "Bob",
+                message = "hello"
+            )
+        )
+        val unformatted = listener.nextComponentMessage()
+        assertNotNull(unformatted)
+        val plainUnformatted = net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText().serialize(unformatted)
+        assertEquals("[Discord] Bob: hello", plainUnformatted)
     }
 }

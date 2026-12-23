@@ -3,18 +3,24 @@ package com.rubeacon.plugin.listener
 import com.rubeacon.common.event.EventEntity
 import com.rubeacon.common.event.EventEnvelope
 import com.rubeacon.common.serialization.RuBeaconJson
+import com.rubeacon.common.transport.ChatRelayPayload
 import com.rubeacon.common.transport.WebSocketFrame
 import com.rubeacon.plugin.config.RuBeaconConfig
+import io.papermc.paper.event.player.AsyncChatEvent
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonObject
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.event.EventHandler
 import org.bukkit.event.EventPriority
 import org.bukkit.event.Listener
 import org.bukkit.event.block.BlockBreakEvent
 import org.bukkit.event.entity.EntityDeathEvent
+import org.bukkit.event.entity.PlayerDeathEvent
 import org.bukkit.event.player.PlayerAdvancementDoneEvent
+import org.bukkit.event.player.PlayerJoinEvent
 import org.bukkit.event.player.PlayerLevelChangeEvent
+import org.bukkit.event.player.PlayerQuitEvent
 import java.time.Instant
 import java.util.UUID
 
@@ -66,6 +72,38 @@ data class PlayerAdvancementPayload(
 )
 
 /**
+ * 플레이어 접속 이벤트 페이로드 DTO (Admin2faMonitorHandler isOp 계약 연동).
+ */
+@Serializable
+data class PlayerJoinPayload(
+    val playerUuid: String,
+    val playerName: String,
+    val world: String,
+    val isOp: Boolean
+)
+
+/**
+ * 플레이어 퇴장 이벤트 페이로드 DTO.
+ */
+@Serializable
+data class PlayerQuitPayload(
+    val playerUuid: String,
+    val playerName: String,
+    val world: String
+)
+
+/**
+ * 플레이어 사망 이벤트 페이로드 DTO.
+ */
+@Serializable
+data class PlayerDeathPayload(
+    val playerUuid: String,
+    val playerName: String,
+    val deathCause: String,
+    val world: String
+)
+
+/**
  * Bukkit 게임 이벤트를 가로채 Ru-Beacon 공통 이벤트 봉투(EventEnvelope)로 정규화하는 리스너.
  *
  * docs/EVENT_CONTRACTS.md §1 및 DEC-071 규격을 준수함.
@@ -74,9 +112,30 @@ data class PlayerAdvancementPayload(
  * @param onEventGenerated 생성된 WebSocketFrame을 아웃바운드 큐로 전달하는 콜백
  */
 class MinecraftEventListener(
-    private val config: RuBeaconConfig,
+    private val configProvider: () -> RuBeaconConfig,
+    private val onPlayerQuitCallback: ((UUID) -> Unit)? = null,
     private val onEventGenerated: (WebSocketFrame) -> Unit
 ) : Listener {
+
+    constructor(
+        config: RuBeaconConfig,
+        onEventGenerated: (WebSocketFrame) -> Unit
+    ) : this({ config }, null, onEventGenerated)
+
+    companion object {
+        private val LEGACY_COLOR_REGEX = Regex("§[0-9A-Fa-fK-Ok-oRrXx]")
+        private val CONTROL_CHARS_REGEX = Regex("[\\u0000-\\u001F\\u007F]")
+        const val MAX_CHAT_AUTHOR_LENGTH = 64
+        const val MAX_CHAT_MESSAGE_LENGTH = 1000
+        private const val MAX_DEATH_CAUSE_LENGTH = 256
+
+        fun sanitizeChatText(raw: String, maxLen: Int): String =
+            raw.replace(LEGACY_COLOR_REGEX, "")
+                .replace("§", "")
+                .replace(CONTROL_CHARS_REGEX, " ")
+                .trim()
+                .take(maxLen)
+    }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     fun onPlayerLevelChange(event: PlayerLevelChangeEvent) {
@@ -157,6 +216,82 @@ class MinecraftEventListener(
         onEventGenerated(frame)
     }
 
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    fun onPlayerJoin(event: PlayerJoinEvent) {
+        val player = event.player
+        val payloadDto = PlayerJoinPayload(
+            playerUuid = player.uniqueId.toString(),
+            playerName = player.name,
+            world = player.world.name,
+            isOp = player.isOp
+        )
+        val frame = buildEventFrame(
+            eventType = "minecraft.player.joined",
+            player = player,
+            idempotencyKey = "mc:join:${player.uniqueId}:${System.currentTimeMillis()}",
+            payloadDto = payloadDto
+        )
+        onEventGenerated(frame)
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    fun onPlayerQuit(event: PlayerQuitEvent) {
+        val player = event.player
+        onPlayerQuitCallback?.invoke(player.uniqueId)
+        val payloadDto = PlayerQuitPayload(
+            playerUuid = player.uniqueId.toString(),
+            playerName = player.name,
+            world = player.world.name
+        )
+        val frame = buildEventFrame(
+            eventType = "minecraft.player.left",
+            player = player,
+            idempotencyKey = "mc:quit:${player.uniqueId}:${System.currentTimeMillis()}",
+            payloadDto = payloadDto
+        )
+        onEventGenerated(frame)
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    fun onPlayerDeath(event: PlayerDeathEvent) {
+        val player = event.entity
+        val rawCause = event.deathMessage()
+            ?.let { PlainTextComponentSerializer.plainText().serialize(it) }
+            ?.takeIf { it.isNotBlank() }
+            ?: player.lastDamageCause?.cause?.name
+            ?: "UNKNOWN"
+        val payloadDto = PlayerDeathPayload(
+            playerUuid = player.uniqueId.toString(),
+            playerName = player.name,
+            deathCause = sanitizeChatText(rawCause, MAX_DEATH_CAUSE_LENGTH).ifBlank { "UNKNOWN" },
+            world = player.world.name
+        )
+        val frame = buildEventFrame(
+            eventType = "minecraft.player.death",
+            player = player,
+            idempotencyKey = "mc:death:${player.uniqueId}:${System.currentTimeMillis()}",
+            payloadDto = payloadDto
+        )
+        onEventGenerated(frame)
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    fun onAsyncChat(event: AsyncChatEvent) {
+        val rawMessage = PlainTextComponentSerializer.plainText().serialize(event.message())
+        val safeMessage = sanitizeChatText(rawMessage, MAX_CHAT_MESSAGE_LENGTH)
+        if (safeMessage.isBlank()) return
+
+        val config = configProvider()
+        val safeAuthor = sanitizeChatText(event.player.name, MAX_CHAT_AUTHOR_LENGTH).ifBlank { "Player" }
+        val payload = ChatRelayPayload(
+            direction = "MC_TO_DISCORD",
+            author = safeAuthor,
+            message = safeMessage,
+            instanceId = config.instanceId
+        )
+        onEventGenerated(WebSocketFrame.chatRelay(payload = payload, traceId = "chat_${UUID.randomUUID()}"))
+    }
+
     private inline fun <reified T> buildEventFrame(
         eventType: String,
         player: org.bukkit.entity.Player,
@@ -166,6 +301,7 @@ class MinecraftEventListener(
         val now = Instant.now().toString()
         val eventId = "evt_${UUID.randomUUID()}"
         val traceId = "trc_${UUID.randomUUID()}"
+        val config = configProvider()
         val envelope = EventEnvelope(
             eventId = eventId,
             eventType = eventType,
