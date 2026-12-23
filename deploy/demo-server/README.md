@@ -8,7 +8,7 @@
 - **플러그인 호환성**: Java 17 바이트코드 · `api-version: '1.20'` · Zero-NMS 단일 JAR (`ru-beacon-plugin.jar`) → **Paper 1.20.1 - 1.21.x - 26.x** 지원 (Paper 26.x는 서버 런타임 Java 25 필요)
 - **인과적 디스코드 렌더러**: 실제 Discord REST API 전송 완료 ACK(Rich Embed 좌측 색상 바·제목·필드·메시지 ID·실측 RTT)를 인게임 3x2 지도 액자 월에 1:1 스타일로 투영하고 `wall-state.yml`로 재시작 시 자동 복원한다.
 
-> **보안 원칙**: Git 저장소에 실제 인스턴스 토큰이나 실서버 도메인·공용 IP를 커밋하지 않는다. 반드시 `config.yml.example`을 복사해 환경변수 또는 VPS 로컬 시크릿으로 주입한다.
+> **보안 원칙**: Git 저장소에 실제 인스턴스 토큰이나 실서버 도메인·공용 IP를 커밋하지 않는다. 반드시 `config.yml.example`을 복사해 환경변수 또는 VPS 로컬 시크릿으로 주입하고, `server.properties`에서 `enable-command-block=false`를 강제한다. (과거 커밋에 존재했던 구 데모 토큰은 실서버에서 절대 재사용하지 않는다.)
 
 ---
 
@@ -52,7 +52,7 @@ enabled: true
 ### 3.3 서버 구동 및 운영
 
 - **로컬 구동**: Windows `.\run.bat` / Linux `./run.sh`
-- **외부 VPS 상시 운영**: `systemd` 서비스 또는 Docker Compose `restart: unless-stopped`로 감싸고, GitHub Releases의 최신 `ru-beacon-plugin.jar`를 내려받아 갱신한 뒤 `/rubeacon reload` 또는 재시작으로 반영한다.
+- **외부 VPS 상시 운영**: `systemd`(`rubeacon-demo.service`) 또는 Docker Compose(`docker-compose.yml`, `restart: unless-stopped`)로 감싸고, `update-plugin.sh`로 GitHub Releases의 최신 `ru-beacon-plugin.jar`를 검증·교체한 뒤 **반드시 서버를 재시작**해 반영한다(`/rubeacon reload`는 `config.yml` 및 WSS 연결만 갱신하며 JAR은 교체하지 않음).
 
 ---
 
@@ -80,3 +80,17 @@ enabled: true
 - [x] `systemd`/Docker Compose 자동 재시작 및 최신 `ru-beacon-plugin.jar` 자동 갱신 스크립트 추가
 - [x] Paper 26.x(Java 25) 및 Paper 1.20.4/1.21.x(Java 21) 동일 단일 JAR 스모크 검증 완료
 - [ ] 외부 VPS 배포 후 도메인 `wss://api.<도메인>/ws/minecraft/v1` 연결 및 3단 도배 방어 실측 확인
+
+## 6. 실서버 스모크 검증 기록 (2026-12-23)
+
+- **검증 아티팩트**: 단일 `ru-beacon-plugin.jar` (Java 17 바이트코드 `major version: 61`, `com/rubeacon` 128 클래스 스캔 NMS 참조 0건)
+- **대상 서버·런타임**:
+  - Paper `1.20.4` (build `499`, JDK `21.0.9`)
+  - Paper `1.21.11` (build `133`, SHA-256 일치, JDK `21.0.9`)
+  - Paper `26.4.1` (build `83`, SHA-256 일치, Temurin `25.0.1`)
+- **검증 항목(3종 모두 통과, 호환성/플러그인 오류 0건, 종료 코드 0)**:
+  - 부팅·활성화(`RuBeaconPlugin v0.2.0`), 루프백 목 WSS 핸드셰이크 4종 인증 헤더, `PING`/`PONG`
+  - `COMMAND_REQ` `minecraft:op Steve` 하드 차단(`success=false`, `Blocked: Hard-blocked command: op`) 및 `say RuBeaconSmokeOK` 실행(`success=true`)
+  - `CHAT_RELAY`(`DISCORD_TO_MC`) 평문 Adventure 브로드캐스트(`[Discord] SmokeBot: <click:run_command:/op x>hello</click> ok`), `DISCORD_DELIVERED` 수신
+  - 콘솔 `rubeacon status`, `rubeacon reload` 재연결, `stop` 정상 종료
+- **미검증 범위(§5 4번 항목에서 실배포 후 수행)**: 실플레이어 접속 기반 인게임 `AsyncChatEvent` 및 `/rubeacon wall` 배치·재시작 실측, 외부 VPS → 실도메인 `wss://api.<도메인>/ws/minecraft/v1` 연동.

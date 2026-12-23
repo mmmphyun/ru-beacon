@@ -4,6 +4,10 @@ services:
     container_name: rubeacon-demo-paper
     restart: unless-stopped
     working_dir: /data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     ports:
       - "${DEMO_SERVER_PORT:-25565}:25565"
     env_file:
@@ -20,6 +24,7 @@ services:
       DEMO_JVM_MAX_MEM: ${DEMO_JVM_MAX_MEM:-3G}
     volumes:
       - ./:/data
+      - /dev/null:/data/.env:ro
     stdin_open: true
     tty: true
     entrypoint: ["/bin/sh", "-c"]
@@ -29,22 +34,35 @@ services:
         if [ -f /data/plugins/RuBeaconPlugin/config.yml.example ]; then
           mkdir -p /data/plugins/RuBeaconPlugin
           if [ ! -f /data/plugins/RuBeaconPlugin/config.yml ]; then
-            awk '
-              {
-                line = $$0
-                keys[1] = "RUBEACON_SERVER_URL"; keys[2] = "RUBEACON_API_BASE_URL"
-                keys[3] = "RUBEACON_TENANT_ID"; keys[4] = "RUBEACON_NETWORK_ID"
-                keys[5] = "RUBEACON_INSTANCE_ID"; keys[6] = "RUBEACON_INSTANCE_TOKEN"
-                for (i = 1; i <= 6; i++) {
-                  k = keys[i]; pat = "$${" k "}"; val = ENVIRON[k]
-                  while ((pos = index(line, pat)) > 0) {
-                    line = substr(line, 1, pos - 1) val substr(line, pos + length(pat))
+            (
+              umask 077
+              awk '
+                function yaml_escape(s,    out) {
+                  if (s ~ /[\r\n]/) {
+                    print "[!] 환경변수에 개행 문자가 포함되어 중단합니다." > "/dev/stderr"
+                    exit 1
                   }
+                  out = s
+                  gsub(/\\/, "\\\\", out)
+                  gsub(/"/, "\\\"", out)
+                  return out
                 }
-                print line
-              }
-            ' /data/plugins/RuBeaconPlugin/config.yml.example > /data/plugins/RuBeaconPlugin/config.yml
-            chmod 600 /data/plugins/RuBeaconPlugin/config.yml
+                {
+                  line = $$0
+                  keys[1] = "RUBEACON_SERVER_URL"; keys[2] = "RUBEACON_API_BASE_URL"
+                  keys[3] = "RUBEACON_TENANT_ID"; keys[4] = "RUBEACON_NETWORK_ID"
+                  keys[5] = "RUBEACON_INSTANCE_ID"; keys[6] = "RUBEACON_INSTANCE_TOKEN"
+                  for (i = 1; i <= 6; i++) {
+                    k = keys[i]; pat = "$${" k "}"; val = yaml_escape(ENVIRON[k])
+                    while ((pos = index(line, pat)) > 0) {
+                      line = substr(line, 1, pos - 1) val substr(line, pos + length(pat))
+                    }
+                  }
+                  print line
+                }
+              ' /data/plugins/RuBeaconPlugin/config.yml.example > /data/plugins/RuBeaconPlugin/config.yml.tmp
+              mv -f /data/plugins/RuBeaconPlugin/config.yml.tmp /data/plugins/RuBeaconPlugin/config.yml
+            )
           fi
         fi
         exec java -Xms$${DEMO_JVM_MIN_MEM} -Xmx$${DEMO_JVM_MAX_MEM} \
@@ -56,7 +74,7 @@ services:
           -XX:SurvivorRatio=32 -XX:+PerfDisableSharedMem -XX:MaxTenuringThreshold=1 \
           -jar /data/paper.jar --nogui
     healthcheck:
-      test: ["CMD-SHELL", "pgrep -f 'paper\\.jar' >/dev/null || exit 1"]
+      test: ["CMD-SHELL", "kill -0 1"]
       interval: 30s
       timeout: 5s
       retries: 3
