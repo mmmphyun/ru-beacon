@@ -1,0 +1,63 @@
+services:
+  paper-demo:
+    image: ${JAVA_IMAGE:-eclipse-temurin:25-jre-noble}
+    container_name: rubeacon-demo-paper
+    restart: unless-stopped
+    working_dir: /data
+    ports:
+      - "${DEMO_SERVER_PORT:-25565}:25565"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      RUBEACON_SERVER_URL: ${RUBEACON_SERVER_URL:?RUBEACON_SERVER_URL is required}
+      RUBEACON_API_BASE_URL: ${RUBEACON_API_BASE_URL:-}
+      RUBEACON_TENANT_ID: ${RUBEACON_TENANT_ID:?RUBEACON_TENANT_ID is required}
+      RUBEACON_NETWORK_ID: ${RUBEACON_NETWORK_ID:?RUBEACON_NETWORK_ID is required}
+      RUBEACON_INSTANCE_ID: ${RUBEACON_INSTANCE_ID:-paper_demo_01}
+      RUBEACON_INSTANCE_TOKEN: ${RUBEACON_INSTANCE_TOKEN:?RUBEACON_INSTANCE_TOKEN is required}
+      DEMO_JVM_MIN_MEM: ${DEMO_JVM_MIN_MEM:-2G}
+      DEMO_JVM_MAX_MEM: ${DEMO_JVM_MAX_MEM:-3G}
+    volumes:
+      - ./:/data
+    stdin_open: true
+    tty: true
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        if [ -f /data/plugins/RuBeaconPlugin/config.yml.example ]; then
+          mkdir -p /data/plugins/RuBeaconPlugin
+          if [ ! -f /data/plugins/RuBeaconPlugin/config.yml ]; then
+            awk '
+              {
+                line = $$0
+                keys[1] = "RUBEACON_SERVER_URL"; keys[2] = "RUBEACON_API_BASE_URL"
+                keys[3] = "RUBEACON_TENANT_ID"; keys[4] = "RUBEACON_NETWORK_ID"
+                keys[5] = "RUBEACON_INSTANCE_ID"; keys[6] = "RUBEACON_INSTANCE_TOKEN"
+                for (i = 1; i <= 6; i++) {
+                  k = keys[i]; pat = "$${" k "}"; val = ENVIRON[k]
+                  while ((pos = index(line, pat)) > 0) {
+                    line = substr(line, 1, pos - 1) val substr(line, pos + length(pat))
+                  }
+                }
+                print line
+              }
+            ' /data/plugins/RuBeaconPlugin/config.yml.example > /data/plugins/RuBeaconPlugin/config.yml
+            chmod 600 /data/plugins/RuBeaconPlugin/config.yml
+          fi
+        fi
+        exec java -Xms$${DEMO_JVM_MIN_MEM} -Xmx$${DEMO_JVM_MAX_MEM} \
+          -XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 \
+          -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC -XX:+AlwaysPreTouch \
+          -XX:G1NewSizePercent=30 -XX:G1MaxNewSizePercent=40 -XX:G1ReservePercent=20 \
+          -XX:G1HeapWastePercent=5 -XX:G1MixedGCCountTarget=4 -XX:InitiatingHeapOccupancyPercent=15 \
+          -XX:G1MixedGCLiveThresholdPercent=90 -XX:G1RSetUpdatingPauseTimePercent=5 \
+          -XX:SurvivorRatio=32 -XX:+PerfDisableSharedMem -XX:MaxTenuringThreshold=1 \
+          -jar /data/paper.jar --nogui
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -f 'paper\\.jar' >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 90s

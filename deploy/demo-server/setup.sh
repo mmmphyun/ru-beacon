@@ -1,46 +1,110 @@
 #!/usr/bin/env bash
-set -e
+set -euo pipefail
+
+# PaperMC Fill v3 API 기반 최신 Paper + ViaVersion + ViaBackwards 셋업 및 config.yml 렌더링 스크립트.
+PAPER_VERSION="${PAPER_VERSION:-26.4.1}"
+VIA_VERSION="${VIA_VERSION:-5.3.2}"
+VIA_BACKWARDS_VERSION="${VIA_BACKWARDS_VERSION:-5.3.2}"
+FORCE_RENDER_CONFIG="${FORCE_RENDER_CONFIG:-false}"
 
 echo "================================================================================"
-echo "[Ru-Beacon] 마인크래프트 데모 서버 자동 번들 셋업 (Paper 1.20.4 + ViaVersion)"
+echo "[Ru-Beacon] 데모 서버 번들 셋업 (Paper ${PAPER_VERSION} + ViaVersion/ViaBackwards)"
 echo "================================================================================"
 
 mkdir -p plugins/RuBeaconPlugin
 
-# 1. Paper 1.20.4 빌드 499 다운로드
-if [ ! -f "paper-1.20.4-499.jar" ]; then
-    echo "[*] Paper 1.20.4-499 다운로드 중..."
-    curl -L -f -o paper-1.20.4-499.jar "https://fill-data.papermc.io/v1/objects/cabed3ae77cf55deba7c7d8722bc9cfd5e991201c211665f9265616d9fe5c77b/paper-1.20.4-499.jar"
+# 1. PaperMC Fill v3 API로 최신 빌드 조회·다운로드 및 SHA-256 검증
+if [ ! -f "paper.jar" ]; then
+    echo "[*] Paper ${PAPER_VERSION} 빌드 메타데이터 조회 중..."
+    META_JSON="$(curl -fsSL "https://fill.papermc.io/v3/projects/paper/versions/${PAPER_VERSION}/builds")"
+    read -r PAPER_URL PAPER_SHA256 < <(python3 -c '
+import json, sys
+builds = json.loads(sys.stdin.read())
+latest = max(builds, key=lambda b: b["id"])
+dl = latest["downloads"]["server:default"]
+print(dl["url"], dl["checksums"]["sha256"])
+' <<< "${META_JSON}")
+    echo "[*] Paper ${PAPER_VERSION} 다운로드 중..."
+    curl -fsSL -o paper.jar "${PAPER_URL}"
+    if command -v sha256sum >/dev/null 2>&1; then
+        echo "${PAPER_SHA256}  paper.jar" | sha256sum -c -
+    elif command -v shasum >/dev/null 2>&1; then
+        echo "${PAPER_SHA256}  paper.jar" | shasum -a 256 -c -
+    fi
 fi
 
-# 2. ViaVersion 5.x 다운로드 (1.20.4-1.21.x 호환)
+# 2. ViaVersion / ViaBackwards 다운로드 (멀티버전 클라이언트 접속 지원)
 if [ ! -f "plugins/ViaVersion.jar" ]; then
-    echo "[*] ViaVersion 다운로드 중..."
-    curl -L -o "plugins/ViaVersion.jar" "https://hangarcdn.papermc.io/plugins/ViaVersion/ViaVersion/versions/5.2.1/PAPER/ViaVersion-5.2.1.jar"
+    echo "[*] ViaVersion ${VIA_VERSION} 다운로드 중..."
+    curl -fsSL -o "plugins/ViaVersion.jar" \
+        "https://hangarcdn.papermc.io/plugins/ViaVersion/ViaVersion/versions/${VIA_VERSION}/PAPER/ViaVersion-${VIA_VERSION}.jar" \
+        || echo "[!] ViaVersion 자동 다운로드 실패: 수동 배치가 필요합니다."
+fi
+if [ ! -f "plugins/ViaBackwards.jar" ]; then
+    echo "[*] ViaBackwards ${VIA_BACKWARDS_VERSION} 다운로드 중..."
+    curl -fsSL -o "plugins/ViaBackwards.jar" \
+        "https://hangarcdn.papermc.io/plugins/ViaVersion/ViaBackwards/versions/${VIA_BACKWARDS_VERSION}/PAPER/ViaBackwards-${VIA_BACKWARDS_VERSION}.jar" \
+        || echo "[!] ViaBackwards 자동 다운로드 실패: 수동 배치가 필요합니다."
 fi
 
-# 3. ru-beacon-plugin.jar 복사
+# 3. ru-beacon-plugin.jar 복사 (로컬 빌드 산출물 존재 시)
 if [ -f "../../minecraft-plugin/build/libs/ru-beacon-plugin.jar" ]; then
-    echo "[*] ru-beacon-plugin.jar 복사 중..."
+    echo "[*] 로컬 빌드 ru-beacon-plugin.jar 복사 중..."
     cp -f "../../minecraft-plugin/build/libs/ru-beacon-plugin.jar" "plugins/ru-beacon-plugin.jar"
 fi
 
-# 4. eula.txt 동의
+# 4. .env 및 config.yml.example 기반 config.yml 렌더링 (기존 파일은 기본 보존)
+if [ -f ".env" ]; then
+    set -a
+    # shellcheck disable=SC1091
+    source ".env"
+    set +a
+fi
+
+TARGET_CFG="plugins/RuBeaconPlugin/config.yml"
+TEMPLATE_CFG="plugins/RuBeaconPlugin/config.yml.example"
+if [ -f "${TEMPLATE_CFG}" ] && { [ ! -f "${TARGET_CFG}" ] || [ "${FORCE_RENDER_CONFIG}" = "true" ]; }; then
+    : "${RUBEACON_SERVER_URL:?RUBEACON_SERVER_URL 환경변수가 필요합니다 (.env 확인)}"
+    : "${RUBEACON_TENANT_ID:?RUBEACON_TENANT_ID 환경변수가 필요합니다 (.env 확인)}"
+    : "${RUBEACON_NETWORK_ID:?RUBEACON_NETWORK_ID 환경변수가 필요합니다 (.env 확인)}"
+    : "${RUBEACON_INSTANCE_ID:=paper_demo_01}"
+    : "${RUBEACON_INSTANCE_TOKEN:?RUBEACON_INSTANCE_TOKEN 환경변수가 필요합니다 (.env 확인)}"
+    : "${RUBEACON_API_BASE_URL:=}"
+    export RUBEACON_SERVER_URL RUBEACON_API_BASE_URL RUBEACON_TENANT_ID RUBEACON_NETWORK_ID RUBEACON_INSTANCE_ID RUBEACON_INSTANCE_TOKEN
+    awk '
+        {
+            line = $0
+            keys[1] = "RUBEACON_SERVER_URL"; keys[2] = "RUBEACON_API_BASE_URL"
+            keys[3] = "RUBEACON_TENANT_ID"; keys[4] = "RUBEACON_NETWORK_ID"
+            keys[5] = "RUBEACON_INSTANCE_ID"; keys[6] = "RUBEACON_INSTANCE_TOKEN"
+            for (i = 1; i <= 6; i++) {
+                k = keys[i]; pat = "${" k "}"; val = ENVIRON[k]
+                while ((pos = index(line, pat)) > 0) {
+                    line = substr(line, 1, pos - 1) val substr(line, pos + length(pat))
+                }
+            }
+            print line
+        }
+    ' "${TEMPLATE_CFG}" > "${TARGET_CFG}"
+    chmod 600 "${TARGET_CFG}"
+    echo "[*] config.yml 렌더링 완료 (chmod 600)"
+fi
+
+# 5. eula.txt 동의 및 run.sh 생성
 echo "eula=true" > eula.txt
 
-# 5. run.sh 생성 (Aikar JVM 최적화 플래그 적용)
 cat << 'EOF' > run.sh
 #!/usr/bin/env bash
-exec java -Xms2G -Xmx3G -XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 \
+set -euo pipefail
+exec java -Xms${DEMO_JVM_MIN_MEM:-2G} -Xmx${DEMO_JVM_MAX_MEM:-3G} \
+  -XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 \
   -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC -XX:+AlwaysPreTouch \
   -XX:G1NewSizePercent=30 -XX:G1MaxNewSizePercent=40 -XX:G1ReservePercent=20 \
   -XX:G1HeapWastePercent=5 -XX:G1MixedGCCountTarget=4 -XX:InitiatingHeapOccupancyPercent=15 \
   -XX:G1MixedGCLiveThresholdPercent=90 -XX:G1RSetUpdatingPauseTimePercent=5 \
   -XX:SurvivorRatio=32 -XX:+PerfDisableSharedMem -XX:MaxTenuringThreshold=1 \
-  -jar paper-1.20.4-499.jar --nogui
+  -jar paper.jar --nogui
 EOF
 chmod +x run.sh
 
-echo "================================================================================"
-echo "[V] 셋업 완료! plugins/RuBeaconPlugin/config.yml 설정 후 ./run.sh 를 실행하십시오."
-echo "================================================================================"
+echo "[V] 셋업 완료! ./run.sh 또는 docker compose up -d 로 실행하십시오."

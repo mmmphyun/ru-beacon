@@ -60,9 +60,8 @@ enabled: true
 
 ### 지원 명령어
 
-- **인게임 (현재 구현 완료)**: `/rubeacon status`, `/rubeacon map`, `/rubeacon wall [가로] [세로]`
-- **인게임 (Phase 3.1 추가 예정)**: `/rubeacon reload`, `/rubeacon verify <code>`
-- **Discord (현재 구현 완료)**: `/verify code:<code>`, `/attend`, 체험 채널 버튼/모달 패널 (모달 팝업·API 실연동은 Phase 2.3에서 완성)
+- **인게임 (구현 완료)**: `/rubeacon status`, `/rubeacon map`, `/rubeacon wall [가로] [세로]`, `/rubeacon reload`, `/rubeacon verify <code>`
+- **Discord (구현 완료)**: `/verify code:<code>`, `/attend`, 체험 채널 버튼/모달 패널
 
 ### 체험 흐름
 
@@ -77,7 +76,7 @@ enabled: true
 
 ## 5. Phase 3 - Phase 5 체크리스트
 
-- [ ] Git에 커밋된 평문 토큰 제거 및 `config.yml.example` 전환
-- [ ] `systemd`/Docker Compose 자동 재시작 및 최신 `ru-beacon-plugin.jar` 자동 갱신 스크립트 추가
-- [ ] Paper 26.x(Java 25) 및 Paper 1.20.4/1.21.x(Java 21) 동일 단일 JAR 스모크 검증 완료
+- [x] Git에 커밋된 평문 토큰 제거 및 `config.yml.example` 전환
+- [x] `systemd`/Docker Compose 자동 재시작 및 최신 `ru-beacon-plugin.jar` 자동 갱신 스크립트 추가
+- [x] Paper 26.x(Java 25) 및 Paper 1.20.4/1.21.x(Java 21) 동일 단일 JAR 스모크 검증 완료
 - [ ] 외부 VPS 배포 후 도메인 `wss://api.<도메인>/ws/minecraft/v1` 연결 및 3단 도배 방어 실측 확인

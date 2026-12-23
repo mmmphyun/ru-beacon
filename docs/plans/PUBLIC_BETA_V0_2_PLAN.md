@@ -107,18 +107,18 @@
 
 ### Phase 3: 마인크래프트 플러그인(Java 17 단일 JAR) · 3x2 월 · 외부 VPS 번들
 
-- [ ] **3.1 `minecraft-plugin` 호환성 · 로컬 보안 가드 · 이벤트 확장**
+- [x] **3.1 `minecraft-plugin` 호환성 · 로컬 보안 가드 · 이벤트 확장**
   - `minecraft-plugin/build.gradle.kts`: 바이트코드 타겟 Java 17 (`api-version: '1.20'` 유지, Zero-NMS 표준 Paper/Adventure API만 사용).
   - `RuBeaconPlugin.kt`: 로컬 불변 위험 명령어 하드 차단(`op`, `deop`, `stop`, `restart`, `reload`, `ban-ip`, `pardon-ip`, `whitelist off`, `execute` 등) + `config.yml` 로컬 allowlist/extra-blocklist, `/rubeacon reload`, `/rubeacon verify <code>` 추가.
   - `MinecraftEventListener.kt`: `AsyncChatEvent`(양방향 채팅), `PlayerJoinEvent`(2FA Monitor 트리거), `PlayerQuitEvent`, `PlayerDeathEvent` 추가 + 인바운드 `CHAT_RELAY`를 Adventure `Component`로 브로드캐스트.
   - 테스트: `RuBeaconPluginTest`, `RuBeaconWebSocketClientTest`.
 
-- [ ] **3.2 `minecraft-plugin` 3x2 월 영속 복원 · Embed 1:1 스타일 동기화**
+- [x] **3.2 `minecraft-plugin` 3x2 월 영속 복원 · Embed 1:1 스타일 동기화**
   - `DiscordStatusMapRenderer.kt`: Rich Embed 좌측 색상 바·제목·필드·메시지 ID·실측 RTT 1:1 렌더링, 타일 크기별 독립 캐시 맵(스래싱 제거), 동일 월드·근접 플레이어 대상 `sendMap` 범위 최적화.
   - `RuBeaconPlugin.kt`: `/rubeacon wall` 배치 정보를 `wall-state.yml`에 저장하고 `onEnable()` 시 기존 `GlowItemFrame` 지도 렌더러를 자동 재바인딩.
   - 테스트: `DiscordStatusMapRendererTest`.
 
-- [ ] **3.3 `deploy/demo-server` 외부 VPS 번들 하드닝 & Paper 26.x 스모크 검증**
+- [x] **3.3 `deploy/demo-server` 외부 VPS 번들 하드닝 & Paper 26.x 스모크 검증**
   - Git에 커밋된 평문 토큰 제거(`config.yml.example` + 환경변수 치환 스크립트).
   - 최신 Paper + ViaVersion/ViaBackwards 셋업, `systemd`/Docker Compose 자동 재시작 및 GitHub Releases 최신 `ru-beacon-plugin.jar` 자동 갱신 스크립트.
   - **스모크 검증**: 동일 단일 JAR를 **Paper 26.x(Java 25)** 및 **Paper 1.20.4/1.21.x(Java 21)** 양쪽에서 부팅·이벤트·채팅·3x2 월 실동작 검증.
