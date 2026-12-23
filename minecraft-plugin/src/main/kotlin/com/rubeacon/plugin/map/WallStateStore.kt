@@ -113,7 +113,11 @@ class WallStateStore(
         }
         yaml.set("walls", serialized)
 
-        val tmpFile = File(parent, "${file.name}.tmp")
+        val parentDir = file.parentFile ?: File(".")
+        if (!parentDir.exists()) {
+            parentDir.mkdirs()
+        }
+        val tmpFile = Files.createTempFile(parentDir.toPath(), "${file.name}.", ".tmp").toFile()
         try {
             yaml.save(tmpFile)
             try {

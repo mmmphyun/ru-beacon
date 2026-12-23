@@ -94,4 +94,24 @@ class DiscordStatusMapRendererTest {
         val img3x2AfterUpdate = renderer.getOrRenderWallImage(3, 2)
         assertNotSame(img3x2First, img3x2AfterUpdate)
     }
+
+    @Test
+    fun `embedColor가 null이면 Blurple 기본 색상을 사용하고 캐시 상한(16) 초과 시 기존 항목을 비운다`() {
+        val renderer = DiscordStatusMapRenderer()
+        val fallback = DiscordStatusMapRenderer.resolveEmbedColor(null)
+        assertEquals(0x58, fallback.red)
+        assertEquals(0x65, fallback.green)
+        assertEquals(0xF2, fallback.blue)
+
+        val first = renderer.getOrRenderWallImage(1, 1)
+        for (w in 1..4) {
+            for (h in 1..4) {
+                renderer.getOrRenderWallImage(w, h)
+            }
+        }
+        // 17번째 서로 다른 크기를 삽입해 캐시 상한 eviction을 트리거
+        renderer.getOrRenderWallImage(5, 1)
+        val afterEvict = renderer.getOrRenderWallImage(1, 1)
+        assertNotSame(first, afterEvict)
+    }
 }

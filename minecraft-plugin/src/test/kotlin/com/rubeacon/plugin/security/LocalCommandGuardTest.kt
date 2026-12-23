@@ -105,4 +105,23 @@ class LocalCommandGuardTest {
         val guard = LocalCommandGuard(allowlist = listOf("   ", "///"))
         assertFalse(guard.evaluate("say hello").allowed)
     }
+
+    @Test
+    fun `비-Strict 모드에서 커맨드 블록 NBT·틱·청크 강제 로드 위험 명령과 콜론 뒤 슬래시·유니코드 공백 우회를 차단한다`() {
+        val guard = LocalCommandGuard()
+        val blocked = listOf(
+            "setblock 0 64 0 command_block{Command:\"op Steve\",auto:1b}",
+            "fill 0 0 0 10 10 10 stone",
+            "summon minecraft:falling_block",
+            "data merge entity @e[limit=1] {}",
+            "tick rate 1",
+            "forceload add 0 0",
+            "foo:/op Steve",
+            "op\u3000Steve",
+            "whitelist\u3000off"
+        )
+        blocked.forEach { cmd ->
+            assertFalse(guard.evaluate(cmd).allowed, "차단되어야 함: $cmd")
+        }
+    }
 }

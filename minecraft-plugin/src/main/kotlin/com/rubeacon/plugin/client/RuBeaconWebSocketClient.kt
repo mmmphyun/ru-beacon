@@ -89,10 +89,11 @@ class RuBeaconWebSocketClient(
     }
 
     /**
-     * 논블로킹 방식으로 프레임 송신을 시도함 (버퍼 초과 시 false 반환).
+     * 논블로킹 방식으로 프레임 송신을 시도함 (미실행·버퍼 초과·종료 시 false 반환).
      */
     fun trySendFrame(frame: WebSocketFrame): Boolean {
-        return outboundChannel.trySend(frame).isSuccess
+        if (!isRunning.get()) return false
+        return runCatching { outboundChannel.trySend(frame).isSuccess }.getOrDefault(false)
     }
 
     private suspend fun runConnectionLoop() {
@@ -181,6 +182,7 @@ class RuBeaconWebSocketClient(
     }
 
     private suspend fun handleIncomingText(session: DefaultClientWebSocketSession, text: String) {
+        if (!isRunning.get()) return
         try {
             val frame = RuBeaconJson.default.decodeFromString<WebSocketFrame>(text)
             frame.validate()

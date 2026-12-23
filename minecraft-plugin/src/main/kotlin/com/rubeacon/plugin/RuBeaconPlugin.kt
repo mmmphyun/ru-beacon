@@ -18,6 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -84,6 +85,7 @@ open class RuBeaconPlugin : JavaPlugin() {
     @Volatile
     private var savedWallStateVersion = 0L
     internal lateinit var wallStateStore: WallStateStore
+    internal var glowFrameVerifier: (World, Int, Int, Int, Int) -> Boolean = ::hasGlowItemFrameAt
 
     // 테스트 검증 및 최근 이벤트 디버깅용 아웃바운드 프레임 큐 (최대 50개 유지, 메모리 누수 방지)
     private val outboundQueue = ConcurrentLinkedQueue<WebSocketFrame>()
@@ -126,10 +128,16 @@ open class RuBeaconPlugin : JavaPlugin() {
 
     override fun onDisable() {
         logger.info("[RuBeacon] 플러그인 비활성화 중...")
-        if (wallStateVersion > savedWallStateVersion && ::wallStateStore.isInitialized) {
-            val targetVer = wallStateVersion
-            wallStateStore.save(snapshotWallEntries())
-            savedWallStateVersion = targetVer
+        if (::wallStateStore.isInitialized) {
+            runBlocking {
+                wallSaveMutex.withLock {
+                    if (wallStateVersion > savedWallStateVersion) {
+                        val targetVer = wallStateVersion
+                        wallStateStore.save(snapshotWallEntries())
+                        savedWallStateVersion = targetVer
+                    }
+                }
+            }
         }
         webSocketClient?.close()
         pluginScope.cancel()
@@ -182,7 +190,7 @@ open class RuBeaconPlugin : JavaPlugin() {
         )
         if (safeMessage.isBlank()) return
 
-        val component = if (safeMessage.startsWith("[Discord]")) {
+        val component = if (safeMessage.startsWith("[Discord] $safeAuthor:")) {
             Component.text(safeMessage, NamedTextColor.AQUA)
         } else {
             Component.text("[Discord] ", NamedTextColor.BLUE)
@@ -210,11 +218,8 @@ open class RuBeaconPlugin : JavaPlugin() {
             outboundQueue.poll()
         }
         outboundQueue.add(frame)
-        webSocketClient?.let { client ->
-            pluginScope.launch {
-                client.sendFrame(frame)
-            }
-        }
+        if (!ruConfig.enabled) return
+        webSocketClient?.trySendFrame(frame)
     }
 
     /**
@@ -357,15 +362,23 @@ open class RuBeaconPlugin : JavaPlugin() {
     }
 
     private fun handleReload(sender: org.bukkit.command.CommandSender) {
+        var newClient: RuBeaconWebSocketClient? = null
         try {
             reloadConfig()
             val newConfig = loadConfiguration()
+            val newGuard = LocalCommandGuard(
+                allowlist = newConfig.commandAllowlist,
+                extraBlocklist = newConfig.commandExtraBlocklist
+            )
+            newClient = createWebSocketClient(newConfig).apply { start() }
             val previousClient = webSocketClient
-            applyConfig(newConfig)
-            webSocketClient = createWebSocketClient(newConfig).apply { start() }
+            ruConfig = newConfig
+            commandGuard = newGuard
+            webSocketClient = newClient
             previousClient?.close()
             sender.sendMessage("§b[RuBeacon] §a설정이 다시 로드되었으며 보안 가드와 WSS 연결이 갱신되었습니다.")
         } catch (e: Exception) {
+            runCatching { newClient?.close() }
             logger.severe("[RuBeacon] 설정 리로드 실패: ${e.message}")
             sender.sendMessage("§c[RuBeacon] 설정 리로드에 실패했습니다. 기존 설정을 유지합니다.")
         }
@@ -395,7 +408,8 @@ open class RuBeaconPlugin : JavaPlugin() {
         if (verifyCooldowns.size >= MAX_VERIFY_COOLDOWN_ENTRIES) {
             verifyCooldowns.entries.removeIf { now - it.value >= VERIFY_COOLDOWN_MS }
             if (verifyCooldowns.size >= MAX_VERIFY_COOLDOWN_ENTRIES) {
-                verifyCooldowns.clear()
+                player.sendMessage("§c[RuBeacon] 인증 요청이 혼잡합니다. 잠시 후 다시 시도하십시오.")
+                return
             }
         }
         verifyCooldowns[player.uniqueId] = now
@@ -545,7 +559,7 @@ open class RuBeaconPlugin : JavaPlugin() {
                 val chunkX = tile.x shr 4
                 val chunkZ = tile.z shr 4
                 if (world != null && world.isChunkLoaded(chunkX, chunkZ)) {
-                    if (!hasGlowItemFrameAt(world, tile.x, tile.y, tile.z, tile.mapId)) {
+                    if (!glowFrameVerifier(world, tile.x, tile.y, tile.z, tile.mapId)) {
                         pruned = true
                         continue
                     }
@@ -587,7 +601,7 @@ open class RuBeaconPlugin : JavaPlugin() {
         val pendingTiles = pendingChunkVerifications.remove(key) ?: return
         val orphanedMapIds = mutableSetOf<Int>()
         for (tile in pendingTiles) {
-            if (!hasGlowItemFrameAt(chunk.world, tile.x, tile.y, tile.z, tile.mapId)) {
+            if (!glowFrameVerifier(chunk.world, tile.x, tile.y, tile.z, tile.mapId)) {
                 orphanedMapIds.add(tile.mapId)
             }
         }

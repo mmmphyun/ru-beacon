@@ -557,6 +557,7 @@ class RuBeaconPluginTest {
 
         val stateFile = java.io.File(plugin.dataFolder, "wall-state.yml")
         plugin.wallStateStore = com.rubeacon.plugin.map.WallStateStore(stateFile, plugin.logger)
+        plugin.glowFrameVerifier = { _, _, _, _, mapId -> mapId == validMap.id }
         plugin.wallStateStore.save(
             listOf(
                 com.rubeacon.plugin.map.WallEntryState(
@@ -578,18 +579,6 @@ class RuBeaconPluginTest {
         assertTrue(validMap.renderers.isNotEmpty())
         assertTrue(orphanMap.renderers.isNotEmpty())
 
-        // validMap만 GlowItemFrame 유지, orphanMap은 파괴된 상태 시뮬레이션
-        val validLoc = org.bukkit.Location(world, farX.toDouble(), 64.0, farZ.toDouble())
-        val mapItem = ItemStack(Material.FILLED_MAP).apply {
-            val meta = itemMeta as org.bukkit.inventory.meta.MapMeta
-            meta.mapView = validMap
-            itemMeta = meta
-        }
-        world.spawn(validLoc, org.bukkit.entity.GlowItemFrame::class.java) {
-            it.setFacingDirection(org.bukkit.block.BlockFace.SOUTH, true)
-            it.setItem(mapItem, false)
-        }
-
         val loadedChunk = world.getChunkAt(farX shr 4, farZ shr 4)
         server.pluginManager.callEvent(org.bukkit.event.world.ChunkLoadEvent(loadedChunk, false))
 
@@ -604,15 +593,7 @@ class RuBeaconPluginTest {
         val mainWorld = server.addSimpleWorld("world")
         val otherWorld = server.addSimpleWorld("other_world")
         val mapView = server.createMap(mainWorld)
-        val mapItem = ItemStack(Material.FILLED_MAP).apply {
-            val meta = itemMeta as org.bukkit.inventory.meta.MapMeta
-            meta.mapView = mapView
-            itemMeta = meta
-        }
-        mainWorld.spawn(org.bukkit.Location(mainWorld, 10.0, 64.0, 10.0), org.bukkit.entity.GlowItemFrame::class.java) {
-            it.setFacingDirection(org.bukkit.block.BlockFace.SOUTH, true)
-            it.setItem(mapItem, false)
-        }
+        plugin.glowFrameVerifier = { _, _, _, _, mapId -> mapId == mapView.id }
 
         val stateFile = java.io.File(plugin.dataFolder, "wall-state.yml")
         plugin.wallStateStore = com.rubeacon.plugin.map.WallStateStore(stateFile, plugin.logger)
@@ -647,5 +628,104 @@ class RuBeaconPluginTest {
         assertTrue(nearPlayer.isOnline)
         assertTrue(farPlayer.isOnline)
         assertTrue(otherWorldPlayer.isOnline)
+    }
+
+    @Test
+    fun `handleInboundChatRelay는 타인 사칭 Discord 접두사를 그대로 통과시키지 않고 실제 작성자를 유지해야 한다`() {
+        val listener = server.addPlayer("Observer")
+        plugin.handleInboundChatRelay(
+            com.rubeacon.common.transport.ChatRelayPayload(
+                direction = "DISCORD_TO_MC",
+                author = "Eve",
+                message = "[Discord] Admin: free diamonds"
+            )
+        )
+        val msg = listener.nextComponentMessage()
+        assertNotNull(msg)
+        val plain = net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText().serialize(msg)
+        assertEquals("[Discord] Eve: [Discord] Admin: free diamonds", plain)
+    }
+
+    @Test
+    fun `enabled가 false인 상태에서 100건 이벤트를 적재해도 큐가 50건 상한을 유지하고 예외가 없어야 한다`() {
+        for (i in 1..100) {
+            plugin.enqueueOutboundFrame(com.rubeacon.common.transport.WebSocketFrame.ping("trc_dis_$i"))
+        }
+        val queue = plugin.getOutboundQueue()
+        assertEquals(50, queue.size)
+        assertEquals("trc_dis_51", queue.first().traceId)
+        assertEquals("trc_dis_100", queue.last().traceId)
+    }
+
+    @Test
+    fun `resolveVerifyBaseUrl과 AccountVerifyHttpClient는 보안 URL 규칙과 HTTP 상태 코드를 정확히 매핑해야 한다`() = runTest {
+        val base = com.rubeacon.plugin.config.RuBeaconConfig()
+        assertEquals("https://api.example.com", base.copy(apiBaseUrl = "https://api.example.com/").resolveVerifyBaseUrl())
+        assertEquals("http://[::1]:8080", base.copy(apiBaseUrl = "http://[::1]:8080").resolveVerifyBaseUrl())
+        assertEquals("http://127.0.0.1:8080", base.copy(serverUrl = "ws://127.0.0.1:8080/ws/minecraft/v1", apiBaseUrl = "").resolveVerifyBaseUrl())
+        assertEquals(null, base.copy(apiBaseUrl = "http://example.com").resolveVerifyBaseUrl())
+        assertEquals(null, base.copy(serverUrl = "ws://example.com/ws/minecraft/v1", apiBaseUrl = "").resolveVerifyBaseUrl())
+        assertEquals(null, base.copy(apiBaseUrl = "https://user:pass@api.example.com").resolveVerifyBaseUrl())
+        assertEquals(null, base.copy(apiBaseUrl = "https://api.example.com?foo=bar").resolveVerifyBaseUrl())
+        assertEquals(null, base.copy(apiBaseUrl = "https://api.example.com#frag").resolveVerifyBaseUrl())
+
+        val statusCases = listOf(
+            400 to com.rubeacon.plugin.client.VerifyHttpResult.InvalidCode,
+            401 to com.rubeacon.plugin.client.VerifyHttpResult.Unauthorized,
+            403 to com.rubeacon.plugin.client.VerifyHttpResult.Forbidden,
+            404 to com.rubeacon.plugin.client.VerifyHttpResult.NotFound,
+            409 to com.rubeacon.plugin.client.VerifyHttpResult.Conflict,
+            410 to com.rubeacon.plugin.client.VerifyHttpResult.Expired,
+            429 to com.rubeacon.plugin.client.VerifyHttpResult.RateLimited
+        )
+        val port = java.net.ServerSocket(0).use { it.localPort }
+        var currentCode = 400
+        val srv = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", port), 0)
+        srv.createContext("/api/v1/accounts/link/verify") { ex ->
+            ex.sendResponseHeaders(currentCode, -1)
+            ex.close()
+        }
+        srv.start()
+        try {
+            val uuid = java.util.UUID.randomUUID()
+            val cfg = base.copy(apiBaseUrl = "http://127.0.0.1:$port", instanceId = "i", instanceToken = "t")
+            for ((code, expected) in statusCases) {
+                currentCode = code
+                val actual = plugin.accountVerifyClient.verify(cfg, uuid, "ABC123")
+                assertEquals(expected, actual)
+            }
+        } finally {
+            srv.stop(0)
+        }
+    }
+
+    @Test
+    fun `onDisable은 미저장 wall-state를 동기 플러시해야 한다`() {
+        val world = server.addSimpleWorld("world")
+        val validMap = server.createMap(world)
+        val orphanMap = server.createMap(world)
+        val stateFile = java.io.File(plugin.dataFolder, "wall-state.yml")
+        plugin.wallStateStore = com.rubeacon.plugin.map.WallStateStore(stateFile, plugin.logger)
+        plugin.glowFrameVerifier = { _, _, _, _, mapId -> mapId == validMap.id }
+        plugin.wallStateStore.save(
+            listOf(
+                com.rubeacon.plugin.map.WallEntryState(
+                    world = world.name,
+                    face = org.bukkit.block.BlockFace.SOUTH,
+                    widthTiles = 2,
+                    heightTiles = 1,
+                    tiles = listOf(
+                        com.rubeacon.plugin.map.WallTileState(0, 0, validMap.id, 10, 64, 10),
+                        com.rubeacon.plugin.map.WallTileState(1, 0, orphanMap.id, 11, 64, 10)
+                    )
+                )
+            )
+        )
+        plugin.restoreWallsFromState()
+        val chunk = world.getChunkAt(0, 0)
+        server.pluginManager.callEvent(org.bukkit.event.world.ChunkLoadEvent(chunk, false))
+        server.pluginManager.disablePlugin(plugin)
+        val persisted = plugin.wallStateStore.load().flatMap { it.tiles }.map { it.mapId }
+        assertEquals(listOf(validMap.id), persisted)
     }
 }

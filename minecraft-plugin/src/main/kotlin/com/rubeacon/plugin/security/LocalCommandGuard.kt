@@ -91,7 +91,7 @@ class LocalCommandGuard(
     companion object {
         const val MAX_COMMAND_LENGTH = 512
 
-        private val WHITESPACE_REGEX = Regex("\\s+")
+        private val WHITESPACE_REGEX = Regex("[\\s\\p{Z}]+")
 
         val HARD_BLOCKED_COMMANDS = setOf(
             "op",
@@ -107,7 +107,13 @@ class LocalCommandGuard(
             "plugman",
             "save-off",
             "function",
-            "schedule"
+            "schedule",
+            "setblock",
+            "fill",
+            "summon",
+            "data",
+            "tick",
+            "forceload"
         )
 
         val HARD_BLOCKED_PAIRS = setOf(
@@ -131,7 +137,7 @@ class LocalCommandGuard(
 
         private fun stripNamespace(token: String): String {
             val cleaned = stripLeadingSlashesAndSpaces(token).lowercase(Locale.ROOT)
-            return cleaned.substringAfterLast(':')
+            return cleaned.substringAfterLast(':').trimStart('/')
         }
 
         private fun normalizeRule(raw: String): String? {
