@@ -9,6 +9,9 @@ import com.rubeacon.plugin.client.RuBeaconWebSocketClient
 import com.rubeacon.plugin.config.RuBeaconConfig
 import com.rubeacon.plugin.listener.MinecraftEventListener
 import com.rubeacon.plugin.map.DiscordStatusMapRenderer
+import com.rubeacon.plugin.map.WallEntryState
+import com.rubeacon.plugin.map.WallStateStore
+import com.rubeacon.plugin.map.WallTileState
 import com.rubeacon.plugin.security.LocalCommandGuard
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -16,12 +19,20 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.format.NamedTextColor
+import org.bukkit.Chunk
+import org.bukkit.Location
+import org.bukkit.World
+import org.bukkit.map.MapView
 import org.bukkit.plugin.java.JavaPlugin
+import java.io.File
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.coroutines.resume
 
 /**
@@ -51,8 +62,28 @@ open class RuBeaconPlugin : JavaPlugin() {
     internal var accountVerifyClient: AccountVerifyHttpClient = AccountVerifyHttpClient()
     internal val verifyCooldowns = ConcurrentHashMap<UUID, Long>()
 
+    private data class ActiveMapBinding(
+        val mapView: MapView,
+        val worldName: String,
+        val x: Double,
+        val y: Double,
+        val z: Double,
+        val isWall: Boolean
+    )
+
+    private data class ChunkKey(val world: String, val x: Int, val z: Int)
+
     val discordMapRenderer = DiscordStatusMapRenderer()
-    private val activeMapViews = java.util.concurrent.CopyOnWriteArrayList<org.bukkit.map.MapView>()
+    private val activeMapBindings = ConcurrentHashMap<Int, ActiveMapBinding>()
+    private val wallEntries = mutableListOf<WallEntryState>()
+    private val pendingChunkVerifications = ConcurrentHashMap<ChunkKey, CopyOnWriteArrayList<WallTileState>>()
+    private val wallSaveMutex = Mutex()
+
+    @Volatile
+    private var wallStateVersion = 0L
+    @Volatile
+    private var savedWallStateVersion = 0L
+    internal lateinit var wallStateStore: WallStateStore
 
     // 테스트 검증 및 최근 이벤트 디버깅용 아웃바운드 프레임 큐 (최대 50개 유지, 메모리 누수 방지)
     private val outboundQueue = ConcurrentLinkedQueue<WebSocketFrame>()
@@ -61,6 +92,7 @@ open class RuBeaconPlugin : JavaPlugin() {
         private const val MAX_OUTBOUND_HISTORY = 50
         private const val MAX_VERIFY_COOLDOWN_ENTRIES = 10_000
         private const val VERIFY_COOLDOWN_MS = 5_000L
+        private const val WALL_SEND_MAP_RADIUS_SQUARED = 64.0 * 64.0
         private val VERIFY_CODE_REGEX = Regex("^[A-Za-z0-9]{4,16}$")
         private const val PERM_ADMIN = "rubeacon.admin"
         private const val PERM_VERIFY = "rubeacon.verify"
@@ -69,6 +101,7 @@ open class RuBeaconPlugin : JavaPlugin() {
     override fun onEnable() {
         saveDefaultConfig()
         applyConfig(loadConfiguration())
+        wallStateStore = WallStateStore(File(dataFolder, "wall-state.yml"), logger)
 
         logger.info("[RuBeacon] 플러그인 활성화 중 (Tenant: ${ruConfig.tenantId}, Instance: ${ruConfig.instanceId})")
 
@@ -78,21 +111,32 @@ open class RuBeaconPlugin : JavaPlugin() {
         // 2. 이벤트 리스너 등록 (동적 configProvider로 reload 시 중복 등록 없이 즉시 반영)
         val listener = MinecraftEventListener(
             configProvider = { ruConfig },
-            onPlayerQuitCallback = { uuid -> verifyCooldowns.remove(uuid) }
+            onPlayerQuitCallback = { uuid -> verifyCooldowns.remove(uuid) },
+            onChunkLoadCallback = { chunk -> handleChunkLoad(chunk) }
         ) { frame ->
             enqueueOutboundFrame(frame)
         }
         server.pluginManager.registerEvents(listener, this)
+
+        // 3. 저장된 3x2 지도 월 복원 (청크 강제 로드 없이 mapId 즉시 재바인딩)
+        restoreWallsFromState()
 
         logger.info("[RuBeacon] 플러그인 활성화 완료.")
     }
 
     override fun onDisable() {
         logger.info("[RuBeacon] 플러그인 비활성화 중...")
+        if (wallStateVersion > savedWallStateVersion && ::wallStateStore.isInitialized) {
+            val targetVer = wallStateVersion
+            wallStateStore.save(snapshotWallEntries())
+            savedWallStateVersion = targetVer
+        }
         webSocketClient?.close()
         pluginScope.cancel()
         outboundQueue.clear()
         verifyCooldowns.clear()
+        activeMapBindings.clear()
+        pendingChunkVerifications.clear()
         logger.info("[RuBeacon] 플러그인이 정상적으로 종료되었습니다.")
     }
 
@@ -113,11 +157,9 @@ open class RuBeaconPlugin : JavaPlugin() {
             discordDeliveredHandler = { payload ->
                 logger.info("[RuBeacon] DISCORD_DELIVERED 수신: player=${payload.playerName}, event=${payload.eventType}, rtt=${payload.rttMs}ms, msgId=${payload.messageId}")
                 discordMapRenderer.update(payload)
-                if (isEnabled && activeMapViews.isNotEmpty()) {
+                if (isEnabled && activeMapBindings.isNotEmpty()) {
                     server.scheduler.runTask(this, Runnable {
-                        activeMapViews.forEach { mapView ->
-                            server.onlinePlayers.forEach { it.sendMap(mapView) }
-                        }
+                        broadcastMapUpdatesToNearbyPlayers()
                     })
                 }
             },
@@ -278,7 +320,14 @@ open class RuBeaconPlugin : JavaPlugin() {
                     val mapView = server.createMap(player.world)
                     mapView.renderers.forEach { mapView.removeRenderer(it) }
                     mapView.addRenderer(discordMapRenderer)
-                    activeMapViews.add(mapView)
+                    activeMapBindings[mapView.id] = ActiveMapBinding(
+                        mapView = mapView,
+                        worldName = player.world.name,
+                        x = player.location.x,
+                        y = player.location.y,
+                        z = player.location.z,
+                        isWall = false
+                    )
                     meta.mapView = mapView
                     mapItem.itemMeta = meta
                 }
@@ -402,6 +451,7 @@ open class RuBeaconPlugin : JavaPlugin() {
             }
         }
 
+        val newTiles = mutableListOf<WallTileState>()
         for (col in 0 until widthTiles) {
             for (row in 0 until heightTiles) {
                 val wallBlock = anchorBlock.getRelative(col * rightX, row, col * rightZ)
@@ -413,7 +463,14 @@ open class RuBeaconPlugin : JavaPlugin() {
                 val mapView = server.createMap(player.world)
                 mapView.renderers.forEach { mapView.removeRenderer(it) }
                 mapView.addRenderer(discordMapRenderer.createTileRenderer(col, row, widthTiles, heightTiles))
-                activeMapViews.add(mapView)
+                activeMapBindings[mapView.id] = ActiveMapBinding(
+                    mapView = mapView,
+                    worldName = frontBlock.world.name,
+                    x = frontBlock.x + 0.5,
+                    y = frontBlock.y + 0.5,
+                    z = frontBlock.z + 0.5,
+                    isWall = true
+                )
 
                 val mapItem = org.bukkit.inventory.ItemStack(org.bukkit.Material.FILLED_MAP).apply {
                     val meta = itemMeta as? org.bukkit.inventory.meta.MapMeta
@@ -430,10 +487,156 @@ open class RuBeaconPlugin : JavaPlugin() {
                 if (frame.facing != face) {
                     frame.setFacingDirection(face, true)
                 }
+                newTiles.add(WallTileState(col, row, mapView.id, frontBlock.x, frontBlock.y, frontBlock.z))
                 player.sendMap(mapView)
             }
         }
+        val replacedFull = newTiles.map { "${player.world.name}:${it.x}:${it.y}:${it.z}" }.toSet()
+        synchronized(wallEntries) {
+            wallEntries.replaceAll { entry ->
+                entry.copy(tiles = entry.tiles.filterNot { "${entry.world}:${it.x}:${it.y}:${it.z}" in replacedFull })
+            }
+            wallEntries.removeAll { it.tiles.isEmpty() }
+            wallEntries.add(WallEntryState(player.world.name, face, widthTiles, heightTiles, newTiles))
+            wallStateVersion++
+        }
+        scheduleWallStateSave()
         player.sendMessage("§b[RuBeacon] §a${widthTiles}x$heightTiles 디스코드 라이브 월이 설치되었습니다.")
+    }
+
+    internal fun broadcastMapUpdatesToNearbyPlayers(
+        sender: (org.bukkit.entity.Player, MapView) -> Unit = { p, m -> p.sendMap(m) }
+    ) {
+        val players = server.onlinePlayers
+        if (players.isEmpty()) return
+        for (binding in activeMapBindings.values) {
+            for (player in players) {
+                if (player.world.name != binding.worldName) continue
+                if (binding.isWall) {
+                    val loc = player.location
+                    val dx = loc.x - binding.x
+                    val dy = loc.y - binding.y
+                    val dz = loc.z - binding.z
+                    if (dx * dx + dy * dy + dz * dz > WALL_SEND_MAP_RADIUS_SQUARED) continue
+                }
+                sender(player, binding.mapView)
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    internal fun restoreWallsFromState() {
+        val loaded = wallStateStore.load()
+        if (loaded.isEmpty()) return
+
+        var pruned = false
+        val restoredEntries = mutableListOf<WallEntryState>()
+        pendingChunkVerifications.clear()
+
+        for (entry in loaded) {
+            val world = server.getWorld(entry.world)
+            val keptTiles = mutableListOf<WallTileState>()
+            for (tile in entry.tiles) {
+                val mapView = server.getMap(tile.mapId)
+                if (mapView == null) {
+                    pruned = true
+                    continue
+                }
+                val chunkX = tile.x shr 4
+                val chunkZ = tile.z shr 4
+                if (world != null && world.isChunkLoaded(chunkX, chunkZ)) {
+                    if (!hasGlowItemFrameAt(world, tile.x, tile.y, tile.z, tile.mapId)) {
+                        pruned = true
+                        continue
+                    }
+                } else {
+                    val key = ChunkKey(entry.world, chunkX, chunkZ)
+                    pendingChunkVerifications.computeIfAbsent(key) { CopyOnWriteArrayList() }.add(tile)
+                }
+
+                mapView.renderers.forEach { mapView.removeRenderer(it) }
+                mapView.addRenderer(discordMapRenderer.createTileRenderer(tile.col, tile.row, entry.widthTiles, entry.heightTiles))
+                activeMapBindings[mapView.id] = ActiveMapBinding(
+                    mapView = mapView,
+                    worldName = entry.world,
+                    x = tile.x + 0.5,
+                    y = tile.y + 0.5,
+                    z = tile.z + 0.5,
+                    isWall = true
+                )
+                keptTiles.add(tile)
+            }
+            if (keptTiles.isNotEmpty()) {
+                restoredEntries.add(entry.copy(tiles = keptTiles))
+            }
+        }
+
+        synchronized(wallEntries) {
+            wallEntries.clear()
+            wallEntries.addAll(restoredEntries)
+        }
+        if (pruned) {
+            synchronized(wallEntries) { wallStateVersion++ }
+            scheduleWallStateSave()
+        }
+        logger.info("[RuBeacon] wall-state.yml 복원 완료: walls=${restoredEntries.size}, deferredChunks=${pendingChunkVerifications.size}")
+    }
+
+    internal fun handleChunkLoad(chunk: Chunk) {
+        val key = ChunkKey(chunk.world.name, chunk.x, chunk.z)
+        val pendingTiles = pendingChunkVerifications.remove(key) ?: return
+        val orphanedMapIds = mutableSetOf<Int>()
+        for (tile in pendingTiles) {
+            if (!hasGlowItemFrameAt(chunk.world, tile.x, tile.y, tile.z, tile.mapId)) {
+                orphanedMapIds.add(tile.mapId)
+            }
+        }
+        if (orphanedMapIds.isEmpty()) return
+
+        orphanedMapIds.forEach { activeMapBindings.remove(it) }
+        synchronized(wallEntries) {
+            wallEntries.replaceAll { entry ->
+                if (entry.world == chunk.world.name) {
+                    entry.copy(tiles = entry.tiles.filterNot { it.mapId in orphanedMapIds })
+                } else {
+                    entry
+                }
+            }
+            wallEntries.removeAll { it.tiles.isEmpty() }
+            wallStateVersion++
+        }
+        scheduleWallStateSave()
+        logger.info("[RuBeacon] 파괴된 액자 고아 타일 정리 완료: world=${chunk.world.name}, pruned=${orphanedMapIds.size}")
+    }
+
+    private fun hasGlowItemFrameAt(world: World, x: Int, y: Int, z: Int, mapId: Int): Boolean {
+        val center = Location(world, x + 0.5, y + 0.5, z + 0.5)
+        return world.getNearbyEntities(center, 0.75, 0.75, 0.75)
+            .filterIsInstance<org.bukkit.entity.GlowItemFrame>()
+            .any { frame ->
+                val meta = frame.item.itemMeta as? org.bukkit.inventory.meta.MapMeta
+                meta?.mapView?.id == mapId
+            }
+    }
+
+    private fun snapshotWallEntries(): List<WallEntryState> = synchronized(wallEntries) { wallEntries.toList() }
+
+    internal fun getWallEntriesSnapshot(): List<WallEntryState> = snapshotWallEntries()
+
+    internal fun hasActiveMapBinding(mapId: Int): Boolean = activeMapBindings.containsKey(mapId)
+
+    private fun scheduleWallStateSave() {
+        val (snapshot, targetVersion) = synchronized(wallEntries) {
+            wallEntries.toList() to wallStateVersion
+        }
+        pluginScope.launch(Dispatchers.IO) {
+            wallSaveMutex.withLock {
+                if (targetVersion > savedWallStateVersion) {
+                    wallStateStore.save(snapshot)
+                    savedWallStateVersion = targetVersion
+                }
+            }
+        }
     }
 
     private fun loadConfiguration(): RuBeaconConfig {

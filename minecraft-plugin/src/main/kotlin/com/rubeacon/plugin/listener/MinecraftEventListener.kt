@@ -11,6 +11,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonObject
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
+import org.bukkit.Chunk
 import org.bukkit.event.EventHandler
 import org.bukkit.event.EventPriority
 import org.bukkit.event.Listener
@@ -21,6 +22,7 @@ import org.bukkit.event.player.PlayerAdvancementDoneEvent
 import org.bukkit.event.player.PlayerJoinEvent
 import org.bukkit.event.player.PlayerLevelChangeEvent
 import org.bukkit.event.player.PlayerQuitEvent
+import org.bukkit.event.world.ChunkLoadEvent
 import java.time.Instant
 import java.util.UUID
 
@@ -114,13 +116,14 @@ data class PlayerDeathPayload(
 class MinecraftEventListener(
     private val configProvider: () -> RuBeaconConfig,
     private val onPlayerQuitCallback: ((UUID) -> Unit)? = null,
+    private val onChunkLoadCallback: ((Chunk) -> Unit)? = null,
     private val onEventGenerated: (WebSocketFrame) -> Unit
 ) : Listener {
 
     constructor(
         config: RuBeaconConfig,
         onEventGenerated: (WebSocketFrame) -> Unit
-    ) : this({ config }, null, onEventGenerated)
+    ) : this({ config }, null, null, onEventGenerated)
 
     companion object {
         private val LEGACY_COLOR_REGEX = Regex("§[0-9A-Fa-fK-Ok-oRrXx]")
@@ -290,6 +293,11 @@ class MinecraftEventListener(
             instanceId = config.instanceId
         )
         onEventGenerated(WebSocketFrame.chatRelay(payload = payload, traceId = "chat_${UUID.randomUUID()}"))
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    fun onChunkLoad(event: ChunkLoadEvent) {
+        onChunkLoadCallback?.invoke(event.chunk)
     }
 
     private inline fun <reified T> buildEventFrame(

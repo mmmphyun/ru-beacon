@@ -18,6 +18,7 @@ class LocalCommandGuard(
     allowlist: List<String> = emptyList(),
     extraBlocklist: List<String> = emptyList()
 ) {
+    private val strictAllowlistMode: Boolean = allowlist.isNotEmpty()
     private val normalizedAllowlist: List<String> = allowlist.mapNotNull(::normalizeRule).distinct()
     private val normalizedExtraBlocklist: List<String> = extraBlocklist.mapNotNull(::normalizeRule).distinct()
 
@@ -43,6 +44,9 @@ class LocalCommandGuard(
         val normalizedCommand = tokens.joinToString(" ")
         val lowerTokens = tokens.map { it.lowercase(Locale.ROOT) }
         val baseCmd = stripNamespace(lowerTokens[0])
+        if (baseCmd.isBlank()) {
+            return CommandGuardDecision(false, normalizedCommand, "Command name is blank")
+        }
         val secondToken = lowerTokens.getOrNull(1)?.let(::stripNamespace)
         val firstPair = secondToken?.let { "$baseCmd $it" }
 
@@ -71,8 +75,8 @@ class LocalCommandGuard(
             return CommandGuardDecision(false, normalizedCommand, "Blocked by command-extra-blocklist: $baseCmd")
         }
 
-        // 4. Strict Allowlist 검사 (1개 이상 설정 시에만 활성화)
-        if (normalizedAllowlist.isNotEmpty() && !matchesRule(baseCmd, firstPair, normalizedAllowlist)) {
+        // 4. Strict Allowlist 검사 (1개 이상 설정 시 실패 폐쇄)
+        if (strictAllowlistMode && !matchesRule(baseCmd, firstPair, normalizedAllowlist)) {
             return CommandGuardDecision(false, normalizedCommand, "Not permitted by command-allowlist: $baseCmd")
         }
 

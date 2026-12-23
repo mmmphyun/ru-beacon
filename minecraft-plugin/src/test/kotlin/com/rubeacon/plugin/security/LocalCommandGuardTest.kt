@@ -92,4 +92,17 @@ class LocalCommandGuardTest {
         assertFalse(guard.evaluate("whitelist remove Steve").allowed)
         assertTrue(guard.evaluate("whitelist add Steve").allowed)
     }
+
+    @Test
+    fun `네임스페이스만 있는 빈 명령을 차단한다`() {
+        val guard = LocalCommandGuard()
+        assertFalse(guard.evaluate("minecraft:").allowed)
+        assertFalse(guard.evaluate(":").allowed)
+    }
+
+    @Test
+    fun `비정상 항목만 있는 비어있지 않은 allowlist는 Strict 모드로 실패 폐쇄한다`() {
+        val guard = LocalCommandGuard(allowlist = listOf("   ", "///"))
+        assertFalse(guard.evaluate("say hello").allowed)
+    }
 }

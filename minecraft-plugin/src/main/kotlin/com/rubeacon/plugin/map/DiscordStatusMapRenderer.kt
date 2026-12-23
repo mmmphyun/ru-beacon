@@ -17,8 +17,8 @@ import java.util.concurrent.atomic.AtomicReference
 /**
  * 128x128 픽셀 마인크래프트 지도에 디스코드 실시간 전송 확인(ACK) 카드를 드로잉하는 렌더러.
  *
- * Graphics2D를 사용하여 다크 테마 디스코드 임베드 카드 UI를 그리고 Bukkit MapCanvas로 변환함.
- * 디스코드 실제 전송 성공 ACK가 도착했을 때만 캔버스를 갱신하여 인과적 일관성을 보장함.
+ * Rich Embed 좌측 색상 바·제목·필드·메시지 ID·실측 RTT를 1:1 스타일로 투영하고
+ * 타일 크기별 독립 캐시로 다중 월 크기 혼재 시 캐시 스래싱을 방지함.
  */
 class DiscordStatusMapRenderer : MapRenderer(false) {
 
@@ -26,8 +26,7 @@ class DiscordStatusMapRenderer : MapRenderer(false) {
     private val feedHistory = ArrayDeque<DiscordDeliveredPayload>(MAX_FEED_HISTORY)
     private val version = AtomicLong(1L)
     private val cachedImage = AtomicReference<BufferedImage?>(null)
-    private val cachedWallKey = AtomicReference<String?>(null)
-    private val cachedWallImage = AtomicReference<BufferedImage?>(null)
+    private val cachedWallImages = ConcurrentHashMap<String, BufferedImage>()
     // 단일 렌더러를 여러 MapView(/rubeacon map 재발급)가 공유하므로 map.id별 렌더링 버전을 추적함
     private val renderedVersions = ConcurrentHashMap<Int, Long>()
 
@@ -39,7 +38,7 @@ class DiscordStatusMapRenderer : MapRenderer(false) {
         }
         feedHistory.addLast(payload)
         cachedImage.set(null)
-        cachedWallImage.set(null)
+        cachedWallImages.clear()
         version.incrementAndGet()
     }
 
@@ -81,13 +80,14 @@ class DiscordStatusMapRenderer : MapRenderer(false) {
     }
 
     @Synchronized
-    private fun getOrRenderWallImage(widthTiles: Int, heightTiles: Int): BufferedImage {
+    internal fun getOrRenderWallImage(widthTiles: Int, heightTiles: Int): BufferedImage {
         val key = "${widthTiles}x$heightTiles"
-        val existing = cachedWallImage.get()
-        if (existing != null && cachedWallKey.get() == key) return existing
+        cachedWallImages[key]?.let { return it }
+        if (cachedWallImages.size >= MAX_WALL_CACHE_SIZES) {
+            cachedWallImages.clear()
+        }
         val rendered = renderWallImage(widthTiles, heightTiles)
-        cachedWallKey.set(key)
-        cachedWallImage.set(rendered)
+        cachedWallImages[key] = rendered
         return rendered
     }
 
@@ -141,13 +141,13 @@ class DiscordStatusMapRenderer : MapRenderer(false) {
             g2d.font = Font("SansSerif", Font.BOLD, 11)
             g2d.drawString(channelTitle.take(26), sidebarWidth + 10, 17)
 
-            g2d.color = Color(0x58, 0x65, 0xF2)
+            g2d.color = DEFAULT_BLURPLE
             g2d.fillRoundRect(width - 68, 5, 60, 16, 6, 6)
             g2d.color = Color.WHITE
             g2d.font = Font("SansSerif", Font.BOLD, 8)
             g2d.drawString("LIVE SYNC", width - 60, 16)
 
-            // 3. 메시지 타임라인 본문
+            // 3. 메시지 타임라인 본문 (Rich Embed 1:1 스타일 동기화)
             val contentX = sidebarWidth + 10
             val contentW = width - sidebarWidth - 20
             if (history.isEmpty()) {
@@ -158,32 +158,43 @@ class DiscordStatusMapRenderer : MapRenderer(false) {
                 g2d.drawString("인게임에서 블록을 파괴하거나 몬스터를 처치하면", contentX, 94)
                 g2d.drawString("실제 Discord ACK 응답과 RTT가 여기에 표시됩니다.", contentX, 110)
             } else {
-                val cardH = 40
-                val gap = 6
+                val cardH = 48
+                val gap = 5
                 val maxRows = ((height - 36) / (cardH + gap)).coerceAtLeast(1)
                 history.take(maxRows).forEachIndexed { idx, item ->
-                    val y = 34 + idx * (cardH + gap)
+                    val y = 32 + idx * (cardH + gap)
                     g2d.color = Color(0x2B, 0x2D, 0x31)
                     g2d.fillRoundRect(contentX, y, contentW, cardH, 6, 6)
-                    g2d.color = Color(0x58, 0x65, 0xF2)
+                    // Embed 좌측 색상 바 동기화
+                    g2d.color = resolveEmbedColor(item.embedColor)
                     g2d.fillRect(contentX, y, 4, cardH)
 
+                    val cleanType = item.eventType.removePrefix("minecraft.")
+                    val title = item.embedTitle?.takeIf { it.isNotBlank() } ?: "${item.playerName} • $cleanType"
                     g2d.color = Color.WHITE
                     g2d.font = Font("SansSerif", Font.BOLD, 10)
-                    val cleanType = item.eventType.removePrefix("minecraft.")
-                    g2d.drawString("${item.playerName}  •  $cleanType", contentX + 10, y + 14)
+                    g2d.drawString(title.take(30), contentX + 10, y + 13)
 
                     g2d.color = Color(0x23, 0xA5, 0x5A)
                     g2d.font = Font("SansSerif", Font.BOLD, 9)
-                    g2d.drawString("✓ ${item.rttMs}ms", contentX + contentW - 56, y + 14)
+                    g2d.drawString("✓ ${item.rttMs}ms", contentX + contentW - 56, y + 13)
 
                     g2d.color = Color(0xDB, 0xDE, 0xE1)
-                    g2d.font = Font("SansSerif", Font.PLAIN, 9)
-                    g2d.drawString(item.summary.take(36), contentX + 10, y + 27)
+                    g2d.font = Font("SansSerif", Font.PLAIN, 8)
+                    g2d.drawString(item.summary.take(38), contentX + 10, y + 24)
+
+                    if (item.embedFields.isNotEmpty()) {
+                        val fieldLine = item.embedFields.take(3)
+                            .joinToString(" | ") { "${it.name}: ${it.value}" }
+                            .take(44)
+                        g2d.color = Color(0xB5, 0xBA, 0xC1)
+                        g2d.font = Font("SansSerif", Font.PLAIN, 7)
+                        g2d.drawString(fieldLine, contentX + 10, y + 34)
+                    }
 
                     g2d.color = Color(0x94, 0x9B, 0xA4)
                     g2d.font = Font("SansSerif", Font.PLAIN, 7)
-                    g2d.drawString("msg_${item.messageId.takeLast(10)}", contentX + 10, y + 36)
+                    g2d.drawString("msg_${item.messageId.takeLast(10)}", contentX + 10, y + 44)
                 }
             }
         } finally {
@@ -192,13 +203,8 @@ class DiscordStatusMapRenderer : MapRenderer(false) {
         return image
     }
 
-    companion object {
-        private const val MAX_FEED_HISTORY = 6
-    }
-
     /**
      * 128x128 BufferedImage에 디스코드 카드 그래픽을 렌더링함.
-     * 단위 테스트에서 MapCanvas 없이도 독립적으로 그래픽 무결성을 검증할 수 있도록 분리됨.
      */
     fun renderCardImage(payload: DiscordDeliveredPayload?): BufferedImage {
         val image = BufferedImage(128, 128, BufferedImage.TYPE_INT_RGB)
@@ -212,7 +218,7 @@ class DiscordStatusMapRenderer : MapRenderer(false) {
             g2d.fillRect(0, 0, 128, 128)
 
             // 2. 디스코드 Blurple 헤더 바 (#5865F2)
-            g2d.color = Color(0x58, 0x65, 0xF2)
+            g2d.color = DEFAULT_BLURPLE
             g2d.fillRect(0, 0, 128, 18)
 
             // 헤더 텍스트
@@ -230,43 +236,67 @@ class DiscordStatusMapRenderer : MapRenderer(false) {
                 // 채널명
                 g2d.color = Color(0xDB, 0xDE, 0xE1)
                 g2d.font = Font("SansSerif", Font.BOLD, 9)
-                g2d.drawString(payload.channelName.take(18), 8, 32)
+                g2d.drawString(payload.channelName.take(18), 8, 31)
 
                 // 이벤트 카드 컨테이너 (#383A40)
                 g2d.color = Color(0x38, 0x3A, 0x40)
-                g2d.fillRoundRect(6, 38, 116, 56, 6, 6)
+                g2d.fillRoundRect(6, 36, 116, 64, 6, 6)
 
-                // 카드 좌측 액센트 바 (#5865F2)
-                g2d.color = Color(0x58, 0x65, 0xF2)
-                g2d.fillRect(6, 38, 3, 56)
+                // 카드 좌측 액센트 바 (Rich Embed 색상 1:1 동기화)
+                g2d.color = resolveEmbedColor(payload.embedColor)
+                g2d.fillRect(6, 36, 3, 64)
 
-                // 플레이어 및 이벤트 타입
+                // Embed 제목 (미지정 시 플레이어 • 이벤트 타입 폴백)
                 g2d.color = Color.WHITE
                 g2d.font = Font("SansSerif", Font.BOLD, 8)
                 val cleanType = payload.eventType.removePrefix("minecraft.")
-                g2d.drawString("${payload.playerName} • $cleanType", 12, 50)
+                val title = payload.embedTitle?.takeIf { it.isNotBlank() } ?: "${payload.playerName} • $cleanType"
+                g2d.drawString(title.take(19), 12, 48)
 
                 // 요약 문구
                 g2d.color = Color(0xDB, 0xDE, 0xE1)
                 g2d.font = Font("SansSerif", Font.PLAIN, 8)
-                val summaryLine = payload.summary.take(18)
-                g2d.drawString(summaryLine, 12, 64)
+                g2d.drawString(payload.summary.take(19), 12, 61)
+
+                // Embed 인라인 필드 (최대 2개 축약 표시)
+                val rttY = if (payload.embedFields.isNotEmpty()) {
+                    val fieldText = payload.embedFields.take(2)
+                        .joinToString(" · ") { "${it.name}:${it.value}" }
+                        .take(21)
+                    g2d.color = Color(0xB5, 0xBA, 0xC1)
+                    g2d.font = Font("SansSerif", Font.PLAIN, 7)
+                    g2d.drawString(fieldText, 12, 74)
+                    90
+                } else {
+                    82
+                }
 
                 // RTT 지표 뱃지 (#23A55A 녹색)
                 g2d.color = Color(0x23, 0xA5, 0x5A)
                 g2d.font = Font("SansSerif", Font.BOLD, 8)
-                g2d.drawString("✓ RTT: ${payload.rttMs}ms", 12, 80)
+                g2d.drawString("✓ RTT: ${payload.rttMs}ms", 12, rttY)
 
                 // 하단 푸터 (메시지 ID 및 인과 검증 보증)
                 g2d.color = Color(0x94, 0x9B, 0xA4)
                 g2d.font = Font("SansSerif", Font.PLAIN, 7)
-                g2d.drawString("ACK: msg_${payload.messageId.takeLast(8)}", 8, 108)
-                g2d.drawString("100% Causal Match", 8, 120)
+                g2d.drawString("ACK: msg_${payload.messageId.takeLast(8)}", 8, 111)
+                g2d.drawString("100% Causal Match", 8, 122)
             }
         } finally {
             g2d.dispose()
         }
 
         return image
+    }
+
+    companion object {
+        private const val MAX_FEED_HISTORY = 6
+        private const val MAX_WALL_CACHE_SIZES = 16
+        private val DEFAULT_BLURPLE = Color(0x58, 0x65, 0xF2)
+
+        internal fun resolveEmbedColor(embedColor: Int?): Color {
+            val rgb = embedColor?.and(0xFFFFFF) ?: return DEFAULT_BLURPLE
+            return Color(rgb)
+        }
     }
 }

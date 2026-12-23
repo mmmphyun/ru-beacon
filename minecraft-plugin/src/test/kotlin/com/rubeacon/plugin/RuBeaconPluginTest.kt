@@ -546,4 +546,106 @@ class RuBeaconPluginTest {
         val plainUnformatted = net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText().serialize(unformatted)
         assertEquals("[Discord] Bob: hello", plainUnformatted)
     }
+
+    @Test
+    fun `wall-state 복원은 청크 미로드 상태에서 mapId를 바인딩하고 ChunkLoadEvent에서 고아 타일을 정리해야 한다`() {
+        val world = server.addSimpleWorld("world")
+        val validMap = server.createMap(world)
+        val orphanMap = server.createMap(world)
+        val farX = 1600 // chunkX = 100 (미로드 청크)
+        val farZ = 1600 // chunkZ = 100
+
+        val stateFile = java.io.File(plugin.dataFolder, "wall-state.yml")
+        plugin.wallStateStore = com.rubeacon.plugin.map.WallStateStore(stateFile, plugin.logger)
+        plugin.wallStateStore.save(
+            listOf(
+                com.rubeacon.plugin.map.WallEntryState(
+                    world = world.name,
+                    face = org.bukkit.block.BlockFace.SOUTH,
+                    widthTiles = 2,
+                    heightTiles = 1,
+                    tiles = listOf(
+                        com.rubeacon.plugin.map.WallTileState(0, 0, validMap.id, farX, 64, farZ),
+                        com.rubeacon.plugin.map.WallTileState(1, 0, orphanMap.id, farX + 1, 64, farZ)
+                    )
+                )
+            )
+        )
+
+        plugin.restoreWallsFromState()
+        assertTrue(plugin.hasActiveMapBinding(validMap.id))
+        assertTrue(plugin.hasActiveMapBinding(orphanMap.id))
+        assertTrue(validMap.renderers.isNotEmpty())
+        assertTrue(orphanMap.renderers.isNotEmpty())
+
+        // validMap만 GlowItemFrame 유지, orphanMap은 파괴된 상태 시뮬레이션
+        val validLoc = org.bukkit.Location(world, farX.toDouble(), 64.0, farZ.toDouble())
+        val mapItem = ItemStack(Material.FILLED_MAP).apply {
+            val meta = itemMeta as org.bukkit.inventory.meta.MapMeta
+            meta.mapView = validMap
+            itemMeta = meta
+        }
+        world.spawn(validLoc, org.bukkit.entity.GlowItemFrame::class.java) {
+            it.setFacingDirection(org.bukkit.block.BlockFace.SOUTH, true)
+            it.setItem(mapItem, false)
+        }
+
+        val loadedChunk = world.getChunkAt(farX shr 4, farZ shr 4)
+        server.pluginManager.callEvent(org.bukkit.event.world.ChunkLoadEvent(loadedChunk, false))
+
+        assertTrue(plugin.hasActiveMapBinding(validMap.id))
+        kotlin.test.assertFalse(plugin.hasActiveMapBinding(orphanMap.id))
+        val remainingTiles = plugin.getWallEntriesSnapshot().flatMap { it.tiles }
+        assertEquals(listOf(validMap.id), remainingTiles.map { it.mapId })
+    }
+
+    @Test
+    fun `근접 범위 sendMap 최적화는 동일 월드 64블록 이내 플레이어에게만 월 지도를 전송해야 한다`() {
+        val mainWorld = server.addSimpleWorld("world")
+        val otherWorld = server.addSimpleWorld("other_world")
+        val mapView = server.createMap(mainWorld)
+        val mapItem = ItemStack(Material.FILLED_MAP).apply {
+            val meta = itemMeta as org.bukkit.inventory.meta.MapMeta
+            meta.mapView = mapView
+            itemMeta = meta
+        }
+        mainWorld.spawn(org.bukkit.Location(mainWorld, 10.0, 64.0, 10.0), org.bukkit.entity.GlowItemFrame::class.java) {
+            it.setFacingDirection(org.bukkit.block.BlockFace.SOUTH, true)
+            it.setItem(mapItem, false)
+        }
+
+        val stateFile = java.io.File(plugin.dataFolder, "wall-state.yml")
+        plugin.wallStateStore = com.rubeacon.plugin.map.WallStateStore(stateFile, plugin.logger)
+        plugin.wallStateStore.save(
+            listOf(
+                com.rubeacon.plugin.map.WallEntryState(
+                    world = mainWorld.name,
+                    face = org.bukkit.block.BlockFace.SOUTH,
+                    widthTiles = 1,
+                    heightTiles = 1,
+                    tiles = listOf(com.rubeacon.plugin.map.WallTileState(0, 0, mapView.id, 10, 64, 10))
+                )
+            )
+        )
+        plugin.restoreWallsFromState()
+
+        val nearPlayer = server.addPlayer("NearPlayer").apply {
+            teleport(org.bukkit.Location(mainWorld, 20.0, 64.0, 10.0))
+        }
+        val farPlayer = server.addPlayer("FarPlayer").apply {
+            teleport(org.bukkit.Location(mainWorld, 150.0, 64.0, 10.0))
+        }
+        val otherWorldPlayer = server.addPlayer("OtherWorldPlayer").apply {
+            teleport(org.bukkit.Location(otherWorld, 10.0, 64.0, 10.0))
+        }
+
+        val recipients = mutableListOf<String>()
+        plugin.broadcastMapUpdatesToNearbyPlayers { player, _ ->
+            recipients.add(player.name)
+        }
+        assertEquals(listOf("NearPlayer"), recipients)
+        assertTrue(nearPlayer.isOnline)
+        assertTrue(farPlayer.isOnline)
+        assertTrue(otherWorldPlayer.isOnline)
+    }
 }
