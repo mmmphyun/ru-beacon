@@ -48,7 +48,12 @@ deploy/demo-server/map-color-cache.dat
 deploy/demo-server/ops.json
 deploy/demo-server/permissions.yml
 deploy/demo-server/plugins/ViaVersion/
+deploy/demo-server/plugins/ViaBackwards/
 deploy/demo-server/plugins/bStats/
+deploy/demo-server/plugins/RuBeaconPlugin/config.yml
+deploy/demo-server/plugins/RuBeaconPlugin/wall-state.yml
+deploy/demo-server/plugins/*.jar.bak
+deploy/demo-server/.env
 deploy/demo-server/run.bat
 deploy/demo-server/run.sh
 deploy/demo-server/server.properties

@@ -1,0 +1,28 @@
+# Ru-Beacon Paper Plugin Demo Configuration Template
+# 실제 값은 .env 또는 VPS 환경변수로 주입하고 생성된 config.yml은 Git에 커밋하지 않습니다.
+server-url: "${RUBEACON_SERVER_URL}"
+api-base-url: "${RUBEACON_API_BASE_URL}"
+tenant-id: "${RUBEACON_TENANT_ID}"
+network-id: "${RUBEACON_NETWORK_ID}"
+instance-id: "${RUBEACON_INSTANCE_ID}"
+instance-token: "${RUBEACON_INSTANCE_TOKEN}"
+ping-interval-ms: 10000
+reconnect-initial-delay-ms: 1000
+reconnect-max-delay-ms: 10000
+# 공용 체험 서버: 최소 허용 목록(Strict Allowlist) + 추가 차단 목록 기본 적용
+command-allowlist:
+  - "give"
+  - "say"
+  - "title"
+  - "tellraw"
+  - "playsound"
+  - "effect"
+  - "whitelist add"
+command-extra-blocklist:
+  - "gamemode"
+  - "tp"
+  - "teleport"
+  - "kill"
+  - "ban"
+  - "kick"
+enabled: true
