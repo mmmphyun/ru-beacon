@@ -1,5 +1,6 @@
 # Ru-Beacon Paper Plugin Configuration
 server-url: "ws://localhost:8080/ws/minecraft/v1"
+api-base-url: ""
 tenant-id: "tenant_default"
 network-id: "net_default"
 instance-id: "inst_default"
@@ -7,4 +8,8 @@ instance-token: "token_default"
 ping-interval-ms: 30000
 reconnect-initial-delay-ms: 1000
 reconnect-max-delay-ms: 60000
+# 비어 있으면 불변 하드 차단 + extra-blocklist 외 허용.
+# 1개 이상 지정하면 Strict Allowlist 모드로 전환됨(하드 차단 우회 불가).
+command-allowlist: []
+command-extra-blocklist: []
 enabled: false
