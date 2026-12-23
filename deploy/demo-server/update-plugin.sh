@@ -10,7 +10,7 @@ TARGET_JAR="${PLUGIN_DIR}/ru-beacon-plugin.jar"
 TMP_JAR="${TARGET_JAR}.download"
 BACKUP_JAR="${TARGET_JAR}.bak"
 
-if ! [[ "${REPO}" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]]; then
+if ! [[ "${REPO}" =~ ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*/[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$ ]]; then
     echo "[!] 유효하지 않은 GITHUB_REPO 형식입니다: ${REPO}" >&2
     exit 1
 fi
@@ -61,7 +61,7 @@ fi
 # 실제 ZIP 엔트리 CRC/무결성 검사 + plugin.yml 존재 확인
 if command -v unzip >/dev/null 2>&1; then
     unzip -tq "${TMP_JAR}" >/dev/null
-    unzip -l "${TMP_JAR}" | grep -qE '[[:space:]]plugin\.yml$'
+    unzip -Z1 "${TMP_JAR}" | grep -E '^plugin\.yml$' >/dev/null
 elif command -v python3 >/dev/null 2>&1; then
     python3 - "${TMP_JAR}" << 'PY'
 import sys, zipfile

@@ -42,6 +42,10 @@ load_env_safely() {
         local val="${line#*=}"
         case "${key}" in
             RUBEACON_SERVER_URL|RUBEACON_API_BASE_URL|RUBEACON_TENANT_ID|RUBEACON_NETWORK_ID|RUBEACON_INSTANCE_ID|RUBEACON_INSTANCE_TOKEN|PAPER_VERSION|DEMO_JVM_MIN_MEM|DEMO_JVM_MAX_MEM|DEMO_SERVER_PORT|RELEASE_TAG)
+                # Docker Compose v2 env_file 규칙과 동일하게 양끝 동일 따옴표만 제거
+                if [[ "${val}" =~ ^\".*\"$ ]] || [[ "${val}" =~ ^\'.*\'$ ]]; then
+                    val="${val:1:${#val}-2}"
+                fi
                 # 현재 환경변수가 미설정인 경우에만 .env 리터럴 값을 채움 (셸 평가 없음)
                 if [ -z "${!key+x}" ]; then
                     export "${key}=${val}"
@@ -114,16 +118,26 @@ if [ -f "${TEMPLATE_CFG}" ] && { [ ! -f "${TARGET_CFG}" ] || [ "${FORCE_RENDER_C
     export RUBEACON_SERVER_URL RUBEACON_API_BASE_URL RUBEACON_TENANT_ID RUBEACON_NETWORK_ID RUBEACON_INSTANCE_ID RUBEACON_INSTANCE_TOKEN
     (
         umask 077
+        trap 'rm -f "${TARGET_CFG}.tmp"' EXIT
         awk '
             function yaml_escape(s,    out) {
-                if (s ~ /[\r\n]/) {
-                    print "[!] 환경변수에 개행 문자가 포함되어 중단합니다." > "/dev/stderr"
+                if (s ~ /[[:cntrl:]]/) {
+                    print "[!] 환경변수에 제어 문자가 포함되어 중단합니다." > "/dev/stderr"
                     exit 1
                 }
                 out = s
                 gsub(/\\/, "\\\\", out)
                 gsub(/"/, "\\\"", out)
                 return out
+            }
+            function replace_once_pass(src, pat, val,    out, rest, pos) {
+                out = ""
+                rest = src
+                while ((pos = index(rest, pat)) > 0) {
+                    out = out substr(rest, 1, pos - 1) val
+                    rest = substr(rest, pos + length(pat))
+                }
+                return out rest
             }
             {
                 line = $0
@@ -132,14 +146,13 @@ if [ -f "${TEMPLATE_CFG}" ] && { [ ! -f "${TARGET_CFG}" ] || [ "${FORCE_RENDER_C
                 keys[5] = "RUBEACON_INSTANCE_ID"; keys[6] = "RUBEACON_INSTANCE_TOKEN"
                 for (i = 1; i <= 6; i++) {
                     k = keys[i]; pat = "${" k "}"; val = yaml_escape(ENVIRON[k])
-                    while ((pos = index(line, pat)) > 0) {
-                        line = substr(line, 1, pos - 1) val substr(line, pos + length(pat))
-                    }
+                    line = replace_once_pass(line, pat, val)
                 }
                 print line
             }
         ' "${TEMPLATE_CFG}" > "${TARGET_CFG}.tmp"
         mv -f "${TARGET_CFG}.tmp" "${TARGET_CFG}"
+        trap - EXIT
     )
     echo "[*] config.yml 렌더링 완료 (0600)"
 fi

@@ -121,7 +121,7 @@
 - [x] **3.3 `deploy/demo-server` 외부 VPS 번들 하드닝 & Paper 26.x 스모크 검증**
   - Git에 커밋된 평문 토큰 제거(`config.yml.example` + 환경변수 치환 스크립트).
   - 최신 Paper + ViaVersion/ViaBackwards 셋업, `systemd`/Docker Compose 자동 재시작 및 GitHub Releases 최신 `ru-beacon-plugin.jar` 자동 갱신 스크립트.
-  - **스모크 검증**: 동일 단일 JAR를 **Paper 26.x(Java 25)** 및 **Paper 1.20.4/1.21.x(Java 21)** 양쪽에서 부팅·이벤트·채팅·3x2 월 실동작 검증.
+  - **스모크 검증**: 동일 단일 JAR를 **Paper 26.x(Java 25)** 및 **Paper 1.20.4/1.21.x(Java 21)** 양쪽에서 부팅·WSS 핸드셰이크·`COMMAND_REQ` 차단/실행·`CHAT_RELAY` 평문 브로드캐스트·`DISCORD_DELIVERED`·`reload`/`stop` 스모크 검증 완료(실플레이어 `AsyncChatEvent`·`/rubeacon wall` 실측은 Phase 5 외부 VPS 배포 항목에서 수행).
 
 ---
 
