@@ -75,8 +75,7 @@ export function ThemeToggle() {
       className="w-8 h-8 p-0 border-border text-muted-foreground hover:text-foreground transition-colors"
       title={isDark ? "라이트 모드로 전환" : "다크 모드로 전환"}
     >
-      {isDark ? <Sun className="w-3.5 h-3.5 text-warning" /> : <Moon className="w-3.5 h-3.5 text-foreground" />}
-      <span className="sr-only">테마 전환</span>
+      {isDark ? <Sun className="w-3.5 h-3.5 text-warning" aria-hidden="true" /> : <Moon className="w-3.5 h-3.5 text-foreground" aria-hidden="true" />}
     </Button>
   );
 }

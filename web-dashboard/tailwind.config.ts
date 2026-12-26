@@ -19,6 +19,7 @@ const config: Config = {
           strong: "hsl(var(--sand-strong))",
         },
         discord: "hsl(var(--discord))",
+        "discord-foreground": "hsl(var(--discord-foreground))",
         card: {
           DEFAULT: "hsl(var(--card))",
           foreground: "hsl(var(--card-foreground))",

@@ -183,7 +183,11 @@ export function AdminConsoleClient() {
               <CardContent>
                 <form onSubmit={handleUnlock} className="space-y-3">
                   <div>
+                    <label htmlFor="admin-secret-input" className="sr-only">
+                      2차 마스터 시크릿
+                    </label>
                     <Input
+                      id="admin-secret-input"
                       type="password"
                       placeholder="X-Platform-Admin-Secret 입력..."
                       value={inputSecret}

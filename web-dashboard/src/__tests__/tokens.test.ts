@@ -54,5 +54,59 @@ describe("Ruby-Sand Design Tokens & SSOT Bridge", () => {
     expect(globalsContent).not.toContain("background-attachment: fixed;");
     expect(tailwindContent).toContain('surface: "hsl(var(--surface))"');
     expect(tailwindContent).toContain('discord: "hsl(var(--discord))"');
+    expect(tailwindContent).toContain('"discord-foreground": "hsl(var(--discord-foreground))"');
+  });
+
+  it("라이트·다크 핵심 시맨틱 토큰 조합이 WCAG AA(4.5:1) 명도 대비를 만족해야 한다", () => {
+    const globalsContent = fs.readFileSync(path.resolve(__dirname, "../app/globals.css"), "utf-8");
+
+    const parseBlock = (selector: string): Record<string, [number, number, number]> => {
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const match = globalsContent.match(new RegExp(`${escaped}\\s*\\{([\\s\\S]*?)\\}`));
+      expect(match).not.toBeNull();
+      const map: Record<string, [number, number, number]> = {};
+      for (const m of match![1].matchAll(/--([a-z-]+):\s*([\d.]+)\s+([\d.]+)%\s+([\d.]+)%/g)) {
+        map[m[1]] = [Number(m[2]), Number(m[3]), Number(m[4])];
+      }
+      return map;
+    };
+
+    const hslToRgb = ([h, s, l]: [number, number, number]): [number, number, number] => {
+      const sn = s / 100;
+      const ln = l / 100;
+      const k = (n: number) => (n + h / 30) % 12;
+      const a = sn * Math.min(ln, 1 - ln);
+      const f = (n: number) => ln - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+      return [Math.round(f(0) * 255), Math.round(f(8) * 255), Math.round(f(4) * 255)];
+    };
+
+    const relLum = (rgb: [number, number, number]) => {
+      const [r, g, b] = rgb.map((v) => {
+        const c = v / 255;
+        return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+      });
+      return r * 0.2126 + g * 0.7152 + b * 0.0722;
+    };
+
+    const contrast = (a: [number, number, number], b: [number, number, number]) => {
+      const l1 = relLum(a);
+      const l2 = relLum(b);
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    };
+
+    for (const selector of [":root", ".dark"]) {
+      const t = parseBlock(selector);
+      const bg = hslToRgb(t["background"]);
+      const card = hslToRgb(t["card"]);
+      const surface = hslToRgb(t["surface"]);
+      for (const name of ["primary", "destructive", "warning", "success"]) {
+        const fg = hslToRgb(t[`${name}-foreground`]);
+        const base = hslToRgb(t[name]);
+        expect(contrast(fg, base), `${selector} ${name}-fg on ${name}`).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(base, bg), `${selector} ${name} on bg`).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(base, card), `${selector} ${name} on card`).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(base, surface), `${selector} ${name} on surface`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
   });
 });

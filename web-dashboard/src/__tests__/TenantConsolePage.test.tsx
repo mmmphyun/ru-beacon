@@ -25,6 +25,15 @@ describe("TenantConsolePage", () => {
     vi.restoreAllMocks();
   });
 
+  it("초기 세션 확인(loading) 상태에서도 공통 헤더를 렌더링해야 한다", () => {
+    vi.spyOn(api, "fetchUserProfile").mockReturnValue(new Promise(() => {}));
+
+    render(<TenantConsolePage />);
+
+    expect(screen.getByText("세션 확인 중...")).toBeDefined();
+    expect(screen.getByRole("banner").querySelector('a[href="/"]')).not.toBeNull();
+  });
+
   it("미인증 사용자(401)에게 Discord 로그인 안내 화면과 링크를 렌더링해야 한다", async () => {
     vi.spyOn(api, "fetchUserProfile").mockResolvedValue(null);
 

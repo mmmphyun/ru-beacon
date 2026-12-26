@@ -37,6 +37,12 @@ describe("WorkflowStudio", () => {
     expect(starterBtn.getAttribute("aria-expanded")).toBe("true");
     fireEvent.keyDown(document, { key: "Escape" });
     expect(starterBtn.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(starterBtn);
+
+    fireEvent.click(starterBtn);
+    expect(starterBtn.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.pointerDown(document.body);
+    expect(starterBtn.getAttribute("aria-expanded")).toBe("false");
 
     fireEvent.click(screen.getByRole("button", { name: /실서버 적용/ }));
     await waitFor(() => {

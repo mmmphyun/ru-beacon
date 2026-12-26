@@ -59,6 +59,7 @@ export function WorkflowStudio({
   const [statusMsg, setStatusMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [starterMenuOpen, setStarterMenuOpen] = useState(false);
   const starterMenuRef = useRef<HTMLDivElement | null>(null);
+  const starterBtnRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     if (!starterMenuOpen) return;
@@ -70,6 +71,7 @@ export function WorkflowStudio({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setStarterMenuOpen(false);
+        starterBtnRef.current?.focus();
       }
     };
     document.addEventListener("pointerdown", handlePointerDown);
@@ -271,6 +273,7 @@ export function WorkflowStudio({
         <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-border bg-card px-3 py-2">
           <div ref={starterMenuRef} className="flex items-center gap-2 relative">
             <Button
+              ref={starterBtnRef}
               type="button"
               variant="outline"
               size="sm"
