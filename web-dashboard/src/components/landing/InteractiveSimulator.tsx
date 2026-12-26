@@ -92,15 +92,27 @@ export function InteractiveSimulator() {
     }
   };
 
+  const handleTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, current: "before" | "after") => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    const next = current === "before" ? "after" : "before";
+    handleModeChange(next);
+    document.getElementById(`demo-tab-${next}`)?.focus();
+  };
+
   return (
     <div className="rounded border border-border bg-background p-5 md:p-6 space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
         <div className="inline-flex rounded border border-border bg-card p-1 gap-1" role="tablist" aria-label="전후 비교">
           <button
+            id="demo-tab-before"
             type="button"
             role="tab"
             aria-selected={mode === "before"}
+            aria-controls="demo-tabpanel"
+            tabIndex={mode === "before" ? 0 : -1}
             onClick={() => handleModeChange("before")}
+            onKeyDown={(e) => handleTabKeyDown(e, "before")}
             className={`px-3 py-1.5 rounded text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
               mode === "before"
                 ? "bg-surface text-foreground border border-border"
@@ -110,10 +122,14 @@ export function InteractiveSimulator() {
             {LANDING_COPY_KO.demo.beforeTab}
           </button>
           <button
+            id="demo-tab-after"
             type="button"
             role="tab"
             aria-selected={mode === "after"}
+            aria-controls="demo-tabpanel"
+            tabIndex={mode === "after" ? 0 : -1}
             onClick={() => handleModeChange("after")}
+            onKeyDown={(e) => handleTabKeyDown(e, "after")}
             className={`px-3 py-1.5 rounded text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
               mode === "after"
                 ? "bg-primary text-primary-foreground"
@@ -129,6 +145,11 @@ export function InteractiveSimulator() {
         </Badge>
       </div>
 
+      <div
+        id="demo-tabpanel"
+        role="tabpanel"
+        aria-labelledby={mode === "before" ? "demo-tab-before" : "demo-tab-after"}
+      >
       {mode === "before" ? (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 py-1">
           <ul className="lg:col-span-6 space-y-2.5 text-sm text-foreground">
@@ -142,7 +163,7 @@ export function InteractiveSimulator() {
 
           {/* 수평 비교 마이크로 차트 */}
           <div className="lg:col-span-6 rounded border border-border bg-surface p-4 space-y-4">
-            <div className="text-[11px] font-mono text-muted-foreground">구성 복잡도 비교 (사실 기준)</div>
+            <div className="text-[11px] font-mono text-muted-foreground">구성 방식 비교 (정성 개념도)</div>
             {LANDING_COPY_KO.beforeComparison.map((row) => (
               <div key={row.metric} className="space-y-1.5">
                 <div className="text-xs font-semibold text-foreground">{row.metric}</div>
@@ -200,7 +221,7 @@ export function InteractiveSimulator() {
             >
               <div className="flex items-center gap-1.5 text-xs">
                 <span className="font-semibold text-foreground">Ru-Beacon</span>
-                <span className="rounded bg-discord px-1 py-0.5 text-[9px] font-mono text-white leading-none">APP</span>
+                <span className="rounded bg-discord px-1 py-0.5 text-[9px] font-mono text-discord-foreground leading-none">APP</span>
               </div>
               <div className="text-sm font-semibold text-foreground">{scenario.discordTitle}</div>
               <p className="text-xs text-muted-foreground leading-relaxed">{scenario.discordDesc}</p>
@@ -208,6 +229,7 @@ export function InteractiveSimulator() {
           </div>
         </div>
       )}
+      </div>
 
       {/* 보조 체험 서버 카드 (Before/After 섹션 내부 전용) */}
       <div className="rounded border border-border bg-surface p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">

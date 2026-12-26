@@ -103,7 +103,6 @@ export default function LandingPage() {
                   <span>{LANDING_COPY_KO.hero.cta}</span>
                   <ArrowRight className="w-4 h-4" aria-hidden="true" />
                 </Link>
-                <p className="sr-only">{LANDING_COPY_KO.hero.trustLine}</p>
               </div>
             </div>
 
@@ -195,7 +194,7 @@ export default function LandingPage() {
               <div className="pt-2">
                 <Link
                   href="/app"
-                  className="inline-flex items-center justify-center h-12 px-7 rounded bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90 active:translate-y-px transition-colors gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-foreground"
+                  className="inline-flex items-center justify-center h-12 px-7 rounded border border-background/25 bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90 active:translate-y-px transition-colors gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-background focus-visible:ring-offset-2 focus-visible:ring-offset-foreground"
                 >
                   <span>{LANDING_COPY_KO.closing.cta}</span>
                   <ArrowRight className="w-4 h-4" aria-hidden="true" />

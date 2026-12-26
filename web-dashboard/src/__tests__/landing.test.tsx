@@ -43,6 +43,8 @@ describe("LandingPage v0.2.0 (stepsound 4-section layout)", () => {
     for (const cta of ctas) {
       expect(cta.getAttribute("href")).toBe("/app");
     }
+    expect(ctas[2].className).toContain("focus-visible:ring-background");
+    expect(container.querySelectorAll("p.sr-only").length).toBe(0);
 
     expect(container.querySelectorAll("details.faq-item").length).toBe(4);
     expect(container.querySelectorAll("summary h1, summary h2, summary h3, summary h4").length).toBe(0);
