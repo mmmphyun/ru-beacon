@@ -63,8 +63,47 @@
 
 html {
   scroll-behavior: smooth;
-  scroll-snap-type: y proximity;
   overflow-x: hidden;
+}
+
+/* Native modal scroll containment (Modern Web Guidance) */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background-color: rgb(0 0 0 / 0.65);
+}
+
+/* Native details FAQ marker */
+.faq-item > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  cursor: pointer;
+}
+.faq-item > summary::-webkit-details-marker {
+  display: none;
+}
+.faq-item > summary::before {
+  content: "";
+  inline-size: 0.45rem;
+  block-size: 0.45rem;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg);
+  flex-shrink: 0;
+  opacity: 0.7;
+}
+.faq-item[open] > summary::before {
+  transform: rotate(45deg);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .faq-item > summary::before {
+    transition: transform 0.18s ease-out;
+  }
 }
 
 body {

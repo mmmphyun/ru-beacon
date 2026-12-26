@@ -1,109 +1,64 @@
 /**
- * 랜딩 페이지 한국어(KO) 공식 카피라이팅 SSOT 문서
- * 텍스트와 엔지니어링 코드(3D 기하학, SVG, 인터랙션 애니메이션)를 분리하여 단독 윤문 및 향후 다국어 확장을 지원합니다.
+ * 랜딩 페이지 한국어(KO) 공식 카피라이팅 SSOT (docs/COPYWRITING.md §1 1:1 일치)
  */
 export const LANDING_COPY_KO = {
   header: {
+    brand: "Ru-Beacon",
     nav: [
-      { label: "작동 방식", href: "#pipeline" },
-      { label: "핵심 기술", href: "#architecture" },
-      { label: "성능 비교", href: "#comparison" },
-      { label: "시작하기", href: "#setup" },
+      { label: "전후 비교", href: "#demo" },
+      { label: "안전성 FAQ", href: "#faq" },
     ],
-    ctaConsole: "대시보드 콘솔",
-    ctaStart: "대시보드 시작하기",
-  },
-  beaconStage: {
-    badgeLeft: "0.00ms Tick Occupancy",
-    badgeRight: "LMAX Disruptor Core",
-    subSlogan: "마인크래프트-디스코드 실시간 연동 서비스",
-    scrollGuide: "스크롤하여 아키텍처 탐색",
+    cta: "Discord로 3분 무료 연결",
   },
   hero: {
-    category: "초저지연 마인크래프트-디스코드 브릿지",
-    headline: "서버 TPS 저하 없는 마인크래프트-디스코드 실시간 연동",
-    description:
-      "서버에 이벤트가 몰려도 렉이 걸리지 않습니다. 게임 속 사건을 디스코드 알림과 역할에 곧바로 반영합니다.",
-    ctaPrimary: "Ru-Beacon 콘솔 시작하기",
-    ctaSecondary: "플러그인 다운로드",
-    metrics: [
-      { value: "0.00ms", label: "메인 틱 점유" },
-      { value: "0.08ms", label: "링버퍼 큐잉" },
-      { value: "40ms", label: "디스코드 도달" },
-    ],
-    waveLegends: {
-      tpsStable: "20.0 TPS 수평 유지",
-      eventSurge: "인게임 이벤트 폭증 파형",
-    },
+    badge: "Paper 1.20.1 - 26.x 지원 · 공개 베타 무료",
+    headline: "디스코드 봇 5개와 ID 복붙 없이, 마인크래프트와 디스코드를 한 번에 연결하세요",
+    subhead:
+      "레벨업 임베드, 역할 자동 부여, 버튼·모달 출석 보상, 양방향 채팅까지 웹 캔버스에서 조립하고 서버에 바로 적용합니다.",
+    trustLine: "코루틴 비동기 격리 · 최소 권한 봇 초대 · 플러그인 로컬 op/stop 하드 차단",
+    cta: "Discord로 3분 무료 연결",
   },
-  pipeline: {
-    tag: "Real-time Pipeline",
-    title: "게임 속 이벤트가 디스코드에 도달하는 과정",
-    steps: [
-      {
-        step: "01",
-        metric: "0.00ms (서버 렉 제로)",
-        title: "마인크래프트 서버",
-        desc: "서버 틱 지연 없이 이벤트 즉시 분리",
-      },
-      {
-        step: "02",
-        metric: "0.08ms 초고속 정렬",
-        title: "LMAX Disruptor",
-        desc: "수만 건의 이벤트도 대기 없이 즉시 처리",
-      },
-      {
-        step: "03",
-        metric: "중계 없는 직결 전송",
-        title: "WSS 게이트웨이 & Redis",
-        desc: "중계 서버 없이 웹소켓으로 실시간 직결",
-      },
-      {
-        step: "04",
-        metric: "42ms 즉시 반영",
-        title: "디스코드 봇 서비스",
-        desc: "채널 알림과 유저 역할을 실시간 갱신",
-      },
+  demo: {
+    title: "가입 전에 직접 눌러보고 차이를 확인하세요",
+    beforeTab: "기존 방식 보기",
+    afterTab: "Ru-Beacon으로 체험하기",
+    disclaimer: "실제 Discord 전송 아님 · 체험 시연",
+    beforeItems: [
+      "알림봇·연동봇·채팅봇·출석봇을 따로 설치하고 설정 파일마다 충돌 해결",
+      "채널 ID·역할 ID 18자리를 개발자 모드로 일일이 복사해 YAML에 붙여넣기",
+      "출석 보상 버튼이나 신청 모달 하나를 만들려면 별도 스크립트 제작 필요",
     ],
+    demoServerTitle: "실제 마인크래프트 서버에서 보고 싶다면",
+    demoServerDesc:
+      "외부 독립 체험 서버에서 3x2 인게임 디스코드 지도 월과 실시간 임베드 연동을 직접 확인할 수 있습니다.",
+    copyServerBtn: "체험 서버 주소 복사",
+    copiedServerBtn: "주소 복사 완료",
+    openDiscordBtn: "체험 디스코드 열기",
   },
-  architecture: {
-    tag: "Key Technology",
-    title: "서버 렉을 완벽히 없애는 3가지 기술",
+  faq: {
+    title: "안전성·신뢰 FAQ",
     items: [
       {
-        tag: "01 / Direct Socket",
-        title: "다이렉트 웹소켓 게이트웨이",
-        desc: "중계 서버 없이 플러그인과 관제 서버를 1:1 직접 연결합니다.",
+        q: "디스코드 이벤트가 몰리면 마인크래프트 서버에 렉이 생기지 않나요?",
+        a: "플러그인의 웹소켓 송수신과 하트비트는 메인 게임 틱에서 분리된 백그라운드 코루틴으로 실행됩니다. 인게임 명령 실행만 Paper 메인 스레드로 안전하게 넘깁니다.",
       },
       {
-        tag: "02 / Lock-Free Ring",
-        title: "LMAX Disruptor 인메모리 링버퍼",
-        desc: "대규모 이벤트가 폭증해도 메모리에서 렉 없이 즉시 처리합니다.",
+        q: "외부 서비스가 내 서버 콘솔 권한(op, stop)을 악용할 수는 없나요?",
+        a: "플러그인 내부에 op, deop, stop, restart, reload, ban-ip, pardon-ip, whitelist off, execute 등 위험 명령어 불변 하드 차단이 들어 있습니다. 로컬 config.yml에서 허용 명령어만 남길 수 있고, 봇도 관리자 전체 권한 없이 필요한 최소 권한만 요청합니다.",
       },
       {
-        tag: "03 / Instant Role Sync",
-        title: "디스코드 권한 실시간 동기화",
-        desc: "게임 내 조건을 달성하면 디스코드 역할과 권한을 즉시 동기화합니다.",
+        q: "Ru-Beacon 서버가 잠깐 멈추면 내 마인크래프트 서버도 끊기나요?",
+        a: "아니오. 일반 게임 플레이와 서버 자체 명령어는 그대로 유지되며, 연결이 복구되면 지수 백오프로 웹소켓을 자동 재연결합니다.",
+      },
+      {
+        q: "공개 베타는 무료인가요? 제한과 라이선스는 어떻게 되나요?",
+        a: "공개 베타는 무료입니다. 서버 보호를 위해 테넌트당 인스턴스 2대, 활성 규칙 10개, 일일 이벤트 5,000건 한도가 적용됩니다. 소스코드는 AGPL-3.0으로 공개되어 있습니다.",
       },
     ],
   },
-  comparison: {
-    tag: "Benchmark Contrast",
-    title: "기존 연동 방식과의 기술적 격차",
-    subtitle: "마인크래프트 메인 틱 점유 시간",
-    rubeaconSpeed: "0.00ms (완전 비동기)",
-    legacyTitle: "기존 웹훅 플러그인",
-    legacySpeed: "15 - 50ms (동기 블로킹 렉 유발)",
-    setupGuideTag: "빠른 3단계 연동 안내",
-    setupSteps: [
-      { num: "01", title: "디스코드 봇 초대", desc: "전용 봇을 디스코드 서버에 추가" },
-      { num: "02", title: "인스턴스 토큰 발급", desc: "플러그인 설정에 토큰 등록" },
-      { num: "03", title: "실시간 하트비트 확인", desc: "서버 가동 즉시 온라인 연결" },
-    ],
-    ctaHeadline: "서버 렉 없는 디스코드 커뮤니티, 지금 즉시 연결하세요.",
-    ctaPluginDownload: "플러그인 JAR 다운로드",
-    ctaStart: "지금 무료로 시작하기",
+  closing: {
+    headline: "내 서버에 3분 만에 연결해 보세요",
+    subhead: "원클릭 스타터 팩 4종으로 출석·레벨 축하·채팅 릴레이를 바로 켤 수 있습니다.",
+    cta: "Discord로 3분 무료 연결",
   },
 } as const;
-
-export type LandingCopy = typeof LANDING_COPY_KO;

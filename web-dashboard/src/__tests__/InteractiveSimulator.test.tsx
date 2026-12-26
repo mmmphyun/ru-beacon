@@ -1,36 +1,30 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import React from "react";
-import { render, screen, fireEvent, act } from "@testing-library/react";
+import { render, screen, fireEvent } from "@testing-library/react";
 import { InteractiveSimulator } from "../components/landing/InteractiveSimulator";
+import * as funnel from "@/lib/funnel";
 
-describe("InteractiveSimulator Telemetry Showcase", () => {
-  it("루비-샌드 3대 텔레메트리 노드와 지연 시간 수치를 정확히 렌더링해야 한다", () => {
-    render(<InteractiveSimulator />);
+vi.mock("@/lib/funnel", () => ({
+  trackFunnelStage: vi.fn(),
+}));
 
-    expect(screen.getByText("루비 신호기 (비콘)")).toBeDefined();
-    expect(screen.getByText("LMAX Disruptor 링버퍼")).toBeDefined();
-    expect(screen.getByText("디스코드 게이트웨이")).toBeDefined();
-
-    expect(screen.getByText("0.08ms")).toBeDefined();
-    expect(screen.getByText("0.00ms (완전 비동기)")).toBeDefined();
-    expect(screen.getByText("평균 45ms 도착")).toBeDefined();
+describe("InteractiveSimulator Before/After Demo", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
   });
 
-  it("격발 버튼 클릭 시 파이프라인 통과 및 완료 토스트를 출력해야 한다", async () => {
-    vi.useFakeTimers();
+  it("Before/After 탭 전환과 3개 시나리오 클릭 시 예시 안내와 퍼널 이벤트를 기록해야 한다", () => {
     render(<InteractiveSimulator />);
 
-    const triggerBtn = screen.getByRole("button", { name: /루비 신호기 이벤트 격발 테스트/ });
-    fireEvent.click(triggerBtn);
+    expect(screen.getByText("실제 Discord 전송 아님 · 체험 시연")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "출석 버튼 클릭" }));
+    expect(screen.getByText("일일 출석 보상 지급 완료")).toBeDefined();
+    expect(funnel.trackFunnelStage).toHaveBeenCalledWith("DEMO_INTERACT", { metadata: { scenario: "attend_btn" } });
 
-    act(() => {
-      vi.advanceTimersByTime(400);
-    });
+    fireEvent.click(screen.getByRole("button", { name: "신청 모달 제출" }));
+    expect(screen.getByText("화이트리스트 신청 처리 완료")).toBeDefined();
 
-    expect(
-      screen.getByText("메인 틱 점유 0.00ms, 평균 45ms 만에 디스코드 임베드가 발송되었습니다.")
-    ).toBeDefined();
-
-    vi.useRealTimers();
+    fireEvent.click(screen.getByRole("tab", { name: "기존 방식 보기" }));
+    expect(screen.getByText(/알림봇·연동봇·채팅봇·출석봇/)).toBeDefined();
   });
 });

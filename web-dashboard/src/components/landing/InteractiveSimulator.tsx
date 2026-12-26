@@ -1,230 +1,208 @@
 "use client";
 
 import React, { useState } from "react";
+import { LANDING_COPY_KO } from "@/content/landing-copy";
+import { trackFunnelStage } from "@/lib/funnel";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Radio, Activity, Check, MessageSquare, Zap, Clock } from "lucide-react";
+import { Check, Copy, ExternalLink, AlertCircle } from "lucide-react";
 
-interface EventItem {
+interface Scenario {
   id: string;
-  name: string;
-  tag: string;
-  player: string;
-  detail: string;
+  label: string;
+  trigger: string;
+  discordTitle: string;
+  discordDesc: string;
+  discordColor: string;
+  mcResult: string;
+  extraNote: string;
 }
 
-const EVENTS: EventItem[] = [
-  { id: "diamond", name: "다이아몬드 채굴", tag: "BLOCK_BREAK", player: "Steve", detail: "y:-58 심층암 다이아몬드 원석 채굴" },
-  { id: "level", name: "플레이어 레벨업", tag: "LEVEL_UP", player: "Alex", detail: "레벨 30 달성" },
-  { id: "boss", name: "보스 처치", tag: "BOSS_KILL", player: "Steve", detail: "엔더 드래곤 토벌 성공" },
+const SCENARIOS: Scenario[] = [
+  {
+    id: "level_30",
+    label: "레벨 30 달성",
+    trigger: "minecraft.player.level_up (Level = 30)",
+    discordTitle: "레벨 30 달성 축하",
+    discordDesc: "Steve 님이 목표 레벨 30에 도달했습니다.",
+    discordColor: "#19b366",
+    mcResult: "역할 부여 요청: @레벨30",
+    extraNote: "조건 필터 통과 후 Rich Embed 발송 및 역할 부여",
+  },
+  {
+    id: "attend_btn",
+    label: "출석 버튼 클릭",
+    trigger: "discord.button.clicked (attend_claim_btn)",
+    discordTitle: "일일 출석 보상 지급 완료",
+    discordDesc: "Steve 님께 다이아몬드 3개를 지급했습니다.",
+    discordColor: "#d41153",
+    mcResult: "명령 실행: give Steve diamond 3",
+    extraNote: "연동 계정 확인 후 Redis 선착순 예약 및 보상 확정",
+  },
+  {
+    id: "apply_modal",
+    label: "신청 모달 제출",
+    trigger: "discord.modal.submitted (modal_apply)",
+    discordTitle: "화이트리스트 신청 처리 완료",
+    discordDesc: "Alex 님을 서버 화이트리스트에 등록했습니다.",
+    discordColor: "#5865f2",
+    mcResult: "명령 실행: whitelist add Alex",
+    extraNote: "모달 입력 {Modal_nickname} 치환 후 안전 실행",
+  },
 ];
 
+function safeHttpsUrl(raw?: string): string | null {
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "https:" ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
 export function InteractiveSimulator() {
-  const [selectedEvent, setSelectedEvent] = useState<EventItem>(EVENTS[0]);
-  const [stage, setStage] = useState<"idle" | "beacon" | "buffer" | "delivered">("idle");
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [mode, setMode] = useState<"before" | "after">("after");
+  const [scenario, setScenario] = useState<Scenario>(SCENARIOS[0]);
+  const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState(false);
 
-  const isSimulating = stage !== "idle";
+  const demoServerAddress = process.env.NEXT_PUBLIC_DEMO_SERVER_ADDRESS?.trim() || "";
+  const demoDiscordUrl = safeHttpsUrl(process.env.NEXT_PUBLIC_DEMO_DISCORD_URL?.trim());
 
-  const handleTrigger = () => {
-    if (isSimulating) return;
-    setToastMessage(null);
-    setStage("beacon");
+  const handleModeChange = (next: "before" | "after") => {
+    setMode(next);
+    trackFunnelStage("DEMO_INTERACT", { metadata: { mode: next } });
+  };
 
-    setTimeout(() => {
-      setStage("buffer");
-    }, 150);
+  const handleScenarioClick = (item: Scenario) => {
+    setScenario(item);
+    trackFunnelStage("DEMO_INTERACT", { metadata: { scenario: item.id } });
+  };
 
-    setTimeout(() => {
-      setStage("delivered");
-      setToastMessage("메인 틱 점유 0.00ms, 평균 45ms 만에 디스코드 임베드가 발송되었습니다.");
-    }, 350);
-
-    setTimeout(() => {
-      setStage("idle");
-    }, 2400);
+  const handleCopyServer = async () => {
+    if (!demoServerAddress) return;
+    setCopyError(false);
+    try {
+      await navigator.clipboard.writeText(demoServerAddress);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopyError(true);
+    }
   };
 
   return (
-    <div className="w-full max-w-5xl mx-auto rounded-lg border border-border bg-card p-5 md:p-6 space-y-6">
-      {/* 쇼케이스 상단 헤더 */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border pb-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <Radio className="w-4 h-4 text-primary" />
-            <h3 className="font-semibold text-sm tracking-tight text-foreground">
-              실시간 제품 텔레메트리 파이프라인
-            </h3>
-            <Badge variant="outline" className="text-[10px] font-mono border-primary/40 text-primary">
-              Live Mockup
-            </Badge>
-          </div>
-          <p className="text-xs text-muted-foreground mt-1">
-            마인크래프트 비콘 신호 감지부터 LMAX 링버퍼를 거쳐 디스코드 임베드로 안착하는 45ms 흐름입니다.
-          </p>
-        </div>
-
-        {/* 이벤트 선택 버튼군 */}
-        <div className="inline-flex rounded border border-border bg-background p-1 text-xs gap-1">
-          {EVENTS.map((evt) => (
-            <button
-              key={evt.id}
-              onClick={() => setSelectedEvent(evt)}
-              disabled={isSimulating}
-              className={`px-2.5 py-1 rounded transition-colors text-[11px] font-mono ${
-                selectedEvent.id === evt.id
-                  ? "bg-primary text-primary-foreground font-semibold"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              {evt.name}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* 3대 텔레메트리 쇼케이스 그리드 (루비-샌드 1px 헤어라인 카드) */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        {/* 좌측: 루비 신호기 (비콘) 노드 */}
-        <div
-          className={`rounded border p-4 space-y-3 transition-colors duration-200 ${
-            stage === "beacon"
-              ? "border-primary bg-primary/5"
-              : "border-border bg-surface"
-          }`}
-        >
-          <div className="flex items-center justify-between text-xs">
-            <span className="font-semibold text-foreground flex items-center gap-1.5">
-              <span className={`w-2 h-2 rounded-full ${stage === "beacon" ? "bg-primary animate-ping" : "bg-primary"}`} />
-              루비 신호기 (비콘)
-            </span>
-            <span className="text-[10px] font-mono text-muted-foreground">IN-GAME</span>
-          </div>
-
-          <div className="rounded border border-border bg-card p-3 space-y-2 text-xs">
-            <div className="flex items-center justify-between font-mono text-[11px]">
-              <span className="text-muted-foreground">상태</span>
-              <span className="text-foreground font-medium">
-                {stage === "beacon" ? "이벤트 격발 중" : "이벤트 대기 중"}
-              </span>
-            </div>
-            <div className="flex items-center justify-between font-mono text-[11px]">
-              <span className="text-muted-foreground">태그</span>
-              <span className="text-primary font-bold">{selectedEvent.tag}</span>
-            </div>
-            <div className="flex items-center justify-between font-mono text-[11px]">
-              <span className="text-muted-foreground">대상자</span>
-              <span className="text-foreground">{selectedEvent.player}</span>
-            </div>
-          </div>
-
-          <p className="text-[11px] text-muted-foreground leading-normal">
-            마인크래프트 비동기 이벤트 핸들러가 메인 스레드 간섭 없이 원석 채굴 이벤트를 포착합니다.
-          </p>
-        </div>
-
-        {/* 중앙: LMAX Disruptor 링버퍼 코어 */}
-        <div
-          className={`rounded border p-4 space-y-3 transition-colors duration-200 ${
-            stage === "buffer"
-              ? "border-primary bg-primary/5"
-              : "border-border bg-surface"
-          }`}
-        >
-          <div className="flex items-center justify-between text-xs">
-            <span className="font-semibold text-foreground flex items-center gap-1.5">
-              <Activity className="w-3.5 h-3.5 text-primary" />
-              LMAX Disruptor 링버퍼
-            </span>
-            <span className="text-[10px] font-mono text-emerald-400">20.0 TPS 안정</span>
-          </div>
-
-          <div className="rounded border border-border bg-card p-3 space-y-2 text-xs">
-            <div className="flex items-center justify-between font-mono text-[11px]">
-              <span className="text-muted-foreground">버퍼링 지연</span>
-              <span className="text-foreground font-semibold">0.08ms</span>
-            </div>
-            <div className="flex items-center justify-between font-mono text-[11px]">
-              <span className="text-muted-foreground">메인 틱 점유</span>
-              <span className="text-emerald-400 font-semibold">0.00ms (완전 비동기)</span>
-            </div>
-            <div className="flex items-center justify-between font-mono text-[11px]">
-              <span className="text-muted-foreground">시퀀스 큐</span>
-              <span className="text-muted-foreground">4096 / Lock-free</span>
-            </div>
-          </div>
-
-          <p className="text-[11px] text-muted-foreground leading-normal">
-            메모리 할당 없는 원형 링버퍼 구조로 초당 1,000건 폭증 상황에서도 서버 틱 스파이크를 차단합니다.
-          </p>
-        </div>
-
-        {/* 우측: 디스코드 게이트웨이 노드 */}
-        <div
-          className={`rounded border p-4 space-y-3 transition-colors duration-200 ${
-            stage === "delivered"
-              ? "border-primary bg-primary/5"
-              : "border-border bg-surface"
-          }`}
-        >
-          <div className="flex items-center justify-between text-xs">
-            <span className="font-semibold text-foreground flex items-center gap-1.5">
-              <MessageSquare className="w-3.5 h-3.5 text-primary" />
-              디스코드 게이트웨이
-            </span>
-            <span className="text-[10px] font-mono text-primary">평균 45ms 도착</span>
-          </div>
-
-          {/* 디스코드 다크 스타일 규격 임베드 카드 */}
-          <div className="rounded border border-border bg-secondary p-3 space-y-2 text-xs border-l-4 border-l-primary">
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="font-semibold text-foreground flex items-center gap-1">
-                Ru-Beacon
-                <span className="text-[9px] bg-primary text-primary-foreground px-1 py-0.2 rounded font-mono">
-                  BOT
-                </span>
-              </span>
-              <span className="text-[10px] text-muted-foreground font-mono">#서버-알림</span>
-            </div>
-            <div className="font-medium text-foreground text-[12px]">
-              [{selectedEvent.name}] {selectedEvent.player}
-            </div>
-            <p className="text-[11px] text-muted-foreground leading-relaxed">
-              {selectedEvent.detail}
-            </p>
-          </div>
-
-          <p className="text-[11px] text-muted-foreground leading-normal">
-            중계 레이어 없이 디스코드 WebSocket API로 웹훅 임베드를 즉시 푸시합니다.
-          </p>
-        </div>
-      </div>
-
-      {/* 액션 컨트롤 & 실시간 피드백 토스트 */}
-      <div className="pt-2 flex flex-col sm:flex-row items-center justify-between gap-3 border-t border-border">
-        <Button
-          onClick={handleTrigger}
-          disabled={isSimulating}
-          className="w-full sm:w-auto h-9 text-xs bg-primary hover:bg-primary/90 text-primary-foreground font-semibold px-4 gap-2"
-        >
-          <Zap className="w-3.5 h-3.5" />
-          {isSimulating ? "파이프라인 통과 중..." : "루비 신호기 이벤트 격발 테스트"}
-        </Button>
-
-        {toastMessage ? (
-          <div
-            role="status"
-            className="flex items-center gap-2 text-xs font-mono text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-3 py-1.5 rounded transition-opacity"
+    <div className="rounded border border-border bg-card p-5 md:p-6 space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
+        <div className="inline-flex rounded border border-border bg-background p-1 gap-1" role="tablist" aria-label="전후 비교">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "before"}
+            onClick={() => handleModeChange("before")}
+            className={`px-3 py-1.5 rounded text-xs font-medium transition-colors ${
+              mode === "before" ? "bg-surface text-foreground border border-border" : "text-muted-foreground hover:text-foreground"
+            }`}
           >
-            <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-            <span>{toastMessage}</span>
+            {LANDING_COPY_KO.demo.beforeTab}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "after"}
+            onClick={() => handleModeChange("after")}
+            className={`px-3 py-1.5 rounded text-xs font-medium transition-colors ${
+              mode === "after" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            {LANDING_COPY_KO.demo.afterTab}
+          </button>
+        </div>
+
+        <Badge variant="outline" className="text-[11px] font-mono text-muted-foreground">
+          {LANDING_COPY_KO.demo.disclaimer}
+        </Badge>
+      </div>
+
+      {mode === "before" ? (
+        <ul className="space-y-2.5 text-sm text-foreground py-2">
+          {LANDING_COPY_KO.demo.beforeItems.map((item) => (
+            <li key={item} className="flex items-start gap-2.5 rounded border border-border bg-surface p-3.5">
+              <AlertCircle className="w-4 h-4 text-destructive shrink-0 mt-0.5" />
+              <span className="leading-relaxed">{item}</span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <div className="space-y-4">
+          <div className="flex flex-wrap gap-2">
+            {SCENARIOS.map((item) => (
+              <Button
+                key={item.id}
+                type="button"
+                variant={scenario.id === item.id ? "default" : "outline"}
+                size="sm"
+                onClick={() => handleScenarioClick(item)}
+                className="h-8 text-xs"
+              >
+                {item.label}
+              </Button>
+            ))}
           </div>
-        ) : (
-          <div className="flex items-center gap-2 text-xs font-mono text-muted-foreground">
-            <Clock className="w-3.5 h-3.5" />
-            <span>엔드투엔드 파이프라인 평균 지연: 45ms</span>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="rounded border border-border bg-surface p-4 space-y-2">
+              <div className="text-[11px] font-mono text-muted-foreground">1. 입력 이벤트</div>
+              <div className="text-xs font-mono text-foreground">{scenario.trigger}</div>
+              <div className="text-[11px] font-mono text-muted-foreground pt-2">2. 처리 결과</div>
+              <div className="text-xs font-mono text-emerald-500">{scenario.mcResult}</div>
+              <p className="text-xs text-muted-foreground pt-1">{scenario.extraNote}</p>
+            </div>
+
+            <div
+              className="rounded border border-border bg-background p-4 space-y-2 border-l-4"
+              style={{ borderLeftColor: scenario.discordColor }}
+            >
+              <div className="flex items-center gap-1.5 text-xs">
+                <span className="font-semibold text-foreground">Ru-Beacon</span>
+                <span className="rounded bg-[#5865F2] px-1 py-0.5 text-[9px] font-mono text-white leading-none">APP</span>
+              </div>
+              <div className="text-sm font-semibold text-foreground">{scenario.discordTitle}</div>
+              <p className="text-xs text-muted-foreground">{scenario.discordDesc}</p>
+            </div>
           </div>
-        )}
+        </div>
+      )}
+
+      {/* 보조 체험 서버 카드 (Before/After 섹션 내부 전용) */}
+      <div className="rounded border border-border bg-surface p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="space-y-1">
+          <h3 className="text-sm font-semibold text-foreground">{LANDING_COPY_KO.demo.demoServerTitle}</h3>
+          <p className="text-xs text-muted-foreground">{LANDING_COPY_KO.demo.demoServerDesc}</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {demoServerAddress ? (
+            <Button type="button" variant="outline" size="sm" onClick={handleCopyServer} className="h-8 text-xs gap-1.5">
+              {copied ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+              {copied ? LANDING_COPY_KO.demo.copiedServerBtn : LANDING_COPY_KO.demo.copyServerBtn}
+            </Button>
+          ) : (
+            <span className="text-[11px] font-mono text-muted-foreground">체험 서버 준비 중</span>
+          )}
+          {demoDiscordUrl && (
+            <a
+              href={demoDiscordUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center justify-center h-8 px-3 rounded border border-border text-xs font-medium text-foreground hover:bg-muted/60 gap-1.5"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              {LANDING_COPY_KO.demo.openDiscordBtn}
+            </a>
+          )}
+          {copyError && <span role="alert" className="text-[11px] text-destructive">복사에 실패했습니다.</span>}
+        </div>
       </div>
     </div>
   );
