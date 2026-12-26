@@ -113,6 +113,42 @@ export const LANDING_COPY_KO = {
     { step: "2", title: "config.yml 서버 붙여넣기", desc: "발급된 토큰이 채워진 설정을 플러그인 폴더에 넣습니다." },
     { step: "3", title: "스타터 팩 1클릭 적용", desc: "출석·레벨 축하·채팅 릴레이 규칙을 바로 켭니다." },
   ],
+  comparisonTable: {
+    caption: "기존 운영 방식과 Ru-Beacon 핵심 비교",
+    columns: ["비교 항목", "Ru-Beacon", "다중 봇 4-5개 조합", "직접 스크립트 작성"],
+    rows: [
+      {
+        feature: "필요 봇 · 플러그인",
+        rubeacon: { status: "ok" as const, text: "단일 봇 + 단일 JAR" },
+        multiBot: { status: "no" as const, text: "봇 4-5개 충돌 관리" },
+        customScript: { status: "warn" as const, text: "봇 + 커스텀 플러그인" },
+      },
+      {
+        feature: "채널 · 역할 ID 설정",
+        rubeacon: { status: "ok" as const, text: "웹 드롭다운 선택" },
+        multiBot: { status: "no" as const, text: "18자리 ID 수동 복붙" },
+        customScript: { status: "no" as const, text: "코드에 직접 하드코딩" },
+      },
+      {
+        feature: "출석 버튼 · 신청 모달",
+        rubeacon: { status: "ok" as const, text: "원클릭 스타터 팩" },
+        multiBot: { status: "warn" as const, text: "유료 애드온 · 기능 제한" },
+        customScript: { status: "no" as const, text: "직접 코딩 · 유지보수" },
+      },
+      {
+        feature: "위험 명령어 보안",
+        rubeacon: { status: "ok" as const, text: "로컬 op/stop 하드 차단" },
+        multiBot: { status: "warn" as const, text: "콘솔 권한 노출 우려" },
+        customScript: { status: "warn" as const, text: "차단 로직 직접 구현" },
+      },
+      {
+        feature: "서버 틱 격리",
+        rubeacon: { status: "ok" as const, text: "백그라운드 코루틴" },
+        multiBot: { status: "warn" as const, text: "플러그인별 편차 큼" },
+        customScript: { status: "warn" as const, text: "구현 품질에 의존" },
+      },
+    ],
+  },
   footer: {
     license: "AGPL-3.0 오픈소스",
     disclaimer: "Minecraft는 Mojang AB, Discord는 Discord Inc.의 상표이며 본 프로젝트는 공식 제휴 서비스가 아닙니다.",

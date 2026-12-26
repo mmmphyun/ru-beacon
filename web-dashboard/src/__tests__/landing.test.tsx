@@ -48,7 +48,12 @@ describe("LandingPage v0.2.0 (stepsound 4-section layout)", () => {
 
     expect(container.querySelectorAll("details.faq-item").length).toBe(4);
     expect(container.querySelectorAll("summary h1, summary h2, summary h3, summary h4").length).toBe(0);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(LANDING_COPY_KO.hero.headline);
     expect(screen.getByLabelText("Ru-Beacon 연동 경로 구조도")).toBeDefined();
+    expect(screen.getByText("MC PAPER 1.20.1-26.x")).toBeDefined();
+    const compareTable = screen.getByRole("table", { name: LANDING_COPY_KO.comparisonTable.caption });
+    expect(compareTable.querySelectorAll("tbody tr").length).toBe(5);
+    expect(compareTable.querySelector("thead th:nth-child(2)")?.textContent).toContain("Ru-Beacon");
     expect(screen.getByText("Discord 계정 로그인")).toBeDefined();
     const footer = screen.getByRole("contentinfo");
     expect(footer.textContent).toContain("AGPL-3.0");

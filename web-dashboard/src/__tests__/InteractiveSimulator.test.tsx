@@ -17,12 +17,20 @@ describe("InteractiveSimulator Before/After Demo", () => {
     render(<InteractiveSimulator />);
 
     expect(screen.getByText("실제 Discord 전송 아님 · 체험 시연")).toBeDefined();
+    expect(screen.getByRole("button", { name: "알림" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "출석-이벤트" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "화이트리스트-신청" })).toBeDefined();
+    expect(screen.getByText("@레벨30 역할 부여")).toBeDefined();
+
     fireEvent.click(screen.getByRole("button", { name: "출석 버튼 클릭" }));
     expect(screen.getByText("일일 출석 보상 지급 완료")).toBeDefined();
+    expect(screen.getByText("일일 출석 받기")).toBeDefined();
+    expect(screen.getByText("다이아몬드 3개")).toBeDefined();
     expect(funnel.trackFunnelStage).toHaveBeenCalledWith("DEMO_INTERACT", { metadata: { scenario: "attend_btn" } });
 
     fireEvent.click(screen.getByRole("button", { name: "신청 모달 제출" }));
     expect(screen.getByText("화이트리스트 신청 처리 완료")).toBeDefined();
+    expect(screen.getByText("모달 폼: modal_apply")).toBeDefined();
 
     const beforeTab = screen.getByRole("tab", { name: "기존 방식 보기" });
     const afterTab = screen.getByRole("tab", { name: "Ru-Beacon으로 체험하기" });
