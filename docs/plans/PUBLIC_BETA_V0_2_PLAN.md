@@ -127,12 +127,12 @@
 
 ### Phase 4: 웹 대시보드 전면 개편 (`stepsound.app` 랜딩 + n8n 노드 그래프 + 퍼널·피드백)
 
-- [ ] **4.1 API 클라이언트 · 최소 권한 온보딩 결함 수정**
+- [x] **4.1 API 클라이언트 · 최소 권한 온보딩 결함 수정**
   - `web-dashboard/src/lib/api.ts`: Same-Origin 상대 경로(`API_BASE = ""`, 로컬 개발은 `next.config` `rewrites` 프록시) 전환, 9개 함수의 프로덕션 Mock Fallback 전면 차단.
   - `web-dashboard/src/components/onboarding/OnboardingView.tsx`: 최소 권한 봇 초대 URL(Administrator 권한 제거), Step 2-3에 실제 `config.tenantId` 바인딩, 플러그인 일치 평탄 `plugins/RuBeaconPlugin/config.yml` 생성, 채널·역할 드롭다운 연동.
   - 테스트: `api-mock.test.ts`, `OnboardingView.test.tsx`.
 
-- [ ] **4.2 n8n형 노드 그래프 스튜디오 (`@xyflow/react` + `dagre`)**
+- [x] **4.2 n8n형 노드 그래프 스튜디오 (`@xyflow/react` + `dagre`)**
   - 의존성 추가: `@xyflow/react`, `@dagrejs/dagre` (기존 고장난 자연어 AI 생성기 바·`api/agent/generate` 제거).
   - 커스텀 노드 5종: `Trigger`, `Condition`, `Discord Action(Embed/Message/Role/Modal)`, `Minecraft Command`, `Attendance Quota`.
   - 양방향 AST 직렬화(`ui_layout`, `cooldown_seconds`, `trigger.filters`) + `isValidConnection` 및 고아 노드 실시간 검증.
@@ -141,7 +141,7 @@
   - 모바일 뷰: 캔버스 편집 대신 규칙 목록 조회·ON/OFF 토글 전용.
   - 테스트: `workflow-generator.test.ts`, 신규 노드 그래프·직렬화 테스트.
 
-- [ ] **4.3 `stepsound.app` 스타일 랜딩 전면 개편 + 퍼널·피드백**
+- [x] **4.3 `stepsound.app` 스타일 랜딩 전면 개편 + 퍼널·피드백**
   - `web-dashboard/src/content/landing-copy.ts` & `src/app/page.tsx`: `BeaconStage` 강제 인트로·구버전 허위 스펙 전면 삭제, 4단 구조(Hero 단일 CTA `Discord로 3분 무료 연결` → 가입 전 Before/After 인터랙티브 웹 데모 + 보조 체험 서버 카드 → 안전성 FAQ → 하단 단일 CTA).
   - 퍼널 6단계 비식별 계측 호출(`POST /api/v1/telemetry/funnel`) + `/admin` 퍼널 집계 뷰(기존 `Loki PIPELINE_STANDBY` 플레이스홀더 정리).
   - 대시보드 우하단 원클릭 피드백 모달(`POST /api/v1/feedback`).
