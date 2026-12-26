@@ -2,11 +2,12 @@
 
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
-import { WorkflowWizard } from "@/components/workflow/WorkflowWizard";
+import { WorkflowStudio } from "@/components/workflow/WorkflowStudio";
 import { WorkflowList } from "@/components/workflow/WorkflowList";
 import { OnboardingView } from "@/components/onboarding/OnboardingView";
 import { AuditLogTable } from "@/components/audit/AuditLogTable";
-import { fetchUserProfile, devMockLogin, getDiscordLoginUrl, logoutUser } from "@/lib/api";
+import { ServerSettingsPanel } from "@/components/settings/ServerSettingsPanel";
+import { ApiError, fetchUserProfile, devMockLogin, getDiscordLoginUrl, logoutUser } from "@/lib/api";
 import { UserProfile } from "@/types/workflow";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { Button } from "@/components/ui/button";
@@ -18,27 +19,32 @@ import {
   Shield,
   PlusCircle,
   ListFilter,
-  UserCheck,
-  RotateCw,
   LogOut,
   ShieldAlert,
+  Sliders,
 } from "lucide-react";
 
 export default function TenantConsolePage() {
-  const [activeTab, setActiveTab] = useState<"onboarding" | "workflow" | "audit">("workflow");
-  const [workflowSubView, setWorkflowSubView] = useState<"list" | "wizard">("list");
+  const [activeTab, setActiveTab] = useState<"onboarding" | "workflow" | "settings" | "audit">("workflow");
+  const [workflowSubView, setWorkflowSubView] = useState<"list" | "studio">("list");
+  const [editingWorkflowId, setEditingWorkflowId] = useState<string | null>(null);
   const [user, setUser] = useState<UserProfile | null>(null);
   const [loadingUser, setLoadingUser] = useState(true);
+  const [sessionError, setSessionError] = useState<string | null>(null);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
 
   const loadSession = async () => {
     setLoadingUser(true);
+    setSessionError(null);
     try {
       const profile = await fetchUserProfile();
       setUser(profile);
       if (profile && profile.tenants.length === 0) {
         setActiveTab("onboarding");
       }
+    } catch (err) {
+      setSessionError(err instanceof ApiError ? err.message : "세션 확인 중 오류가 발생했습니다.");
+      setUser(null);
     } finally {
       setLoadingUser(false);
     }
@@ -59,6 +65,7 @@ export default function TenantConsolePage() {
 
   const handleWorkflowSaved = () => {
     setRefreshTrigger((prev) => prev + 1);
+    setEditingWorkflowId(null);
     setWorkflowSubView("list");
   };
 
@@ -66,6 +73,20 @@ export default function TenantConsolePage() {
     return (
       <div className="min-h-screen flex items-center justify-center bg-background text-muted-foreground text-xs font-mono">
         세션 확인 중...
+      </div>
+    );
+  }
+
+  if (sessionError) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-background p-4">
+        <div role="alert" className="w-full max-w-sm p-6 rounded border border-destructive/40 bg-card text-center space-y-4">
+          <h1 className="text-base font-bold text-foreground">연결 오류</h1>
+          <p className="text-xs text-muted-foreground">{sessionError}</p>
+          <Button type="button" size="sm" onClick={loadSession} className="w-full text-xs">
+            다시 시도
+          </Button>
+        </div>
       </div>
     );
   }
@@ -211,6 +232,16 @@ export default function TenantConsolePage() {
             <Settings className="w-3.5 h-3.5" /> 서버 연결 설정
           </button>
           <button
+            onClick={() => setActiveTab("settings")}
+            className={`py-3 px-1 border-b-2 font-medium text-xs sm:text-sm flex items-center gap-2 transition-colors shrink-0 ${
+              activeTab === "settings"
+                ? "border-primary text-primary font-semibold"
+                : "border-transparent text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            <Sliders className="w-3.5 h-3.5" /> 채팅 · 2FA 설정
+          </button>
+          <button
             onClick={() => setActiveTab("audit")}
             className={`py-3 px-1 border-b-2 font-medium text-xs sm:text-sm flex items-center gap-2 transition-colors shrink-0 ${
               activeTab === "audit"
@@ -225,13 +256,16 @@ export default function TenantConsolePage() {
 
       {/* 메인 컨텐츠 영역 */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 py-6">
-        {/* 탭 1: 워크플로우 자동화 (서브 세그먼트: 목록 <-> 위저드) */}
+        {/* 탭 1: 워크플로우 자동화 (서브 세그먼트: 목록 <-> 스튜디오) */}
         {activeTab === "workflow" && (
           <div className="space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2 border-b border-border/30">
               <div className="inline-flex rounded border border-border/60 bg-muted/40 p-0.5 text-xs">
                 <button
-                  onClick={() => setWorkflowSubView("list")}
+                  onClick={() => {
+                    setEditingWorkflowId(null);
+                    setWorkflowSubView("list");
+                  }}
                   className={`px-3 py-1.5 rounded transition-all font-medium flex items-center gap-1.5 ${
                     workflowSubView === "list"
                       ? "bg-card text-foreground shadow-sm font-semibold"
@@ -241,22 +275,28 @@ export default function TenantConsolePage() {
                   <ListFilter className="w-3.5 h-3.5" /> 연동 규칙 목록
                 </button>
                 <button
-                  onClick={() => setWorkflowSubView("wizard")}
+                  onClick={() => {
+                    setEditingWorkflowId(null);
+                    setWorkflowSubView("studio");
+                  }}
                   className={`px-3 py-1.5 rounded transition-all font-medium flex items-center gap-1.5 ${
-                    workflowSubView === "wizard"
+                    workflowSubView === "studio"
                       ? "bg-card text-foreground shadow-sm font-semibold"
                       : "text-muted-foreground hover:text-foreground"
                   }`}
                 >
-                  <PlusCircle className="w-3.5 h-3.5 text-primary" /> 새 규칙 만들기
+                  <PlusCircle className="w-3.5 h-3.5 text-primary" /> 노드 그래프 스튜디오
                 </button>
               </div>
 
               {workflowSubView === "list" && (
                 <Button
                   size="sm"
-                  onClick={() => setWorkflowSubView("wizard")}
-                  className="h-8 text-xs bg-primary hover:bg-primary/90 text-primary-foreground font-medium gap-1 self-start sm:self-auto"
+                  onClick={() => {
+                    setEditingWorkflowId(null);
+                    setWorkflowSubView("studio");
+                  }}
+                  className="hidden lg:inline-flex h-8 text-xs bg-primary hover:bg-primary/90 text-primary-foreground font-medium gap-1 self-start sm:self-auto"
                 >
                   <PlusCircle className="w-3.5 h-3.5" />
                   새 연동 규칙 만들기
@@ -268,10 +308,25 @@ export default function TenantConsolePage() {
               <WorkflowList
                 tenantId={currentTenant.tenantId}
                 refreshTrigger={refreshTrigger}
-                onCreateNew={() => setWorkflowSubView("wizard")}
+                onCreateNew={() => {
+                  setEditingWorkflowId(null);
+                  setWorkflowSubView("studio");
+                }}
+                onEdit={(id) => {
+                  setEditingWorkflowId(id);
+                  setWorkflowSubView("studio");
+                }}
               />
             ) : (
-              <WorkflowWizard tenantId={currentTenant.tenantId} onWorkflowSaved={handleWorkflowSaved} />
+              <WorkflowStudio
+                tenantId={currentTenant.tenantId}
+                editingWorkflowId={editingWorkflowId}
+                onWorkflowSaved={handleWorkflowSaved}
+                onCancel={() => {
+                  setEditingWorkflowId(null);
+                  setWorkflowSubView("list");
+                }}
+              />
             )}
           </div>
         )}
@@ -290,12 +345,18 @@ export default function TenantConsolePage() {
             <OnboardingView
               tenantId={currentTenant.tenantId}
               isOwner={isOwner}
+              ownedGuilds={user.ownedGuilds}
               onComplete={() => setActiveTab("workflow")}
             />
           </div>
         )}
 
-        {/* 탭 3: 테넌트 비즈니스 감사 로그 */}
+        {/* 탭 3: 채팅 릴레이 & 관리자 2FA Monitor 설정 */}
+        {activeTab === "settings" && (
+          <ServerSettingsPanel tenantId={currentTenant.tenantId} isOwner={isOwner} />
+        )}
+
+        {/* 탭 4: 테넌트 비즈니스 감사 로그 */}
         {activeTab === "audit" && (
           <AuditLogTable
             tenantId={currentTenant.tenantId}

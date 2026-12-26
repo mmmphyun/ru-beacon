@@ -73,33 +73,6 @@ export interface UpdateWorkflowRequest {
   activate?: boolean;
 }
 
-// Step 7에서 WorkflowWizard 삭제와 함께 제거 예정
-export interface WizardFormState {
-  workflowName: string;
-  description: string;
-  triggerType: "MINECRAFT_LEVEL_UP" | "MINECRAFT_ADVANCEMENT_DONE" | "DISCORD_BUTTON_CLICK" | "DISCORD_SLASH_COMMAND";
-  triggerParams: {
-    customId?: string;
-    advancementKey?: string;
-  };
-  enableCondition: boolean;
-  conditionField: string;
-  conditionOperator: "GREATER_OR_EQUAL" | "EQUALS" | "CONTAINS";
-  conditionValue: string;
-  actionType:
-    | "DISCORD_SEND_MESSAGE"
-    | "MINECRAFT_DISPATCH_COMMAND"
-    | "COMMAND_AND_DISCORD"
-    | "ATTENDANCE_REWARD_PIPELINE";
-  actionParams: {
-    channelId?: string;
-    message?: string;
-    roleId?: string;
-    command?: string;
-    totalLimit?: number;
-  };
-}
-
 export type PolicyMode = "DISABLED" | "MONITOR";
 
 export interface TenantConfig {
