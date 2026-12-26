@@ -95,6 +95,7 @@ export function OnboardingView({ tenantId, isOwner = true, ownedGuilds, onComple
   }, [ownedGuilds]);
 
   useEffect(() => {
+    setHasExistingTenant(false);
     fetchTenantDetail(tenantId)
       .then((res) => {
         if (!res) return;

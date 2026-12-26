@@ -13,6 +13,7 @@ vi.mock("@/lib/api", async () => {
     fetchWorkflowDetail: vi.fn(),
     createWorkflow: vi.fn(),
     deployWorkflow: vi.fn(),
+    publishPanel: vi.fn(),
     updateWorkflow: vi.fn(),
   };
 });
@@ -24,6 +25,7 @@ describe("WorkflowStudio", () => {
     vi.mocked(api.fetchDiscordRoles).mockResolvedValue([{ id: "999888777666555444", name: "멤버", color: 0, position: 1, managed: false }]);
     vi.mocked(api.createWorkflow).mockResolvedValue({ workflowId: "wf_new", version: 1, status: "DRAFT" });
     vi.mocked(api.deployWorkflow).mockResolvedValue({ workflowId: "wf_new", activeVersion: 1, status: "ACTIVE" });
+    vi.mocked(api.publishPanel).mockResolvedValue({ panelId: "pnl_1", status: "QUEUED", streamEntryId: "1-0" });
   });
 
   it("모바일 안내 문구와 스타터 팩 불러오기·실서버 적용 흐름을 동작시켜야 한다", async () => {
@@ -83,5 +85,110 @@ describe("WorkflowStudio", () => {
     fireEvent.click(screen.getByRole("button", { name: /임시 저장/ }));
     expect(await screen.findByText(/그래프 검증 오류를 먼저 해결/)).toBeDefined();
     expect(api.updateWorkflow).toHaveBeenCalledTimes(1);
+  });
+
+  it("DISCORD_OPEN_MODAL 노드의 custom_id 별칭을 정규화하고 fields가 비면 modalSchema를 제외해 게시해야 한다", async () => {
+    vi.mocked(api.fetchWorkflowDetail).mockResolvedValueOnce({
+      id: "wf_modal_alias",
+      tenantId: "t_1",
+      name: "모달 규칙",
+      description: "",
+      activeVersion: 1,
+      versions: [
+        {
+          id: "wfv_m1",
+          version: 1,
+          status: "ACTIVE",
+          definition: JSON.stringify({
+            version: 1,
+            trigger: { id: "t1", event_type: "discord.button.clicked", next_node_ids: ["e1", "m1"] },
+            nodes: [
+              {
+                id: "e1",
+                node_type: "DISCORD_SEND_EMBED",
+                inputs: { channel_id: "123456789012345678", embed_title: "안내", embed_description: "신청" },
+                next_node_ids: [],
+              },
+              {
+                id: "m1",
+                node_type: "DISCORD_OPEN_MODAL",
+                inputs: {
+                  custom_id: "btn_alias",
+                  modal_id: "",
+                  title: "별칭 모달",
+                  fields: [{ custom_id: "nick", label: "닉네임", style: "PARAGRAPH", required: true }],
+                },
+                next_node_ids: [],
+              },
+            ],
+          }),
+          publishedAt: null,
+          createdAt: "2026-12-20T00:00:00Z",
+        },
+      ],
+    });
+
+    render(<WorkflowStudio tenantId="t_1" editingWorkflowId="wf_modal_alias" />);
+    await waitFor(() => expect(screen.getByDisplayValue("모달 규칙")).toBeDefined());
+    fireEvent.click(screen.getByText("안내"));
+    fireEvent.click(await screen.findByRole("button", { name: /지정 채널에 버튼 패널 게시/ }));
+
+    await waitFor(() => {
+      expect(api.publishPanel).toHaveBeenCalledWith(
+        expect.objectContaining({
+          modalSchema: {
+            customId: "btn_alias",
+            title: "별칭 모달",
+            fields: [{ customId: "nick", label: "닉네임", style: "PARAGRAPH", required: true }],
+          },
+        })
+      );
+    });
+  });
+
+  it("DISCORD_OPEN_MODAL 노드의 fields가 비어 있으면 패널 게시에서 빈 modalSchema를 보내지 않아야 한다", async () => {
+    vi.mocked(api.fetchWorkflowDetail).mockResolvedValueOnce({
+      id: "wf_modal_empty",
+      tenantId: "t_1",
+      name: "빈 모달 규칙",
+      description: "",
+      activeVersion: 1,
+      versions: [
+        {
+          id: "wfv_m2",
+          version: 1,
+          status: "ACTIVE",
+          definition: JSON.stringify({
+            version: 1,
+            trigger: { id: "t1", event_type: "discord.button.clicked", next_node_ids: ["e1", "m1"] },
+            nodes: [
+              {
+                id: "e1",
+                node_type: "DISCORD_SEND_EMBED",
+                inputs: { channel_id: "123456789012345678", embed_title: "안내", embed_description: "신청" },
+                next_node_ids: [],
+              },
+              {
+                id: "m1",
+                node_type: "DISCORD_OPEN_MODAL",
+                inputs: { trigger_custom_id: "btn_empty", title: "빈 모달", fields: [] },
+                next_node_ids: [],
+              },
+            ],
+          }),
+          publishedAt: null,
+          createdAt: "2026-12-20T00:00:00Z",
+        },
+      ],
+    });
+
+    render(<WorkflowStudio tenantId="t_1" editingWorkflowId="wf_modal_empty" />);
+    await waitFor(() => expect(screen.getByDisplayValue("빈 모달 규칙")).toBeDefined());
+    fireEvent.click(screen.getByText("안내"));
+    fireEvent.click(await screen.findByRole("button", { name: /지정 채널에 버튼 패널 게시/ }));
+
+    await waitFor(() => {
+      expect(api.publishPanel).toHaveBeenCalledWith(expect.objectContaining({ modalSchema: null }));
+    });
   });
 });

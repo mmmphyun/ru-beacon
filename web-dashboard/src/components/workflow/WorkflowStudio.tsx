@@ -113,13 +113,30 @@ export function WorkflowStudio({
   const effectiveModalPreset = useMemo(() => {
     const modalNode = nodes.find((n) => n.data.nodeType === "DISCORD_OPEN_MODAL");
     if (modalNode) {
-      const fields = Array.isArray(modalNode.data.inputs.fields)
-        ? (modalNode.data.inputs.fields as PanelModalFieldItem[])
+      const rawFields = Array.isArray(modalNode.data.inputs.fields)
+        ? (modalNode.data.inputs.fields as Array<Partial<PanelModalFieldItem> & { custom_id?: string }>)
         : [];
-      const triggerCustomId = String(modalNode.data.inputs.trigger_custom_id || "open_apply_modal_btn");
+      const fields: PanelModalFieldItem[] = rawFields
+        .map((f) => ({
+          customId: String(f.customId ?? f.custom_id ?? "").trim(),
+          label: String(f.label ?? "").trim(),
+          style: (String(f.style ?? "SHORT").toUpperCase() === "PARAGRAPH" ? "PARAGRAPH" : "SHORT") as "SHORT" | "PARAGRAPH",
+          required: f.required ?? true,
+        }))
+        .filter((f) => f.customId.length > 0 && f.label.length > 0)
+        .slice(0, 5);
+      // 백엔드 PanelAndChatRoute는 modal.fields.size !in 1..5 시 400을 반환하므로 빈 배열이면 폴백
+      if (fields.length === 0) {
+        return activeStarter?.modalPanelPreset;
+      }
+      const triggerCustomId = String(
+        modalNode.data.inputs.trigger_custom_id || modalNode.data.inputs.custom_id || "open_apply_modal_btn"
+      ).trim() || "open_apply_modal_btn";
+      const modalId = String(modalNode.data.inputs.modal_id || "").trim() || triggerCustomId;
+      const title = String(modalNode.data.inputs.title || "").trim() || "신청서";
       const modalSchema: PanelModalSchema = {
-        customId: String(modalNode.data.inputs.modal_id || triggerCustomId),
-        title: String(modalNode.data.inputs.title || "신청서"),
+        customId: modalId,
+        title,
         fields,
       };
       return {
