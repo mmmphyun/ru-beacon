@@ -22,9 +22,6 @@ import {
 // Same-Origin 상대 경로: 운영은 Ingress, 로컬 개발은 next.config.mjs rewrites 프록시 사용
 const API_BASE = "";
 
-// Step 2에서 OnboardingView 정리와 함께 제거 예정
-export const IS_DEV_MOCK = false;
-
 export class ApiError extends Error {
   readonly status: number;
   readonly code?: string;

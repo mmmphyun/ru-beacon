@@ -122,7 +122,12 @@ describe("Same-Origin API client contract & zero mock fallback", () => {
   it("saveOnboarding은 ENFORCE 정책 모드를 클라이언트에서도 즉시 거부해야 한다", async () => {
     const fetchSpy = vi.spyOn(global, "fetch");
     await expect(
-      saveOnboarding({ tenantId: "t1", name: "n", discordGuildId: "123456789012345678", policyMode: "ENFORCE" })
+      saveOnboarding({
+        tenantId: "t1",
+        name: "n",
+        discordGuildId: "123456789012345678",
+        policyMode: "ENFORCE" as unknown as "MONITOR",
+      })
     ).rejects.toMatchObject({ status: 400, code: "INVALID_POLICY_MODE" });
     expect(fetchSpy).not.toHaveBeenCalled();
   });

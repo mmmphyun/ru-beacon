@@ -107,7 +107,7 @@ export interface TenantConfig {
   name: string;
   discordGuildId: string;
   adminRoleId?: string | null;
-  policyMode: PolicyMode | "ENFORCE"; // ENFORCE는 Step 2 OnboardingView 정리 시 제거
+  policyMode: PolicyMode;
   authChannelId?: string | null;
 }
 
