@@ -19,6 +19,7 @@ import {
   type StudioNode,
 } from "@/lib/workflow-graph";
 import { WORKFLOW_STARTER_PACKS, type StarterPack } from "@/lib/workflow-starters";
+import { trackFunnelStage } from "@/lib/funnel";
 import { WorkflowCanvas } from "./WorkflowCanvas";
 import { NodeInspector } from "./NodeInspector";
 import { Button } from "@/components/ui/button";
@@ -143,6 +144,9 @@ export function WorkflowStudio({
         if (activate) {
           await deployWorkflow(created.workflowId, created.version);
         }
+      }
+      if (activate) {
+        trackFunnelStage("FIRST_WORKFLOW_ACTIVE", { tenantId });
       }
       setStatusMsg({ ok: true, text: activate ? "실서버에 적용했습니다." : "임시 저장했습니다." });
       onWorkflowSaved?.(activate);

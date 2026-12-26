@@ -1,8 +1,24 @@
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeAll, afterEach } from "vitest";
 import React from "react";
 import { render, screen, waitFor } from "@testing-library/react";
 import TenantConsolePage from "../app/app/page";
 import * as api from "@/lib/api";
+
+beforeAll(() => {
+  Object.defineProperty(window, "matchMedia", {
+    writable: true,
+    value: (query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }),
+  });
+});
 
 describe("TenantConsolePage", () => {
   afterEach(() => {
@@ -29,5 +45,25 @@ describe("TenantConsolePage", () => {
       expect(screen.getByRole("alert").textContent).toContain("서버 점검 중입니다.");
       expect(screen.getByRole("button", { name: "다시 시도" })).toBeDefined();
     });
+  });
+
+  it("인증된 사용자에게 피드백 버튼과 노드 그래프 스튜디오 탭을 노출하고 LOGIN_SUCCESS를 기록해야 한다", async () => {
+    vi.spyOn(api, "fetchUserProfile").mockResolvedValueOnce({
+      discordUserId: "u_1",
+      username: "Owner",
+      avatar: null,
+      isPlatformSuperAdmin: false,
+      tenants: [{ tenantId: "t_1", guildName: "테스트 서버", role: "OWNER" }],
+    });
+    vi.spyOn(api, "fetchWorkflows").mockResolvedValueOnce([]);
+    const funnelSpy = vi.spyOn(api, "sendFunnelEvent").mockResolvedValue(true);
+
+    render(<TenantConsolePage />);
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /의견 보내기/ })).toBeDefined();
+      expect(screen.getByText("채팅 · 2FA 설정")).toBeDefined();
+    });
+    expect(funnelSpy).toHaveBeenCalledWith(expect.objectContaining({ stage: "LOGIN_SUCCESS", tenantId: "t_1" }));
   });
 });

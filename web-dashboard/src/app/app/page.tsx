@@ -7,6 +7,8 @@ import { WorkflowList } from "@/components/workflow/WorkflowList";
 import { OnboardingView } from "@/components/onboarding/OnboardingView";
 import { AuditLogTable } from "@/components/audit/AuditLogTable";
 import { ServerSettingsPanel } from "@/components/settings/ServerSettingsPanel";
+import { FeedbackModal } from "@/components/feedback/FeedbackModal";
+import { trackFunnelStage } from "@/lib/funnel";
 import { ApiError, fetchUserProfile, devMockLogin, getDiscordLoginUrl, logoutUser } from "@/lib/api";
 import { UserProfile } from "@/types/workflow";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
@@ -39,8 +41,11 @@ export default function TenantConsolePage() {
     try {
       const profile = await fetchUserProfile();
       setUser(profile);
-      if (profile && profile.tenants.length === 0) {
-        setActiveTab("onboarding");
+      if (profile) {
+        trackFunnelStage("LOGIN_SUCCESS", { tenantId: profile.tenants[0]?.tenantId ?? null });
+        if (profile.tenants.length === 0) {
+          setActiveTab("onboarding");
+        }
       }
     } catch (err) {
       setSessionError(err instanceof ApiError ? err.message : "세션 확인 중 오류가 발생했습니다.");
@@ -365,6 +370,8 @@ export default function TenantConsolePage() {
           />
         )}
       </main>
+
+      <FeedbackModal tenantId={currentTenant.tenantId} />
     </div>
   );
 }

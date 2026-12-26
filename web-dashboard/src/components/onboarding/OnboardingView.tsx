@@ -16,6 +16,7 @@ import {
   generatePluginConfigYaml,
   SNOWFLAKE_REGEX,
 } from "@/lib/plugin-config";
+import { trackFunnelStage } from "@/lib/funnel";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -135,6 +136,7 @@ export function OnboardingView({ tenantId, isOwner = true, ownedGuilds, onComple
           if (onlineInst) {
             setIsOnline(true);
             setLastPingTime(new Date().toLocaleTimeString("ko-KR"));
+            trackFunnelStage("FIRST_HEARTBEAT", { tenantId: activeTenantId });
             if (pollingRef.current) clearInterval(pollingRef.current);
           }
         } catch {
@@ -177,6 +179,7 @@ export function OnboardingView({ tenantId, isOwner = true, ownedGuilds, onComple
         adminRoleId: config.adminRoleId?.trim() || null,
         authChannelId: config.authChannelId?.trim() || null,
       });
+      trackFunnelStage("ONBOARDING_COMPLETE", { tenantId: activeTenantId });
       setCurrentStep(2);
     } catch (err) {
       setErrorMsg(getErrorMessage(err, "온보딩 설정 저장에 실패했습니다."));
