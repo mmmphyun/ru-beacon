@@ -197,12 +197,12 @@ export function WorkflowCanvas({
 
         <div className="flex items-center gap-1.5">
           <span
-            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-mono ${
+            className={`score inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] ${
               errorCount > 0
                 ? "border-destructive/40 bg-destructive/10 text-destructive"
                 : warningCount > 0
-                ? "border-amber-500/40 bg-amber-500/10 text-amber-500"
-                : "border-emerald-500/30 bg-emerald-500/10 text-emerald-500"
+                ? "border-warning/40 bg-warning/10 text-warning"
+                : "border-success/30 bg-success/10 text-success"
             }`}
           >
             {errorCount > 0 || warningCount > 0 ? (
@@ -259,9 +259,9 @@ export function WorkflowCanvas({
           fitView
           deleteKeyCode={["Backspace", "Delete"]}
         >
-          <Background color="var(--border)" gap={20} />
+          <Background color="hsl(var(--border))" gap={20} />
           <Controls showInteractive={false} />
-          <MiniMap nodeColor="var(--border)" maskColor="rgb(20 20 20 / 0.75)" />
+          <MiniMap nodeColor="hsl(var(--border))" maskColor="hsl(var(--background) / 0.78)" />
         </ReactFlow>
       </div>
     </div>

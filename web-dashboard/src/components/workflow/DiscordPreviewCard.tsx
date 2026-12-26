@@ -30,10 +30,10 @@ function safeBorderColor(raw?: string): string {
 
 function buttonStyleClass(style?: string): string {
   switch ((style || "PRIMARY").toUpperCase()) {
-    case "SUCCESS": return "bg-emerald-600 text-white";
-    case "DANGER": return "bg-red-600 text-white";
-    case "SECONDARY": return "bg-zinc-600 text-white";
-    default: return "bg-[#5865F2] text-white";
+    case "SUCCESS": return "bg-success text-success-foreground";
+    case "DANGER": return "bg-destructive text-destructive-foreground";
+    case "SECONDARY": return "bg-secondary text-secondary-foreground";
+    default: return "bg-discord text-white";
   }
 }
 
@@ -77,7 +77,7 @@ export function DiscordPreviewCard({
         <div className="space-y-2">
           <div className="flex items-center gap-1.5 text-[11px]">
             <span className="font-semibold text-foreground">Ru-Beacon</span>
-            <span className="rounded bg-[#5865F2] px-1 py-0.5 text-[9px] font-mono text-white leading-none">APP</span>
+            <span className="rounded bg-discord px-1 py-0.5 text-[9px] font-mono text-white leading-none">APP</span>
           </div>
 
           {mode === "message" ? (

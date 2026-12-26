@@ -76,7 +76,7 @@ export function WorkflowList({ tenantId, refreshTrigger, onCreateNew, onEdit }: 
           <div>
             <CardTitle className="text-base font-semibold text-foreground flex items-center gap-2">
               <span>등록된 워크플로우 목록</span>
-              <Badge variant="outline" className="text-[10px] font-mono">
+              <Badge variant="outline" className="score text-[10px]">
                 활성 {activeCount} / {MAX_ACTIVE_WORKFLOWS}
               </Badge>
             </CardTitle>
@@ -108,6 +108,9 @@ export function WorkflowList({ tenantId, refreshTrigger, onCreateNew, onEdit }: 
                 새 연동 규칙 만들기
               </Button>
             )}
+            <p className="lg:hidden text-[11px] text-muted-foreground pt-1">
+              새 규칙 생성과 그래프 편집은 데스크톱 화면에서 지원합니다.
+            </p>
           </div>
         ) : (
           <div className="space-y-2.5">
@@ -144,7 +147,7 @@ export function WorkflowList({ tenantId, refreshTrigger, onCreateNew, onEdit }: 
                       onClick={() => handleToggle(wf)}
                       className="h-8 text-xs gap-1"
                     >
-                      <Power className={`w-3.5 h-3.5 ${isActive ? "text-emerald-500" : "text-muted-foreground"}`} />
+                      <Power className={`w-3.5 h-3.5 ${isActive ? "text-success" : "text-muted-foreground"}`} />
                       {isActive ? "끄기" : "켜기"}
                     </Button>
                     {onEdit && (

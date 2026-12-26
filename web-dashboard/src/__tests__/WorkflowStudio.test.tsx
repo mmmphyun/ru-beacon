@@ -31,7 +31,12 @@ describe("WorkflowStudio", () => {
   it("모바일 안내 문구와 스타터 팩 불러오기·실서버 적용 흐름을 동작시켜야 한다", async () => {
     render(<WorkflowStudio tenantId="t_1" />);
     expect(screen.getByText(/그래프 편집은 데스크톱 화면에서 지원합니다/)).toBeDefined();
-    expect(screen.getByRole("button", { name: /스타터 팩 불러오기/ })).toBeDefined();
+    const starterBtn = screen.getByRole("button", { name: /스타터 팩 불러오기/ });
+    expect(starterBtn.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(starterBtn);
+    expect(starterBtn.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(starterBtn.getAttribute("aria-expanded")).toBe("false");
 
     fireEvent.click(screen.getByRole("button", { name: /실서버 적용/ }));
     await waitFor(() => {

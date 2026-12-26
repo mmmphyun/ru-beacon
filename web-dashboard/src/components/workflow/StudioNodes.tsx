@@ -9,7 +9,7 @@ import { Zap, GitBranch, MessageSquare, Terminal, Gift, AlertTriangle } from "lu
 function nodeBorderClass(selected?: boolean, hasError?: boolean, isOrphan?: boolean): string {
   if (hasError) return "border-destructive ring-1 ring-destructive/40";
   if (selected) return "border-primary ring-1 ring-primary/40";
-  if (isOrphan) return "border-amber-500/70";
+  if (isOrphan) return "border-warning/70";
   return "border-border hover:border-muted-foreground/60";
 }
 
@@ -55,7 +55,7 @@ function NodeShell({
       {(hasError || isOrphan) && (
         <div
           className={`mt-1.5 flex items-center gap-1 text-[10px] font-mono ${
-            hasError ? "text-destructive" : "text-amber-500"
+            hasError ? "text-destructive" : "text-warning"
           }`}
         >
           <AlertTriangle className="w-3 h-3 shrink-0" />
@@ -92,14 +92,14 @@ export function ConditionNode({ data, selected }: NodeProps<StudioNode>) {
       title={data.label}
       tag="COND"
       subtitle={subtitle}
-      icon={<GitBranch className="w-3.5 h-3.5 text-amber-500 shrink-0" />}
+      icon={<GitBranch className="w-3.5 h-3.5 text-warning shrink-0" />}
       selected={selected}
       hasError={data.hasError}
       isOrphan={data.isOrphan}
     >
       <Handle type="target" position={Position.Left} className="!w-2.5 !h-2.5 !bg-muted-foreground !border-background" />
       <div className="mt-2 flex flex-col gap-1 items-end text-[9px] font-mono">
-        <span className="text-emerald-500 pr-2">참 (on_true)</span>
+        <span className="text-success pr-2">참 (on_true)</span>
         <span className="text-muted-foreground pr-2">거짓 (on_false)</span>
       </div>
       <Handle
@@ -107,7 +107,7 @@ export function ConditionNode({ data, selected }: NodeProps<StudioNode>) {
         type="source"
         position={Position.Right}
         style={{ top: "68%" }}
-        className="!w-2.5 !h-2.5 !bg-emerald-500 !border-background"
+        className="!w-2.5 !h-2.5 !bg-success !border-background"
       />
       <Handle
         id="on_false"
@@ -134,7 +134,7 @@ export function DiscordActionNode({ data, selected }: NodeProps<StudioNode>) {
       title={data.label}
       tag="DISCORD"
       subtitle={subtitle}
-      icon={<MessageSquare className="w-3.5 h-3.5 text-[#5865F2] shrink-0" />}
+      icon={<MessageSquare className="w-3.5 h-3.5 text-discord shrink-0" />}
       selected={selected}
       hasError={data.hasError}
       isOrphan={data.isOrphan}
@@ -151,7 +151,7 @@ export function MinecraftCommandNode({ data, selected }: NodeProps<StudioNode>) 
       title={data.label}
       tag="MC CMD"
       subtitle={String(data.inputs.command || "명령어 미입력")}
-      icon={<Terminal className="w-3.5 h-3.5 text-emerald-500 shrink-0" />}
+      icon={<Terminal className="w-3.5 h-3.5 text-success shrink-0" />}
       selected={selected}
       hasError={data.hasError}
       isOrphan={data.isOrphan}

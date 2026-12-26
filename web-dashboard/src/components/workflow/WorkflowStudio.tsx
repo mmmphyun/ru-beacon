@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { DiscordChannelItem, DiscordRoleItem, PanelModalFieldItem, PanelModalSchema, WorkflowDefinition } from "@/types/workflow";
 import {
   ApiError,
@@ -58,6 +58,27 @@ export function WorkflowStudio({
   const [saving, setSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [starterMenuOpen, setStarterMenuOpen] = useState(false);
+  const starterMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!starterMenuOpen) return;
+    const handlePointerDown = (e: PointerEvent) => {
+      if (starterMenuRef.current && !starterMenuRef.current.contains(e.target as Node)) {
+        setStarterMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setStarterMenuOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [starterMenuOpen]);
 
   useEffect(() => {
     fetchDiscordChannels(tenantId).then(setChannels).catch(() => setChannels([]));
@@ -230,8 +251,8 @@ export function WorkflowStudio({
   return (
     <div className="space-y-3">
       {/* 1024px(lg) 미만 모바일/태블릿 조회 전용 안내 배너 */}
-      <div className="lg:hidden rounded border border-amber-500/40 bg-amber-500/10 p-4 text-xs text-foreground space-y-2">
-        <div className="flex items-center gap-2 font-semibold text-amber-400">
+      <div className="lg:hidden rounded border border-warning/40 bg-warning/10 p-4 text-xs text-foreground space-y-2">
+        <div className="flex items-center gap-2 font-semibold text-warning">
           <Monitor className="w-4 h-4 shrink-0" />
           <span>데스크톱 화면 전용 편집기</span>
         </div>
@@ -248,11 +269,13 @@ export function WorkflowStudio({
       {/* 데스크톱(>= 1024px) 2단 노드 그래프 스튜디오 */}
       <div className="hidden lg:block space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-border bg-card px-3 py-2">
-          <div className="flex items-center gap-2 relative">
+          <div ref={starterMenuRef} className="flex items-center gap-2 relative">
             <Button
               type="button"
               variant="outline"
               size="sm"
+              aria-expanded={starterMenuOpen}
+              aria-haspopup="menu"
               onClick={() => setStarterMenuOpen((v) => !v)}
               className="h-8 text-xs gap-1.5"
             >
@@ -260,13 +283,17 @@ export function WorkflowStudio({
               스타터 팩 불러오기
             </Button>
             {starterMenuOpen && (
-              <div className="absolute left-0 top-10 z-30 w-80 rounded border border-border bg-card p-1.5 shadow-lg space-y-1">
+              <div
+                role="menu"
+                className="absolute left-0 top-10 z-30 w-80 rounded border border-border bg-card p-1.5 shadow-elevation-3 space-y-1"
+              >
                 {WORKFLOW_STARTER_PACKS.map((pack) => (
                   <button
                     key={pack.id}
                     type="button"
+                    role="menuitem"
                     onClick={() => applyStarterPack(pack)}
-                    className="w-full rounded px-2.5 py-2 text-left hover:bg-surface transition-colors"
+                    className="w-full rounded px-2.5 py-2 text-left hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors"
                   >
                     <div className="text-xs font-semibold text-foreground">{pack.name}</div>
                     <div className="text-[11px] text-muted-foreground">{pack.description}</div>
@@ -314,7 +341,7 @@ export function WorkflowStudio({
             role={statusMsg.ok ? "status" : "alert"}
             className={`flex items-center gap-2 rounded border px-3 py-2 text-xs ${
               statusMsg.ok
-                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-500"
+                ? "border-success/30 bg-success/10 text-success"
                 : "border-destructive/40 bg-destructive/10 text-destructive"
             }`}
           >

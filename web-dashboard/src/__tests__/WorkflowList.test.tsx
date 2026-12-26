@@ -48,4 +48,13 @@ describe("WorkflowList CRUD", () => {
     fireEvent.click(screen.getByRole("button", { name: /삭제 확인/ }));
     await waitFor(() => expect(api.deleteWorkflow).toHaveBeenCalledWith("wf_1"));
   });
+
+  it("빈 상태 카드에 모바일 편집 제한 안내 문구를 노출해야 한다", async () => {
+    vi.mocked(api.fetchWorkflows).mockResolvedValue([]);
+    render(<WorkflowList tenantId="t_1" onCreateNew={vi.fn()} />);
+    await waitFor(() => {
+      expect(screen.getByText("등록된 연동 규칙이 없습니다.")).toBeDefined();
+      expect(screen.getByText("새 규칙 생성과 그래프 편집은 데스크톱 화면에서 지원합니다.")).toBeDefined();
+    });
+  });
 });

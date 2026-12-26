@@ -111,13 +111,14 @@ export function NodeInspector({
           ))}
         </select>
       ) : (
-        <Input
-          id="insp-channel"
-          inputMode="numeric"
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder="123456789012345678"
-        />
+          <Input
+            id="insp-channel"
+            inputMode="numeric"
+            className="font-mono"
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            placeholder="123456789012345678"
+          />
       )}
     </div>
   );
@@ -142,13 +143,14 @@ export function NodeInspector({
           ))}
         </select>
       ) : (
-        <Input
-          id="insp-role"
-          inputMode="numeric"
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder="999888777666555444"
-        />
+          <Input
+            id="insp-role"
+            inputMode="numeric"
+            className="font-mono"
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            placeholder="999888777666555444"
+          />
       )}
     </div>
   );
@@ -284,6 +286,7 @@ export function NodeInspector({
                 </label>
                 <Input
                   id="insp-filter-custom-id"
+                  className="font-mono"
                   value={selectedNode.data.filters?.custom_id || ""}
                   onChange={(e) =>
                     onUpdateNode(selectedNode.id, {
@@ -313,7 +316,7 @@ export function NodeInspector({
                   id="insp-op"
                   value={String(selectedNode.data.inputs.operator || "EQUALS")}
                   onChange={(e) => onUpdateNode(selectedNode.id, { inputs: { ...selectedNode.data.inputs, operator: e.target.value } })}
-                  className="w-full h-9 rounded border border-input bg-background px-2.5 text-xs text-foreground"
+                  className="w-full h-9 rounded border border-input bg-background px-2.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                 >
                   {CONDITION_OPERATORS.map((op) => (
                     <option key={op.value} value={op.value}>{op.label}</option>
@@ -348,7 +351,7 @@ export function NodeInspector({
                     inputs: { ...found.defaults },
                   });
                 }}
-                className="w-full h-9 rounded border border-input bg-background px-2.5 text-xs text-foreground"
+                className="w-full h-9 rounded border border-input bg-background px-2.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
               >
                 {DISCORD_SUBTYPES.map((s) => (
                   <option key={s.value} value={s.value}>{s.label} ({s.value})</option>
@@ -414,7 +417,7 @@ export function NodeInspector({
               {panelStatus && (
                 <div
                   role={panelStatus.ok ? "status" : "alert"}
-                  className={`flex items-center gap-1.5 text-[11px] ${panelStatus.ok ? "text-emerald-500" : "text-destructive"}`}
+                  className={`flex items-center gap-1.5 text-[11px] ${panelStatus.ok ? "text-success" : "text-destructive"}`}
                 >
                   {panelStatus.ok ? <Check className="w-3.5 h-3.5 shrink-0" /> : <AlertTriangle className="w-3.5 h-3.5 shrink-0" />}
                   <span>{panelStatus.text}</span>
@@ -436,7 +439,7 @@ export function NodeInspector({
                   maxLength={2000}
                   value={String(selectedNode.data.inputs.message || "")}
                   onChange={(e) => onUpdateNode(selectedNode.id, { inputs: { ...selectedNode.data.inputs, message: e.target.value } })}
-                  className="w-full rounded border border-input bg-background px-2.5 py-2 text-xs text-foreground"
+                  className="w-full rounded border border-input bg-background px-2.5 py-2 text-xs text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                 />
               </div>
               {renderVarChips("message")}
@@ -536,6 +539,7 @@ export function NodeInspector({
                       <div className="flex items-center gap-1.5">
                         <Input
                           aria-label={`모달 필드 ${idx + 1} ID`}
+                          className="font-mono"
                           value={f.customId}
                           onChange={(e) => updateField(idx, { customId: e.target.value })}
                         />
@@ -543,7 +547,7 @@ export function NodeInspector({
                           aria-label={`모달 필드 ${idx + 1} 유형`}
                           value={f.style}
                           onChange={(e) => updateField(idx, { style: e.target.value as "SHORT" | "PARAGRAPH" })}
-                          className="h-9 rounded border border-input bg-background px-2 text-[11px]"
+                          className="h-9 rounded border border-input bg-background px-2 text-[11px] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                         >
                           <option value="SHORT">SHORT</option>
                           <option value="PARAGRAPH">PARAGRAPH</option>
@@ -578,13 +582,14 @@ export function NodeInspector({
                 <label htmlFor="insp-cmd" className="text-[11px] font-semibold text-foreground">실행할 명령어</label>
                 <Input
                   id="insp-cmd"
+                  className="font-mono"
                   value={String(selectedNode.data.inputs.command || "")}
                   onChange={(e) => onUpdateNode(selectedNode.id, { inputs: { ...selectedNode.data.inputs, command: e.target.value } })}
                   placeholder="give {User_Nickname} diamond 3"
                 />
               </div>
               {checkHardBlockedCommand(String(selectedNode.data.inputs.command || "")) && (
-                <div role="alert" className="flex items-center gap-1.5 text-[11px] text-amber-500">
+                <div role="alert" className="flex items-center gap-1.5 text-[11px] text-warning">
                   <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                   <span>{checkHardBlockedCommand(String(selectedNode.data.inputs.command || ""))}</span>
                 </div>
@@ -601,7 +606,7 @@ export function NodeInspector({
                   id="insp-att-action"
                   value={String(selectedNode.data.inputs.action || "RESERVE")}
                   onChange={(e) => onUpdateNode(selectedNode.id, { inputs: { ...selectedNode.data.inputs, action: e.target.value } })}
-                  className="w-full h-9 rounded border border-input bg-background px-2.5 text-xs text-foreground"
+                  className="w-full h-9 rounded border border-input bg-background px-2.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                 >
                   <option value="RESERVE">예약 (RESERVE)</option>
                   <option value="COMMIT">확정 (COMMIT)</option>
@@ -630,7 +635,7 @@ export function NodeInspector({
           {nodeIssues.map((issue, idx) => (
             <div
               key={`${issue.level}-${idx}`}
-              className={`flex items-start gap-1.5 text-[11px] ${issue.level === "error" ? "text-destructive" : "text-amber-500"}`}
+              className={`flex items-start gap-1.5 text-[11px] ${issue.level === "error" ? "text-destructive" : "text-warning"}`}
             >
               <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
               <span>{issue.message}</span>
