@@ -102,7 +102,7 @@ export function AuditLogTable({
                 <tbody className="divide-y divide-border/20 font-sans">
                   {logs.map((log) => (
                     <tr key={log.id} className="hover:bg-muted/20 transition-colors">
-                      <td className="py-2.5 px-3 whitespace-nowrap text-muted-foreground font-mono text-[11px]">
+                      <td className="score py-2.5 px-3 whitespace-nowrap text-muted-foreground text-[11px]">
                         {new Date(log.createdAt).toLocaleString("ko-KR", {
                           month: "2-digit",
                           day: "2-digit",
@@ -126,7 +126,7 @@ export function AuditLogTable({
                       </td>
                       <td className="py-2.5 px-3 whitespace-nowrap">
                         {log.status === "SUCCESS" ? (
-                          <span className="inline-flex items-center gap-1 text-emerald-500 font-medium text-[11px]">
+                          <span className="inline-flex items-center gap-1 text-success font-medium text-[11px]">
                             <CheckCircle2 className="w-3.5 h-3.5" /> 성공
                           </span>
                         ) : (

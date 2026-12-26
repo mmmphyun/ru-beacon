@@ -125,7 +125,7 @@ export function FeedbackModal({ tenantId }: FeedbackModalProps) {
         type="button"
         size="sm"
         onClick={openModal}
-        className="fixed bottom-5 right-5 z-40 h-9 px-3.5 rounded-full shadow-lg gap-1.5"
+        className="fixed bottom-5 right-5 z-40 h-9 px-3.5 rounded shadow-elevation-3 gap-1.5"
       >
         <MessageSquarePlus className="w-4 h-4" />
         의견 보내기
@@ -134,7 +134,7 @@ export function FeedbackModal({ tenantId }: FeedbackModalProps) {
       {toast && (
         <div
           role="status"
-          className="fixed bottom-16 right-5 z-50 flex items-center gap-2 rounded border border-emerald-500/40 bg-card px-3.5 py-2.5 text-xs text-emerald-500 shadow-lg"
+          className="fixed bottom-16 right-5 z-50 flex items-center gap-2 rounded border border-success/40 bg-card px-3.5 py-2.5 text-xs text-success shadow-elevation-3"
         >
           <Check className="w-4 h-4 shrink-0" />
           <span>{toast}</span>
@@ -161,7 +161,7 @@ export function FeedbackModal({ tenantId }: FeedbackModalProps) {
               type="button"
               onClick={closeModal}
               aria-label="피드백 창 닫기"
-              className="p-1 rounded text-muted-foreground hover:text-foreground"
+              className="p-1 rounded text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <X className="w-4 h-4" />
             </button>
@@ -198,7 +198,7 @@ export function FeedbackModal({ tenantId }: FeedbackModalProps) {
               <label htmlFor="feedback-message" className="text-xs font-semibold text-foreground">
                 내용
               </label>
-              <span className="text-[10px] font-mono text-muted-foreground">
+              <span className="score text-[10px] text-muted-foreground">
                 {trimmedLen} / {MAX_LEN}
               </span>
             </div>

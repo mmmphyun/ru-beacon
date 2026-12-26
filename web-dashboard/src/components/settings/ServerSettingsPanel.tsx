@@ -133,7 +133,7 @@ export function ServerSettingsPanel({ tenantId, isOwner }: ServerSettingsPanelPr
         id={id}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="w-full h-9 rounded border border-input bg-background px-2.5 text-xs text-foreground"
+        className="w-full h-9 rounded border border-input bg-background px-2.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
       >
         <option value="">채널 선택 안 함</option>
         {channels.map((ch) => (
@@ -180,7 +180,7 @@ export function ServerSettingsPanel({ tenantId, isOwner }: ServerSettingsPanelPr
               <Input id="relay-dc-fmt" maxLength={128} value={discordFormat} onChange={(e) => setDiscordFormat(e.target.value)} />
             </div>
             {relayStatus && (
-              <div role={relayStatus.ok ? "status" : "alert"} className={`flex items-center gap-1.5 text-xs ${relayStatus.ok ? "text-emerald-500" : "text-destructive"}`}>
+              <div role={relayStatus.ok ? "status" : "alert"} className={`flex items-center gap-1.5 text-xs ${relayStatus.ok ? "text-success" : "text-destructive"}`}>
                 {relayStatus.ok ? <Check className="w-3.5 h-3.5" /> : <AlertTriangle className="w-3.5 h-3.5" />}
                 <span>{relayStatus.text}</span>
               </div>
@@ -211,7 +211,7 @@ export function ServerSettingsPanel({ tenantId, isOwner }: ServerSettingsPanelPr
                 value={policyMode}
                 disabled={!isOwner}
                 onChange={(e) => setPolicyMode(e.target.value as PolicyMode)}
-                className="w-full h-9 rounded border border-input bg-background px-2.5 text-xs text-foreground disabled:opacity-50"
+                className="w-full h-9 rounded border border-input bg-background px-2.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50"
               >
                 <option value="MONITOR">MONITOR (알림·감사 로그 전용)</option>
                 <option value="DISABLED">DISABLED (비활성화)</option>
@@ -225,7 +225,7 @@ export function ServerSettingsPanel({ tenantId, isOwner }: ServerSettingsPanelPr
                   value={adminRoleId}
                   disabled={!isOwner}
                   onChange={(e) => setAdminRoleId(e.target.value)}
-                  className="w-full h-9 rounded border border-input bg-background px-2.5 text-xs text-foreground disabled:opacity-50"
+                  className="w-full h-9 rounded border border-input bg-background px-2.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50"
                 >
                   <option value="">역할 선택 안 함</option>
                   {roles.map((r) => (
@@ -241,7 +241,7 @@ export function ServerSettingsPanel({ tenantId, isOwner }: ServerSettingsPanelPr
               {renderChannelField("sec-auth-channel", authChannelId, setAuthChannelId)}
             </div>
             {policyStatus && (
-              <div role={policyStatus.ok ? "status" : "alert"} className={`flex items-center gap-1.5 text-xs ${policyStatus.ok ? "text-emerald-500" : "text-destructive"}`}>
+              <div role={policyStatus.ok ? "status" : "alert"} className={`flex items-center gap-1.5 text-xs ${policyStatus.ok ? "text-success" : "text-destructive"}`}>
                 {policyStatus.ok ? <Check className="w-3.5 h-3.5" /> : <AlertTriangle className="w-3.5 h-3.5" />}
                 <span>{policyStatus.text}</span>
               </div>

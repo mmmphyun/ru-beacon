@@ -108,6 +108,9 @@ describe("OnboardingView 3-Step Wizard", () => {
     expect(policySelect.textContent).toContain("MONITOR");
     expect(policySelect.textContent).toContain("DISABLED");
     expect(policySelect.textContent).not.toContain("ENFORCE (");
+    const stepNav = screen.getByRole("navigation", { name: "온보딩 진행 단계" });
+    expect(stepNav.className).toContain("grid-cols-1");
+    expect(stepNav.className).toContain("sm:grid-cols-3");
   });
 
   it("길드 전환 후 Step 2 토큰 발급과 Step 3 폴링이 변경된 config.tenantId를 사용해야 한다", async () => {

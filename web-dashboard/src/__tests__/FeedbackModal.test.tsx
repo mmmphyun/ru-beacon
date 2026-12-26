@@ -29,6 +29,8 @@ describe("FeedbackModal & trackFunnelStage", () => {
     expect(dialog?.hasAttribute("open")).toBe(true);
     expect(dialog?.getAttribute("role")).toBeNull();
     expect(dialog?.getAttribute("aria-modal")).toBeNull();
+    const closeBtn = screen.getByRole("button", { name: "피드백 창 닫기" });
+    expect(closeBtn.className).toContain("focus-visible:ring-2");
 
     const textarea = screen.getByLabelText("내용");
     fireEvent.change(textarea, { target: { value: "짧음" } });

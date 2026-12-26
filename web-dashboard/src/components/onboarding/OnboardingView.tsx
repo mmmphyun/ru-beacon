@@ -242,7 +242,7 @@ export function OnboardingView({ tenantId, isOwner = true, ownedGuilds, onComple
         </p>
       </div>
 
-      <nav aria-label="온보딩 진행 단계" className="grid grid-cols-3 gap-2">
+      <nav aria-label="온보딩 진행 단계" className="grid grid-cols-1 sm:grid-cols-3 gap-2">
         {[
           { step: 1 as const, label: "Step 1. 디스코드 서버 연결", Icon: Bot },
           { step: 2 as const, label: "Step 2. 인스턴스 토큰 발급", Icon: Key },
@@ -356,6 +356,7 @@ export function OnboardingView({ tenantId, isOwner = true, ownedGuilds, onComple
                   <Input
                     id="onb-guild-id"
                     inputMode="numeric"
+                    className="font-mono"
                     value={config.discordGuildId}
                     onChange={(e) => setConfig({ ...config, discordGuildId: e.target.value })}
                     placeholder="123456789012345678"
@@ -398,6 +399,7 @@ export function OnboardingView({ tenantId, isOwner = true, ownedGuilds, onComple
                     <Input
                       id="onb-admin-role"
                       inputMode="numeric"
+                      className="font-mono"
                       value={config.adminRoleId || ""}
                       onChange={(e) => setConfig({ ...config, adminRoleId: e.target.value })}
                       placeholder="Discord 관리자 역할 ID (선택)"
@@ -427,6 +429,7 @@ export function OnboardingView({ tenantId, isOwner = true, ownedGuilds, onComple
                     <Input
                       id="onb-auth-channel"
                       inputMode="numeric"
+                      className="font-mono"
                       value={config.authChannelId || ""}
                       onChange={(e) => setConfig({ ...config, authChannelId: e.target.value })}
                       placeholder="Discord 알림 채널 ID (선택)"
@@ -531,7 +534,7 @@ export function OnboardingView({ tenantId, isOwner = true, ownedGuilds, onComple
                   onClick={() => copyToClipboard(generatedYaml)}
                   className="h-6 text-[11px] border-border hover:bg-muted gap-1 px-2 font-mono shrink-0"
                 >
-                  {copied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                  {copied ? <Check className="w-3 h-3 text-success" /> : <Copy className="w-3 h-3" />}
                   {copied ? "복사 완료" : "설정 내용 전체 복사"}
                 </Button>
               </div>
@@ -584,7 +587,7 @@ export function OnboardingView({ tenantId, isOwner = true, ownedGuilds, onComple
               <div className="w-16 h-16 mx-auto rounded-full border border-primary/40 flex items-center justify-center bg-card">
                 <div
                   className={`w-4 h-4 rounded-full ${
-                    isOnline ? "bg-emerald-400" : "bg-primary animate-pulse"
+                    isOnline ? "bg-success" : "bg-primary animate-pulse"
                   }`}
                 />
               </div>
@@ -614,7 +617,7 @@ export function OnboardingView({ tenantId, isOwner = true, ownedGuilds, onComple
                 </div>
               ) : (
                 <div className="space-y-2" role="status">
-                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs font-semibold font-mono">
+                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded bg-success/10 border border-success/30 text-success text-xs font-semibold font-mono">
                     <Check className="w-3.5 h-3.5" />
                     연결되었습니다. 이제 원클릭 스타터 팩으로 첫 규칙을 켜 보세요.
                   </div>
