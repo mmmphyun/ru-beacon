@@ -5,6 +5,7 @@ import type {
   DiscordChannelItem,
   DiscordRoleItem,
   PanelButtonItem,
+  PanelModalFieldItem,
   PanelModalSchema,
 } from "@/types/workflow";
 import { ApiError, publishPanel } from "@/lib/api";
@@ -47,6 +48,22 @@ function parseColorInt(raw?: string): number {
   const num = Number.parseInt(clean, 16);
   return Number.isFinite(num) && num >= 0 && num <= 0xffffff ? num : 0xd41153;
 }
+
+const DISCORD_SUBTYPES: Array<{ value: string; label: string; defaults: Record<string, unknown> }> = [
+  { value: "DISCORD_SEND_EMBED", label: "Discord 임베드", defaults: { channel_id: "", embed_title: "새 알림", embed_description: "{User_Nickname}", embed_color: "#d41153" } },
+  { value: "DISCORD_SEND_MESSAGE", label: "Discord 메시지", defaults: { channel_id: "", message: "{User_Nickname} 알림" } },
+  { value: "DISCORD_ADD_ROLE", label: "Discord 역할 부여", defaults: { role_id: "", user_id: "{Discord_User_ID}" } },
+  {
+    value: "DISCORD_OPEN_MODAL",
+    label: "Discord 모달",
+    defaults: {
+      trigger_custom_id: "open_apply_modal_btn",
+      modal_id: "modal_apply",
+      title: "신청서 작성",
+      fields: [{ customId: "nickname", label: "닉네임", style: "SHORT", required: true }],
+    },
+  },
+];
 
 export function NodeInspector({
   tenantId,
@@ -314,6 +331,32 @@ export function NodeInspector({
             </div>
           )}
 
+          {selectedNode.type === "discordAction" && (
+            <div className="space-y-1">
+              <label htmlFor="insp-dc-subtype" className="text-[11px] font-semibold text-foreground">
+                Discord 액션 유형
+              </label>
+              <select
+                id="insp-dc-subtype"
+                value={selectedNode.data.nodeType}
+                onChange={(e) => {
+                  const found = DISCORD_SUBTYPES.find((s) => s.value === e.target.value);
+                  if (!found) return;
+                  onUpdateNode(selectedNode.id, {
+                    nodeType: found.value,
+                    label: found.label,
+                    inputs: { ...found.defaults },
+                  });
+                }}
+                className="w-full h-9 rounded border border-input bg-background px-2.5 text-xs text-foreground"
+              >
+                {DISCORD_SUBTYPES.map((s) => (
+                  <option key={s.value} value={s.value}>{s.label} ({s.value})</option>
+                ))}
+              </select>
+            </div>
+          )}
+
           {selectedNode.data.nodeType === "DISCORD_SEND_EMBED" && (
             <div className="space-y-2.5">
               {renderChannelSelect(String(selectedNode.data.inputs.channel_id || ""), (v) =>
@@ -420,6 +463,114 @@ export function NodeInspector({
               </div>
             </div>
           )}
+
+          {selectedNode.data.nodeType === "DISCORD_OPEN_MODAL" && (() => {
+            const fields: PanelModalFieldItem[] = Array.isArray(selectedNode.data.inputs.fields)
+              ? (selectedNode.data.inputs.fields as PanelModalFieldItem[])
+              : [];
+            const modalSchema: PanelModalSchema = {
+              customId: String(selectedNode.data.inputs.modal_id || "modal_apply"),
+              title: String(selectedNode.data.inputs.title || "신청서"),
+              fields,
+            };
+            const updateField = (idx: number, patch: Partial<PanelModalFieldItem>) => {
+              const next = fields.map((f, i) => (i === idx ? { ...f, ...patch } : f));
+              onUpdateNode(selectedNode.id, { inputs: { ...selectedNode.data.inputs, fields: next } });
+            };
+            return (
+              <div className="space-y-2.5">
+                <div className="space-y-1">
+                  <label htmlFor="insp-modal-trigger" className="text-[11px] font-semibold text-foreground">트리거 버튼 custom_id</label>
+                  <Input
+                    id="insp-modal-trigger"
+                    value={String(selectedNode.data.inputs.trigger_custom_id || "")}
+                    onChange={(e) => onUpdateNode(selectedNode.id, { inputs: { ...selectedNode.data.inputs, trigger_custom_id: e.target.value } })}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="insp-modal-id" className="text-[11px] font-semibold text-foreground">모달 ID</label>
+                  <Input
+                    id="insp-modal-id"
+                    value={modalSchema.customId}
+                    onChange={(e) => onUpdateNode(selectedNode.id, { inputs: { ...selectedNode.data.inputs, modal_id: e.target.value } })}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="insp-modal-title" className="text-[11px] font-semibold text-foreground">모달 제목 (최대 45자)</label>
+                  <Input
+                    id="insp-modal-title"
+                    maxLength={45}
+                    value={modalSchema.title}
+                    onChange={(e) => onUpdateNode(selectedNode.id, { inputs: { ...selectedNode.data.inputs, title: e.target.value } })}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold text-foreground">입력 필드 ({fields.length}/5)</span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={fields.length >= 5}
+                      onClick={() =>
+                        onUpdateNode(selectedNode.id, {
+                          inputs: {
+                            ...selectedNode.data.inputs,
+                            fields: [...fields, { customId: `field_${fields.length + 1}`, label: "새 항목", style: "SHORT", required: true }],
+                          },
+                        })
+                      }
+                      className="h-6 px-2 text-[10px]"
+                    >
+                      필드 추가
+                    </Button>
+                  </div>
+                  {fields.map((f, idx) => (
+                    <div key={`${f.customId}-${idx}`} className="rounded border border-border bg-background p-2 space-y-1.5">
+                      <Input
+                        aria-label={`모달 필드 ${idx + 1} 라벨`}
+                        maxLength={45}
+                        value={f.label}
+                        onChange={(e) => updateField(idx, { label: e.target.value })}
+                      />
+                      <div className="flex items-center gap-1.5">
+                        <Input
+                          aria-label={`모달 필드 ${idx + 1} ID`}
+                          value={f.customId}
+                          onChange={(e) => updateField(idx, { customId: e.target.value })}
+                        />
+                        <select
+                          aria-label={`모달 필드 ${idx + 1} 유형`}
+                          value={f.style}
+                          onChange={(e) => updateField(idx, { style: e.target.value as "SHORT" | "PARAGRAPH" })}
+                          className="h-9 rounded border border-input bg-background px-2 text-[11px]"
+                        >
+                          <option value="SHORT">SHORT</option>
+                          <option value="PARAGRAPH">PARAGRAPH</option>
+                        </select>
+                        {fields.length > 1 && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() =>
+                              onUpdateNode(selectedNode.id, {
+                                inputs: { ...selectedNode.data.inputs, fields: fields.filter((_, i) => i !== idx) },
+                              })
+                            }
+                            className="h-9 px-2 text-[10px]"
+                          >
+                            삭제
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <DiscordPreviewCard mode="modal" modalSchema={modalSchema} />
+              </div>
+            );
+          })()}
 
           {selectedNode.data.nodeType === "MINECRAFT_DISPATCH_COMMAND" && (
             <div className="space-y-2.5">

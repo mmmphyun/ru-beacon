@@ -39,6 +39,8 @@ function InspectorHarness({ initialNode }: { initialNode: StudioNode }) {
           ...prev,
           data: {
             ...prev.data,
+            nodeType: patch.nodeType ?? prev.data.nodeType,
+            label: patch.label ?? prev.data.label,
             inputs: patch.inputs ?? prev.data.inputs,
             filters: patch.filters ?? prev.data.filters,
           },
@@ -114,5 +116,27 @@ describe("NodeInspector & DiscordPreviewCard", () => {
       );
       expect(screen.getByRole("status").textContent).toContain("게시 요청");
     });
+  });
+
+  it("Discord 액션 유형을 DISCORD_OPEN_MODAL로 전환하고 제목·필드를 편집해 실시간 미리보기에 반영해야 한다", () => {
+    const node: StudioNode = {
+      id: "dc_01",
+      type: "discordAction",
+      position: { x: 0, y: 0 },
+      data: {
+        label: "Discord 임베드",
+        nodeType: "DISCORD_SEND_EMBED",
+        inputs: { channel_id: "123456789012345678", embed_title: "t", embed_description: "d" },
+      },
+    };
+    render(<InspectorHarness initialNode={node} />);
+
+    fireEvent.change(screen.getByLabelText("Discord 액션 유형"), { target: { value: "DISCORD_OPEN_MODAL" } });
+    fireEvent.change(screen.getByLabelText("모달 제목 (최대 45자)"), { target: { value: "화이트리스트 신청" } });
+    fireEvent.click(screen.getByRole("button", { name: "필드 추가" }));
+
+    expect(screen.getByText("화이트리스트 신청")).toBeDefined();
+    expect(screen.getByText("입력 필드 (2/5)")).toBeDefined();
+    expect(screen.getByText("MODAL POPUP")).toBeDefined();
   });
 });
