@@ -144,4 +144,56 @@ describe("workflow-graph AST round-trip & validation", () => {
     });
     expect(cycle).toEqual(["n1", "n2", "n1"]);
   });
+
+  it("embed_color·fields·buttons·modal 세부 제약과 하드 차단 명령 error 격상 및 별칭 정규화를 검증해야 한다", () => {
+    const aliasAst: WorkflowDefinition = {
+      version: 1,
+      trigger: { id: "t1", event_type: "minecraft.player.level_up", next_node_ids: ["e1", "m1", "c1"] },
+      nodes: [
+        {
+          id: "e1",
+          node_type: "DISCORD_SEND_EMBED",
+          inputs: {
+            channel_id: "123456789012345678",
+            title: "별칭 제목",
+            description: "별칭 설명",
+            color: "invalid-color",
+            fields: [{ name: "", value: "v".repeat(1025) }],
+            buttons: [{ customId: "", label: "L", style: "INVALID" }],
+          },
+          next_node_ids: [],
+        },
+        {
+          id: "m1",
+          node_type: "DISCORD_OPEN_MODAL",
+          inputs: {
+            trigger_custom_id: "",
+            modal_id: "x".repeat(101),
+            title: "신청",
+            fields: [{ customId: "f1", label: "l".repeat(46), style: "BAD" }],
+          },
+          next_node_ids: [],
+        },
+        {
+          id: "c1",
+          node_type: "MINECRAFT_DISPATCH_COMMAND",
+          inputs: { command: "/op Steve" },
+          next_node_ids: [],
+        },
+      ],
+    };
+    const { nodes, edges } = astToGraph(aliasAst);
+    const embedNode = nodes.find((n) => n.id === "e1")!;
+    expect(embedNode.data.inputs.embed_title).toBe("별칭 제목");
+    expect(embedNode.data.inputs.embed_description).toBe("별칭 설명");
+
+    const issues = validateWorkflowGraph("세부 검증", nodes, edges);
+    expect(issues.some((i) => i.level === "error" && i.nodeId === "e1" && i.message.includes("색상"))).toBe(true);
+    expect(issues.some((i) => i.level === "error" && i.nodeId === "e1" && i.message.includes("필드"))).toBe(true);
+    expect(issues.some((i) => i.level === "error" && i.nodeId === "e1" && i.message.includes("버튼"))).toBe(true);
+    expect(issues.some((i) => i.level === "error" && i.nodeId === "m1" && i.message.includes("트리거"))).toBe(true);
+    expect(issues.some((i) => i.level === "error" && i.nodeId === "m1" && i.message.includes("모달 ID"))).toBe(true);
+    expect(issues.some((i) => i.level === "error" && i.nodeId === "m1" && i.message.includes("모달 필드"))).toBe(true);
+    expect(issues.some((i) => i.level === "error" && i.nodeId === "c1" && i.message.includes("하드 차단"))).toBe(true);
+  });
 });

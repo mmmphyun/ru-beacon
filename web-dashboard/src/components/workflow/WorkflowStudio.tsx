@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import type { DiscordChannelItem, DiscordRoleItem, WorkflowDefinition } from "@/types/workflow";
+import type { DiscordChannelItem, DiscordRoleItem, PanelModalFieldItem, PanelModalSchema, WorkflowDefinition } from "@/types/workflow";
 import {
   ApiError,
   createWorkflow,
@@ -45,6 +45,7 @@ export function WorkflowStudio({
   const [name, setName] = useState(defaultPack.name);
   const [description, setDescription] = useState(defaultPack.description);
   const [cooldownSeconds, setCooldownSeconds] = useState(defaultPack.definition.cooldown_seconds ?? 5);
+  const [variables, setVariables] = useState<Record<string, string>>(defaultPack.definition.variables ?? { Server_Name: "Ru-Beacon" });
   const [nodes, setNodes] = useState<StudioNode[]>(initialGraph.nodes);
   const [edges, setEdges] = useState<StudioEdge[]>(initialGraph.edges);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(initialGraph.nodes[0]?.id ?? null);
@@ -87,6 +88,7 @@ export function WorkflowStudio({
           setNodes(g.nodes);
           setEdges(g.edges);
           setCooldownSeconds(parsed.cooldown_seconds ?? 0);
+          setVariables(parsed.variables ?? { Server_Name: "Ru-Beacon" });
           setSelectedNodeId(g.nodes[0]?.id ?? null);
           setActiveStarter(undefined);
         }
@@ -107,11 +109,37 @@ export function WorkflowStudio({
   const hasErrors = issues.some((i) => i.level === "error");
   const selectedNode = nodes.find((n) => n.id === selectedNodeId) ?? null;
 
+  // 그래프 내 DISCORD_OPEN_MODAL 노드 편집 내용이 패널 게시에 즉시 반영되도록 우선 파생
+  const effectiveModalPreset = useMemo(() => {
+    const modalNode = nodes.find((n) => n.data.nodeType === "DISCORD_OPEN_MODAL");
+    if (modalNode) {
+      const fields = Array.isArray(modalNode.data.inputs.fields)
+        ? (modalNode.data.inputs.fields as PanelModalFieldItem[])
+        : [];
+      const triggerCustomId = String(modalNode.data.inputs.trigger_custom_id || "open_apply_modal_btn");
+      const modalSchema: PanelModalSchema = {
+        customId: String(modalNode.data.inputs.modal_id || triggerCustomId),
+        title: String(modalNode.data.inputs.title || "신청서"),
+        fields,
+      };
+      return {
+        title: activeStarter?.modalPanelPreset?.title || modalSchema.title,
+        description: activeStarter?.modalPanelPreset?.description || "",
+        embedColor: activeStarter?.modalPanelPreset?.embedColor ?? 0xd41153,
+        buttonCustomId: triggerCustomId,
+        buttonLabel: activeStarter?.modalPanelPreset?.buttonLabel || "신청서 작성",
+        modalSchema,
+      };
+    }
+    return activeStarter?.modalPanelPreset;
+  }, [nodes, activeStarter]);
+
   const applyStarterPack = (pack: StarterPack) => {
     const g = astToGraph(pack.definition);
     setName(pack.name);
     setDescription(pack.description);
     setCooldownSeconds(pack.definition.cooldown_seconds ?? 0);
+    setVariables(pack.definition.variables ?? { Server_Name: "Ru-Beacon" });
     setNodes(g.nodes);
     setEdges(g.edges);
     setSelectedNodeId(g.nodes[0]?.id ?? null);
@@ -129,7 +157,7 @@ export function WorkflowStudio({
     }
     setSaving(true);
     try {
-      const ast = graphToAst(nodes, edges, { version: 1, cooldownSeconds });
+      const ast = graphToAst(nodes, edges, { version: 1, cooldownSeconds, variables });
       const definitionJson = JSON.stringify(ast);
       if (workflowId) {
         await updateWorkflow(workflowId, { name: name.trim(), description: description.trim(), definition: definitionJson, activate });
@@ -307,7 +335,7 @@ export function WorkflowStudio({
                 channels={channels}
                 roles={roles}
                 issues={issues}
-                modalPanelPreset={activeStarter?.modalPanelPreset}
+                modalPanelPreset={effectiveModalPreset}
                 onMetaChange={(patch) => {
                   if (patch.name !== undefined) setName(patch.name);
                   if (patch.description !== undefined) setDescription(patch.description);

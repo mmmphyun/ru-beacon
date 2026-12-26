@@ -55,9 +55,27 @@ export const HARD_BLOCKED_PAIRS = new Set([
 
 const SNOWFLAKE_RE = /^\d{17,20}$/;
 const PLACEHOLDER_RE = /\{([a-zA-Z0-9_]+)\}/g;
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+const VALID_BTN_STYLES = new Set(["PRIMARY", "SECONDARY", "SUCCESS", "DANGER"]);
+const VALID_MODAL_STYLES = new Set(["SHORT", "PARAGRAPH"]);
 const MAX_COMMAND_LEN = 512;
 const NODE_W = 240;
 const NODE_H = 104;
+
+function isValidEmbedColor(raw: unknown): boolean {
+  if (raw === undefined || raw === null || raw === "") return true;
+  const s = String(raw).trim();
+  if (HEX_COLOR_RE.test(s)) return true;
+  if (/^0x[0-9a-fA-F]{1,6}$/i.test(s)) {
+    const v = Number.parseInt(s.slice(2), 16);
+    return v >= 0 && v <= 0xffffff;
+  }
+  if (/^\d+$/.test(s)) {
+    const v = Number.parseInt(s, 10);
+    return v >= 0 && v <= 0xffffff;
+  }
+  return false;
+}
 
 export type StudioNodeKind =
   | "trigger"
@@ -172,17 +190,26 @@ export function astToGraph(def: WorkflowDefinition): { nodes: StudioNode[]; edge
       filters: def.trigger.filters ? { ...def.trigger.filters } : {},
     },
   };
-  const actionNodes: StudioNode[] = def.nodes.map((n) => ({
-    id: n.id,
-    type: nodeKindFromType(n.node_type),
-    position: hasPos(n.id) ? { ...layoutMap![n.id] } : { x: 0, y: 0 },
-    data: {
-      label: defaultLabelForType(n.node_type),
-      nodeType: n.node_type,
-      inputs: { ...(n.inputs || {}) },
-      continueOnError: Boolean(n.continue_on_error),
-    },
-  }));
+  const actionNodes: StudioNode[] = def.nodes.map((n) => {
+    const rawInputs: Record<string, unknown> = { ...(n.inputs || {}) };
+    // NodeExecutors.kt 별칭 키(title/description/color)를 스튜디오 표준 embed_* 키로 정규화
+    if (n.node_type === "DISCORD_SEND_EMBED") {
+      if (rawInputs.embed_title === undefined && rawInputs.title !== undefined) rawInputs.embed_title = rawInputs.title;
+      if (rawInputs.embed_description === undefined && rawInputs.description !== undefined) rawInputs.embed_description = rawInputs.description;
+      if (rawInputs.embed_color === undefined && rawInputs.color !== undefined) rawInputs.embed_color = rawInputs.color;
+    }
+    return {
+      id: n.id,
+      type: nodeKindFromType(n.node_type),
+      position: hasPos(n.id) ? { ...layoutMap![n.id] } : { x: 0, y: 0 },
+      data: {
+        label: defaultLabelForType(n.node_type),
+        nodeType: n.node_type,
+        inputs: rawInputs,
+        continueOnError: Boolean(n.continue_on_error),
+      },
+    };
+  });
   const edges: StudioEdge[] = [];
   for (const tid of def.trigger.next_node_ids || []) {
     edges.push({ id: `${def.trigger.id}->${tid}`, source: def.trigger.id, target: tid });
@@ -401,37 +428,64 @@ export function validateWorkflowGraph(
       const ch = String(inp.channel_id || "").trim();
       const title = String(inp.embed_title ?? inp.title ?? "");
       const desc = String(inp.embed_description ?? inp.description ?? "");
+      const color = inp.embed_color ?? inp.color;
       const fields = Array.isArray(inp.fields) ? (inp.fields as Array<{ name?: string; value?: string }>) : [];
-      const buttons = Array.isArray(inp.buttons) ? inp.buttons : [];
+      const buttons = Array.isArray(inp.buttons) ? (inp.buttons as Array<{ customId?: string; custom_id?: string; label?: string; style?: string }>) : [];
       if (!SNOWFLAKE_RE.test(ch)) issues.push({ level: "error", nodeId: n.id, message: "유효한 Discord 채널 ID(17-20자리)가 필요합니다." });
       if (!title.trim() || title.length > 256) issues.push({ level: "error", nodeId: n.id, message: "임베드 제목은 1-256자여야 합니다." });
       if (desc.length > 4096) issues.push({ level: "error", nodeId: n.id, message: "임베드 설명은 4096자 이하여야 합니다." });
+      if (!isValidEmbedColor(color)) issues.push({ level: "error", nodeId: n.id, message: "임베드 색상은 #RRGGBB 또는 0-0xFFFFFF 범위여야 합니다." });
       if (fields.length > 25) issues.push({ level: "error", nodeId: n.id, message: "임베드 필드는 최대 25개입니다." });
+      for (const f of fields) {
+        const fname = String(f.name || "");
+        const fval = String(f.value || "");
+        if (!fname.trim() || fname.length > 256 || !fval.trim() || fval.length > 1024) {
+          issues.push({ level: "error", nodeId: n.id, message: "임베드 필드 이름은 1-256자, 값은 1-1024자여야 합니다." });
+        }
+        checkTemplateVars(fname, n.id, issues);
+        checkTemplateVars(fval, n.id, issues);
+      }
       if (buttons.length > 5) issues.push({ level: "error", nodeId: n.id, message: "임베드 버튼은 최대 5개입니다." });
+      for (const b of buttons) {
+        const bid = String(b.customId ?? b.custom_id ?? "");
+        const blabel = String(b.label ?? "");
+        const bstyle = String(b.style ?? "PRIMARY").toUpperCase();
+        if (!bid.trim() || bid.length > 100 || !blabel.trim() || blabel.length > 80 || !VALID_BTN_STYLES.has(bstyle)) {
+          issues.push({ level: "error", nodeId: n.id, message: "버튼 customId(1-100자)·label(1-80자)·style이 유효하지 않습니다." });
+        }
+      }
       const totalLen = title.length + desc.length + fields.reduce((s, f) => s + String(f.name || "").length + String(f.value || "").length, 0);
       if (totalLen > 6000) issues.push({ level: "error", nodeId: n.id, message: "임베드 전체 텍스트 길이는 6000자 이하여야 합니다." });
       checkTemplateVars(title, n.id, issues);
       checkTemplateVars(desc, n.id, issues);
-      for (const f of fields) {
-        checkTemplateVars(String(f.name || ""), n.id, issues);
-        checkTemplateVars(String(f.value || ""), n.id, issues);
-      }
     } else if (t === "DISCORD_ADD_ROLE") {
       if (!SNOWFLAKE_RE.test(String(inp.role_id || "").trim())) {
         issues.push({ level: "error", nodeId: n.id, message: "유효한 Discord 역할 ID(17-20자리)가 필요합니다." });
       }
     } else if (t === "DISCORD_OPEN_MODAL") {
+      const triggerCustomId = String(inp.trigger_custom_id ?? inp.custom_id ?? "");
+      const modalId = String(inp.modal_id ?? triggerCustomId);
       const mTitle = String(inp.title || "");
-      const mFields = Array.isArray(inp.fields) ? inp.fields : [];
+      const mFields = Array.isArray(inp.fields) ? (inp.fields as Array<{ customId?: string; custom_id?: string; label?: string; style?: string }>) : [];
+      if (!triggerCustomId.trim() || triggerCustomId.length > 100) issues.push({ level: "error", nodeId: n.id, message: "모달 트리거 custom_id는 1-100자여야 합니다." });
+      if (modalId.length > 100) issues.push({ level: "error", nodeId: n.id, message: "모달 ID는 100자 이하여야 합니다." });
       if (!mTitle.trim() || mTitle.length > 45) issues.push({ level: "error", nodeId: n.id, message: "모달 제목은 1-45자여야 합니다." });
       if (mFields.length < 1 || mFields.length > 5) issues.push({ level: "error", nodeId: n.id, message: "모달 필드는 1-5개여야 합니다." });
+      for (const f of mFields) {
+        const fid = String(f.customId ?? f.custom_id ?? "");
+        const flabel = String(f.label ?? "");
+        const fstyle = String(f.style ?? "SHORT").toUpperCase();
+        if (!fid.trim() || fid.length > 100 || !flabel.trim() || flabel.length > 45 || !VALID_MODAL_STYLES.has(fstyle)) {
+          issues.push({ level: "error", nodeId: n.id, message: "모달 필드 customId(1-100자)·label(1-45자)·style이 유효하지 않습니다." });
+        }
+      }
     } else if (t === "MINECRAFT_DISPATCH_COMMAND") {
       const cmd = String(inp.command || "");
       if (!cmd.trim()) issues.push({ level: "error", nodeId: n.id, message: "실행할 마인크래프트 명령어를 입력하세요." });
       else {
         checkTemplateVars(cmd, n.id, issues);
         const blocked = checkHardBlockedCommand(cmd);
-        if (blocked) issues.push({ level: "warning", nodeId: n.id, message: blocked });
+        if (blocked) issues.push({ level: "error", nodeId: n.id, message: blocked });
       }
     } else if (t === "ATTENDANCE_RESERVATION" && String(inp.action || "RESERVE").toUpperCase() === "RESERVE") {
       if (Number(inp.total_limit ?? 0) < 1) issues.push({ level: "error", nodeId: n.id, message: "선착순 정원은 1명 이상이어야 합니다." });

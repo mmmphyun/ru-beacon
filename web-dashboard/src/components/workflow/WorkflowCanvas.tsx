@@ -259,9 +259,9 @@ export function WorkflowCanvas({
           fitView
           deleteKeyCode={["Backspace", "Delete"]}
         >
-          <Background color="#32302b" gap={20} />
+          <Background color="var(--border)" gap={20} />
           <Controls showInteractive={false} />
-          <MiniMap nodeColor="#32302b" maskColor="rgba(20,20,20,0.75)" />
+          <MiniMap nodeColor="var(--border)" maskColor="rgb(20 20 20 / 0.75)" />
         </ReactFlow>
       </div>
     </div>
