@@ -1,9 +1,13 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
+export const viewport: Viewport = {
+  colorScheme: "light dark",
+};
+
 export const metadata: Metadata = {
-  title: "Ru-Beacon Community Dashboard",
-  description: "Minecraft & Discord Unified Automation Platform",
+  title: "Ru-Beacon | 마인크래프트 · 디스코드 자동화 플랫폼",
+  description: "마인크래프트 서버 이벤트와 디스코드 임베드·역할·출석·채팅을 웹 캔버스에서 조립해 바로 적용하는 자동화 플랫폼",
 };
 
 export default function RootLayout({
@@ -16,16 +20,12 @@ export default function RootLayout({
       <head>
         <link
           rel="stylesheet"
-          href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.min.css"
-        />
-        <link
-          rel="stylesheet"
           href="https://cdn.jsdelivr.net/gh/hada0127/hada-type/css/levelup.css"
         />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
         <link
-          href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
+          href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
           rel="stylesheet"
         />
         <script

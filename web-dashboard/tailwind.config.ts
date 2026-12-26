@@ -13,7 +13,12 @@ const config: Config = {
       colors: {
         background: "hsl(var(--background))",
         foreground: "hsl(var(--foreground))",
-        surface: "var(--surface)",
+        surface: "hsl(var(--surface))",
+        sand: {
+          DEFAULT: "hsl(var(--sand))",
+          strong: "hsl(var(--sand-strong))",
+        },
+        discord: "hsl(var(--discord))",
         card: {
           DEFAULT: "hsl(var(--card))",
           foreground: "hsl(var(--card-foreground))",

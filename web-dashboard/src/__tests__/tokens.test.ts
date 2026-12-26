@@ -38,4 +38,21 @@ describe("Ruby-Sand Design Tokens & SSOT Bridge", () => {
     expect(content).toContain("--sand:");
     expect(content).toContain("--background: 35 12% 9%;");
   });
+
+  it("라이트·다크 --surface HSL, color-scheme, 가독성 및 FAQ 아코디언 규칙이 정의되어야 한다", () => {
+    const globalsCssPath = path.resolve(__dirname, "../app/globals.css");
+    const tailwindPath = path.resolve(__dirname, "../../tailwind.config.ts");
+    const globalsContent = fs.readFileSync(globalsCssPath, "utf-8");
+    const tailwindContent = fs.readFileSync(tailwindPath, "utf-8");
+
+    expect(globalsContent).toContain("color-scheme: light;");
+    expect(globalsContent).toContain("color-scheme: dark;");
+    expect(globalsContent).toContain("--surface: 36 26% 90%;");
+    expect(globalsContent).toContain("--surface: 35 10% 11%;");
+    expect(globalsContent).toContain("text-wrap: balance;");
+    expect(globalsContent).toContain("::details-content");
+    expect(globalsContent).not.toContain("background-attachment: fixed;");
+    expect(tailwindContent).toContain('surface: "hsl(var(--surface))"');
+    expect(tailwindContent).toContain('discord: "hsl(var(--discord))"');
+  });
 });
