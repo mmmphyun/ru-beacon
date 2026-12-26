@@ -71,6 +71,7 @@ export function OnboardingView({ tenantId, isOwner = true, ownedGuilds, onComple
 
   const [isOnline, setIsOnline] = useState(false);
   const [lastPingTime, setLastPingTime] = useState<string | null>(null);
+  const [hasExistingTenant, setHasExistingTenant] = useState(false);
   const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const activeTenantId = config.tenantId;
@@ -97,6 +98,7 @@ export function OnboardingView({ tenantId, isOwner = true, ownedGuilds, onComple
     fetchTenantDetail(tenantId)
       .then((res) => {
         if (!res) return;
+        setHasExistingTenant(true);
         setConfig((prev) => ({
           ...prev,
           tenantId: res.tenantId,
@@ -328,7 +330,7 @@ export function OnboardingView({ tenantId, isOwner = true, ownedGuilds, onComple
                           ...prev,
                           discordGuildId: selected.id,
                           name: selected.name,
-                          tenantId: `tenant_${selected.id.slice(-6)}`,
+                          tenantId: hasExistingTenant ? prev.tenantId : `tenant_${selected.id.slice(-12)}`,
                         }));
                       }
                     }}

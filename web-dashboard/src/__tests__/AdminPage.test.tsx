@@ -78,4 +78,15 @@ describe("AdminPage SSR authorization guard", () => {
 
     await expect(AdminPage()).rejects.toThrow("NEXT_NOT_FOUND");
   });
+
+  it("production 환경에서 쿠키가 있어도 백엔드가 401/500 비-ok 응답 시 notFound()로 차단해야 한다", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    cookieGetMock.mockReturnValue({ value: "stale_cookie" });
+    vi.spyOn(global, "fetch")
+      .mockResolvedValueOnce({ ok: false, status: 401 } as Response)
+      .mockResolvedValueOnce({ ok: false, status: 500 } as Response);
+
+    await expect(AdminPage()).rejects.toThrow("NEXT_NOT_FOUND");
+    await expect(AdminPage()).rejects.toThrow("NEXT_NOT_FOUND");
+  });
 });

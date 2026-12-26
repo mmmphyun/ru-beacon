@@ -150,9 +150,9 @@ export function FeedbackModal({ tenantId }: FeedbackModalProps) {
         <form onSubmit={handleSubmit} className="p-5 space-y-4">
           <div className="flex items-start justify-between gap-3">
             <div className="space-y-1">
-              <h1 id="feedback-modal-title" className="text-base font-bold text-foreground">
+              <h2 id="feedback-modal-title" className="text-base font-bold text-foreground">
                 의견 보내기
-              </h1>
+              </h2>
               <p className="text-xs text-muted-foreground">
                 불편했던 점이나 원하던 기능을 짧게 적어 주세요. 디스코드 #베타-피드백 채널로 바로 전달됩니다.
               </p>
