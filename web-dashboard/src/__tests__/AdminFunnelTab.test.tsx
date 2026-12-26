@@ -51,6 +51,11 @@ describe("AdminConsoleClient Funnel Tab", () => {
     const { container } = render(<AdminConsoleClient />);
     expect(container.textContent).not.toContain("PIPELINE_STANDBY");
     expect(container.textContent).not.toContain("Loki");
+    const header = screen.getByRole("banner");
+    expect(header.querySelector('a[href="/"]')).not.toBeNull();
+    expect(screen.getByText("PLATFORM SUPER ADMIN")).toBeDefined();
+    expect(header.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
+    expect(header.textContent).not.toMatch(/\bA\s*Ru-Beacon Control Center/);
 
     fireEvent.click(screen.getByRole("button", { name: /유저 퍼널 집계/ }));
 

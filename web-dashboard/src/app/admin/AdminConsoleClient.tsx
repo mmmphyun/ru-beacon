@@ -8,7 +8,7 @@ import { AuditLogTable } from "@/components/audit/AuditLogTable";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { ThemeToggle } from "@/components/ui/ThemeToggle";
+import { AppHeader } from "@/components/layout/AppHeader";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import {
   ShieldAlert,
@@ -100,52 +100,52 @@ export function AdminConsoleClient() {
 
   return (
     <div className="min-h-screen flex flex-col bg-background text-foreground selection:bg-primary selection:text-primary-foreground">
-      <header className="border-b border-border/40 bg-card/90 backdrop-blur sticky top-0 z-50">
-        <div className="max-w-7xl mx-auto px-4 h-14 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <Link href="/" className="flex items-center gap-2 hover:opacity-80 transition-opacity">
-              <div className="w-7 h-7 rounded bg-destructive flex items-center justify-center text-destructive-foreground font-bold text-xs tracking-tighter">
-                A
-              </div>
-              <span className="font-semibold text-sm tracking-tight text-foreground">Ru-Beacon Control Center</span>
-            </Link>
-            <span className="text-border">/</span>
-            <Badge variant="outline" className="border-destructive/40 bg-destructive/10 text-destructive text-[10px] font-mono px-2">
-              PLATFORM SUPER ADMIN
-            </Badge>
-          </div>
-
-          <div className="flex items-center gap-3">
+      <AppHeader
+        maxWidth="7xl"
+        brandLabel="Ru-Beacon Control Center"
+        context={
+          <Badge
+            variant="outline"
+            className="border-destructive/40 bg-destructive/10 text-destructive text-[10px] font-mono px-2 gap-1.5 shrink-0"
+          >
+            <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-destructive animate-pulse" />
+            <ShieldAlert className="w-3 h-3" aria-hidden="true" />
+            <span>PLATFORM SUPER ADMIN</span>
+          </Badge>
+        }
+        actions={
+          <>
             {isUnlocked ? (
               <Button
                 variant="outline"
                 size="sm"
                 onClick={handleLock}
-                className="h-7 text-xs border-border/50 text-muted-foreground hover:text-foreground gap-1.5"
+                className="h-7 text-xs border-border text-muted-foreground hover:text-foreground gap-1.5"
               >
-                <Unlock className="w-3 h-3 text-emerald-500" />
-                2차 잠금 해제됨 (잠그기)
+                <Unlock className="w-3 h-3 text-success" />
+                <span className="hidden sm:inline">2차 잠금 해제됨 (잠그기)</span>
               </Button>
             ) : (
-              <span className="text-[11px] font-mono text-amber-500 flex items-center gap-1">
-                <Lock className="w-3 h-3" /> 2차 인증 필요
+              <span className="text-[11px] font-mono text-warning flex items-center gap-1">
+                <Lock className="w-3 h-3" />
+                <span className="hidden sm:inline">2차 인증 필요</span>
               </span>
             )}
-            <ThemeToggle />
-            <Link href="/app">
-              <Button variant="outline" size="sm" className="h-7 text-xs gap-1 border-border/60">
+            <Link href="/app" className="rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              <Button variant="outline" size="sm" className="h-7 text-xs gap-1 border-border">
                 고객 콘솔로 전환
               </Button>
             </Link>
-          </div>
-        </div>
-      </header>
+          </>
+        }
+      />
 
-      <div className="border-b border-border/40 bg-muted/20">
-        <div className="max-w-7xl mx-auto px-4 flex space-x-6">
+      <div className="border-b border-border/60 bg-muted/20">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 flex space-x-6 overflow-x-auto whitespace-nowrap">
           <button
+            type="button"
             onClick={() => setActiveTab("audit")}
-            className={`py-3 px-1 border-b-2 font-medium text-xs flex items-center gap-2 transition-colors ${
+            className={`py-3 px-1 border-b-2 font-medium text-xs flex items-center gap-2 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-t ${
               activeTab === "audit"
                 ? "border-primary text-primary font-semibold"
                 : "border-transparent text-muted-foreground hover:text-foreground"
@@ -154,8 +154,9 @@ export function AdminConsoleClient() {
             <ShieldAlert className="w-3.5 h-3.5" /> 전체 테넌트 감사 로그
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab("funnel")}
-            className={`py-3 px-1 border-b-2 font-medium text-xs flex items-center gap-2 transition-colors ${
+            className={`py-3 px-1 border-b-2 font-medium text-xs flex items-center gap-2 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-t ${
               activeTab === "funnel"
                 ? "border-primary text-primary font-semibold"
                 : "border-transparent text-muted-foreground hover:text-foreground"
@@ -166,7 +167,7 @@ export function AdminConsoleClient() {
         </div>
       </div>
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 py-6">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
         {!isUnlocked ? (
           <div className="max-w-md mx-auto my-12">
             <Card className="border border-border/60 bg-card/80 backdrop-blur">
@@ -224,7 +225,7 @@ export function AdminConsoleClient() {
                   aria-label="집계 기간"
                   value={funnelDays}
                   onChange={(e) => setFunnelDays(Number(e.target.value))}
-                  className="h-8 rounded border border-input bg-background px-2.5 text-xs text-foreground"
+                  className="h-8 rounded border border-input bg-background px-2.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                 >
                   <option value={7}>최근 7일</option>
                   <option value={14}>최근 14일</option>
@@ -266,7 +267,7 @@ export function AdminConsoleClient() {
                           <span className="font-semibold text-foreground">
                             {FUNNEL_STAGE_LABELS[metric.stage] || metric.stage}
                           </span>
-                          <div className="flex items-center gap-4 font-mono text-[11px] text-muted-foreground">
+                          <div className="flex items-center gap-4 score text-[11px] text-muted-foreground">
                             <span>고유 세션 {metric.uniqueSessions}</span>
                             <span>전체 이벤트 {metric.totalEvents}</span>
                             <span className="text-primary font-semibold">{metric.conversionRate}%</span>

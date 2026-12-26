@@ -33,15 +33,17 @@ describe("TenantConsolePage", () => {
     await waitFor(() => {
       expect(screen.getByText("Ru-Beacon 관리자 콘솔")).toBeDefined();
       expect(screen.getByText("Discord로 로그인")).toBeDefined();
+      expect(screen.getByRole("banner").querySelector('a[href="/"]')).not.toBeNull();
     });
   });
 
-  it("비-401 API 오류 시 가짜 로그인 없이 오류 안내와 재시도 버튼을 노출해야 한다", async () => {
+  it("비-401 API 오류 시 가짜 로그인 없이 공통 헤더와 오류 안내·재시도 버튼을 노출해야 한다", async () => {
     vi.spyOn(api, "fetchUserProfile").mockRejectedValueOnce(new api.ApiError(503, "서버 점검 중입니다."));
 
     render(<TenantConsolePage />);
 
     await waitFor(() => {
+      expect(screen.getByRole("banner").querySelector('a[href="/"]')).not.toBeNull();
       expect(screen.getByRole("alert").textContent).toContain("서버 점검 중입니다.");
       expect(screen.getByRole("button", { name: "다시 시도" })).toBeDefined();
     });
@@ -61,6 +63,8 @@ describe("TenantConsolePage", () => {
     render(<TenantConsolePage />);
 
     await waitFor(() => {
+      expect(screen.getByRole("banner").querySelector('a[href="/"]')).not.toBeNull();
+      expect(screen.getByRole("button", { name: "로그아웃" })).toBeDefined();
       expect(screen.getByRole("button", { name: /의견 보내기/ })).toBeDefined();
       expect(screen.getByText("채팅 · 2FA 설정")).toBeDefined();
     });

@@ -11,11 +11,12 @@ import { FeedbackModal } from "@/components/feedback/FeedbackModal";
 import { trackFunnelStage } from "@/lib/funnel";
 import { ApiError, fetchUserProfile, devMockLogin, getDiscordLoginUrl, logoutUser } from "@/lib/api";
 import { UserProfile } from "@/types/workflow";
-import { ThemeToggle } from "@/components/ui/ThemeToggle";
+import { AppHeader } from "@/components/layout/AppHeader";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { RuBeaconLogo } from "@/components/brand/RuBeaconLogo";
 import {
+  AlertTriangle,
   Layers,
   Settings,
   Shield,
@@ -76,49 +77,61 @@ export default function TenantConsolePage() {
 
   if (loadingUser) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-background text-muted-foreground text-xs font-mono">
-        세션 확인 중...
+      <div className="min-h-screen flex flex-col bg-background text-foreground">
+        <AppHeader maxWidth="7xl" />
+        <main className="flex-1 flex items-center justify-center text-muted-foreground text-xs font-mono">
+          세션 확인 중...
+        </main>
       </div>
     );
   }
 
   if (sessionError) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-background p-4">
-        <div role="alert" className="w-full max-w-sm p-6 rounded border border-destructive/40 bg-card text-center space-y-4">
-          <h1 className="text-base font-bold text-foreground">연결 오류</h1>
-          <p className="text-xs text-muted-foreground">{sessionError}</p>
-          <Button type="button" size="sm" onClick={loadSession} className="w-full text-xs">
-            다시 시도
-          </Button>
-        </div>
+      <div className="min-h-screen flex flex-col bg-background text-foreground">
+        <AppHeader maxWidth="7xl" />
+        <main className="flex-1 flex items-center justify-center p-4">
+          <div role="alert" className="w-full max-w-sm p-6 rounded border border-destructive/40 bg-card text-center space-y-4">
+            <div className="flex justify-center">
+              <AlertTriangle className="w-6 h-6 text-destructive" aria-hidden="true" />
+            </div>
+            <h1 className="text-base font-bold text-foreground">연결 오류</h1>
+            <p className="text-xs text-muted-foreground">{sessionError}</p>
+            <Button type="button" size="sm" onClick={loadSession} className="w-full text-xs">
+              다시 시도
+            </Button>
+          </div>
+        </main>
       </div>
     );
   }
 
   if (!user) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center bg-background p-4">
-        <div className="w-full max-w-sm p-6 rounded-xl border border-border/60 bg-card shadow-lg text-center space-y-5">
-          <div className="flex justify-center">
-            <RuBeaconLogo size={42} />
-          </div>
-          <div className="space-y-1">
-            <h1 className="text-lg font-bold text-foreground tracking-tight">Ru-Beacon 관리자 콘솔</h1>
-            <p className="text-xs text-muted-foreground">
-              마인크래프트 서버와 디스코드 연동 관리를 위해 Discord 계정으로 로그인해 주세요.
+      <div className="min-h-screen flex flex-col bg-background text-foreground">
+        <AppHeader maxWidth="7xl" />
+        <main className="flex-1 flex flex-col items-center justify-center p-4">
+          <div className="w-full max-w-sm p-6 rounded border border-border bg-card text-center space-y-5">
+            <div className="flex justify-center">
+              <RuBeaconLogo size={42} decorative />
+            </div>
+            <div className="space-y-1.5">
+              <h1 className="headline text-lg font-bold text-foreground tracking-tight">Ru-Beacon 관리자 콘솔</h1>
+              <p className="text-xs text-muted-foreground leading-relaxed">
+                마인크래프트 서버와 디스코드 연동 관리를 위해 Discord 계정으로 로그인해 주세요.
+              </p>
+            </div>
+            <a
+              href={getDiscordLoginUrl()}
+              className="w-full inline-flex items-center justify-center bg-discord hover:bg-discord/90 text-white font-medium py-2.5 rounded transition-colors active:translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card text-xs"
+            >
+              Discord로 로그인
+            </a>
+            <p className="text-[11px] text-muted-foreground">
+              서버 소유자 또는 관리자 역할을 보유한 계정만 접근 가능합니다.
             </p>
           </div>
-          <a
-            href={getDiscordLoginUrl()}
-            className="w-full inline-flex items-center justify-center bg-[#5865F2] hover:bg-[#4752C4] text-white font-medium py-2 rounded-lg transition-colors text-xs"
-          >
-            Discord로 로그인
-          </a>
-          <p className="text-[10px] text-muted-foreground">
-            서버 소유자 또는 관리자 역할을 보유한 계정만 접근 가능합니다.
-          </p>
-        </div>
+        </main>
       </div>
     );
   }
@@ -133,48 +146,44 @@ export default function TenantConsolePage() {
 
   return (
     <div className="min-h-screen flex flex-col bg-background text-foreground selection:bg-primary selection:text-primary-foreground">
-      {/* 콘솔 상단 헤더 */}
-      <header className="border-b border-border/40 bg-card/60 backdrop-blur sticky top-0 z-50">
-        <div className="max-w-7xl mx-auto px-4 h-14 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <Link href="/" className="flex items-center gap-2 hover:opacity-80 transition-opacity">
-              <RuBeaconLogo size={22} />
-              <span className="font-semibold text-sm tracking-tight text-foreground">Ru-Beacon</span>
-            </Link>
-
-            <span className="text-border">/</span>
-
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-medium text-foreground">{currentTenant.guildName}</span>
-              <Badge
-                variant="outline"
-                className={`text-[10px] font-mono px-1.5 py-0 ${
-                  isOwner
-                    ? "border-primary/40 bg-primary/10 text-primary font-semibold"
-                    : "border-border text-muted-foreground"
-                }`}
-              >
-                {currentTenant.role}
-              </Badge>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3">
+      <AppHeader
+        maxWidth="7xl"
+        context={
+          <>
+            <span className="text-xs font-medium text-foreground truncate max-w-[140px] sm:max-w-none">
+              {currentTenant.guildName}
+            </span>
+            <Badge
+              variant="outline"
+              className={`text-[10px] font-mono px-1.5 py-0 shrink-0 ${
+                isOwner
+                  ? "border-primary/40 bg-primary/10 text-primary font-semibold"
+                  : "border-border text-muted-foreground"
+              }`}
+            >
+              {currentTenant.role}
+            </Badge>
+          </>
+        }
+        actions={
+          <>
             {/* 로컬 개발용 퀵 스위처: DEV_MOCK 활성화 시에만 노출 */}
             {process.env.NEXT_PUBLIC_DEV_MOCK === "true" && (
-              <div className="hidden sm:flex items-center gap-1 rounded border border-border/50 bg-background/60 p-0.5 text-xs">
+              <div className="hidden sm:flex items-center gap-1 rounded border border-border bg-card p-0.5 text-xs">
                 <span className="text-[10px] font-mono text-muted-foreground px-2">DevMock:</span>
                 <button
+                  type="button"
                   onClick={() => handleDevRoleSwitch("OWNER")}
-                  className={`px-2 py-0.5 rounded text-[11px] transition-colors ${
+                  className={`px-2 py-0.5 rounded text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                     isOwner ? "bg-primary text-primary-foreground font-medium" : "text-muted-foreground hover:text-foreground"
                   }`}
                 >
                   OWNER
                 </button>
                 <button
+                  type="button"
                   onClick={() => handleDevRoleSwitch("ADMIN")}
-                  className={`px-2 py-0.5 rounded text-[11px] transition-colors ${
+                  className={`px-2 py-0.5 rounded text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                     !isOwner ? "bg-primary text-primary-foreground font-medium" : "text-muted-foreground hover:text-foreground"
                   }`}
                 >
@@ -184,15 +193,17 @@ export default function TenantConsolePage() {
             )}
 
             {/* 유저 배지 및 로그아웃 */}
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <span className="font-mono text-[11px] text-foreground">{user?.username || "Guest"}</span>
+            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <span className="hidden sm:inline font-mono text-[11px] text-foreground">{user?.username || "Guest"}</span>
               <button
+                type="button"
                 onClick={async () => {
                   await logoutUser();
                   await loadSession();
                 }}
+                aria-label="로그아웃"
                 title="로그아웃"
-                className="text-muted-foreground hover:text-foreground p-1 transition-colors"
+                className="text-muted-foreground hover:text-foreground p-1 rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <LogOut className="w-3.5 h-3.5" />
               </button>
@@ -200,25 +211,24 @@ export default function TenantConsolePage() {
 
             {/* 슈퍼어드민인 경우 관제센터 바로가기 */}
             {user?.isPlatformSuperAdmin && (
-              <Link href="/admin">
+              <Link href="/admin" className="rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                 <Button variant="outline" size="sm" className="h-7 text-[11px] text-primary border-primary/30 hover:bg-primary/10 gap-1">
                   <ShieldAlert className="w-3 h-3 text-primary" />
-                  플랫폼 관제
+                  <span className="hidden sm:inline">플랫폼 관제</span>
                 </Button>
               </Link>
             )}
+          </>
+        }
+      />
 
-            <ThemeToggle />
-          </div>
-        </div>
-      </header>
-
-      {/* 대시보드 3대 탭 네비게이션: 모바일 가로 스크롤 안전 처리 */}
-      <div className="border-b border-border/40 bg-muted/20">
-        <div className="max-w-7xl mx-auto px-4 flex space-x-6 overflow-x-auto whitespace-nowrap">
+      {/* 대시보드 4대 탭 네비게이션: 모바일 가로 스크롤 안전 처리 */}
+      <div className="border-b border-border/60 bg-muted/20">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 flex space-x-6 overflow-x-auto whitespace-nowrap">
           <button
+            type="button"
             onClick={() => setActiveTab("workflow")}
-            className={`py-3 px-1 border-b-2 font-medium text-xs sm:text-sm flex items-center gap-2 transition-colors shrink-0 ${
+            className={`py-3 px-1 border-b-2 font-medium text-xs sm:text-sm flex items-center gap-2 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-t ${
               activeTab === "workflow"
                 ? "border-primary text-primary font-semibold"
                 : "border-transparent text-muted-foreground hover:text-foreground"
@@ -227,8 +237,9 @@ export default function TenantConsolePage() {
             <Layers className="w-3.5 h-3.5" /> 이벤트 연동 규칙
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab("onboarding")}
-            className={`py-3 px-1 border-b-2 font-medium text-xs sm:text-sm flex items-center gap-2 transition-colors shrink-0 ${
+            className={`py-3 px-1 border-b-2 font-medium text-xs sm:text-sm flex items-center gap-2 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-t ${
               activeTab === "onboarding"
                 ? "border-primary text-primary font-semibold"
                 : "border-transparent text-muted-foreground hover:text-foreground"
@@ -237,8 +248,9 @@ export default function TenantConsolePage() {
             <Settings className="w-3.5 h-3.5" /> 서버 연결 설정
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab("settings")}
-            className={`py-3 px-1 border-b-2 font-medium text-xs sm:text-sm flex items-center gap-2 transition-colors shrink-0 ${
+            className={`py-3 px-1 border-b-2 font-medium text-xs sm:text-sm flex items-center gap-2 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-t ${
               activeTab === "settings"
                 ? "border-primary text-primary font-semibold"
                 : "border-transparent text-muted-foreground hover:text-foreground"
@@ -247,8 +259,9 @@ export default function TenantConsolePage() {
             <Sliders className="w-3.5 h-3.5" /> 채팅 · 2FA 설정
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab("audit")}
-            className={`py-3 px-1 border-b-2 font-medium text-xs sm:text-sm flex items-center gap-2 transition-colors shrink-0 ${
+            className={`py-3 px-1 border-b-2 font-medium text-xs sm:text-sm flex items-center gap-2 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-t ${
               activeTab === "audit"
                 ? "border-primary text-primary font-semibold"
                 : "border-transparent text-muted-foreground hover:text-foreground"
@@ -260,33 +273,35 @@ export default function TenantConsolePage() {
       </div>
 
       {/* 메인 컨텐츠 영역 */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 py-6">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
         {/* 탭 1: 워크플로우 자동화 (서브 세그먼트: 목록 <-> 스튜디오) */}
         {activeTab === "workflow" && (
           <div className="space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2 border-b border-border/30">
-              <div className="inline-flex rounded border border-border/60 bg-muted/40 p-0.5 text-xs">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2 border-b border-border/40">
+              <div className="inline-flex rounded border border-border bg-muted/40 p-0.5 text-xs">
                 <button
+                  type="button"
                   onClick={() => {
                     setEditingWorkflowId(null);
                     setWorkflowSubView("list");
                   }}
-                  className={`px-3 py-1.5 rounded transition-all font-medium flex items-center gap-1.5 ${
+                  className={`px-3 py-1.5 rounded transition-all font-medium flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                     workflowSubView === "list"
-                      ? "bg-card text-foreground shadow-sm font-semibold"
+                      ? "bg-card text-foreground font-semibold border border-border/60"
                       : "text-muted-foreground hover:text-foreground"
                   }`}
                 >
                   <ListFilter className="w-3.5 h-3.5" /> 연동 규칙 목록
                 </button>
                 <button
+                  type="button"
                   onClick={() => {
                     setEditingWorkflowId(null);
                     setWorkflowSubView("studio");
                   }}
-                  className={`px-3 py-1.5 rounded transition-all font-medium flex items-center gap-1.5 ${
+                  className={`px-3 py-1.5 rounded transition-all font-medium flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                     workflowSubView === "studio"
-                      ? "bg-card text-foreground shadow-sm font-semibold"
+                      ? "bg-card text-foreground font-semibold border border-border/60"
                       : "text-muted-foreground hover:text-foreground"
                   }`}
                 >
@@ -340,8 +355,8 @@ export default function TenantConsolePage() {
         {activeTab === "onboarding" && (
           <div className="space-y-4">
             {!isOwner && (
-              <div className="p-3 rounded border border-amber-500/30 bg-amber-500/10 text-amber-300 text-xs flex items-center gap-2">
-                <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0" />
+              <div className="p-3 rounded border border-warning/40 bg-warning/10 text-warning text-xs flex items-center gap-2">
+                <ShieldAlert className="w-4 h-4 text-warning shrink-0" />
                 <span>
                   현재 관리자(ADMIN) 권한으로 확인 중입니다. 서버 연결 키 발급 및 기본 설정 변경은 서버 소유자(OWNER)만 가능합니다.
                 </span>
