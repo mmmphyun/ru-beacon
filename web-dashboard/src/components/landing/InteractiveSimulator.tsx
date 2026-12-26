@@ -93,16 +93,18 @@ export function InteractiveSimulator() {
   };
 
   return (
-    <div className="rounded border border-border bg-card p-5 md:p-6 space-y-5">
+    <div className="rounded border border-border bg-background p-5 md:p-6 space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
-        <div className="inline-flex rounded border border-border bg-background p-1 gap-1" role="tablist" aria-label="전후 비교">
+        <div className="inline-flex rounded border border-border bg-card p-1 gap-1" role="tablist" aria-label="전후 비교">
           <button
             type="button"
             role="tab"
             aria-selected={mode === "before"}
             onClick={() => handleModeChange("before")}
-            className={`px-3 py-1.5 rounded text-xs font-medium transition-colors ${
-              mode === "before" ? "bg-surface text-foreground border border-border" : "text-muted-foreground hover:text-foreground"
+            className={`px-3 py-1.5 rounded text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+              mode === "before"
+                ? "bg-surface text-foreground border border-border"
+                : "text-muted-foreground hover:text-foreground"
             }`}
           >
             {LANDING_COPY_KO.demo.beforeTab}
@@ -112,8 +114,10 @@ export function InteractiveSimulator() {
             role="tab"
             aria-selected={mode === "after"}
             onClick={() => handleModeChange("after")}
-            className={`px-3 py-1.5 rounded text-xs font-medium transition-colors ${
-              mode === "after" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"
+            className={`px-3 py-1.5 rounded text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+              mode === "after"
+                ? "bg-primary text-primary-foreground"
+                : "text-muted-foreground hover:text-foreground"
             }`}
           >
             {LANDING_COPY_KO.demo.afterTab}
@@ -126,14 +130,40 @@ export function InteractiveSimulator() {
       </div>
 
       {mode === "before" ? (
-        <ul className="space-y-2.5 text-sm text-foreground py-2">
-          {LANDING_COPY_KO.demo.beforeItems.map((item) => (
-            <li key={item} className="flex items-start gap-2.5 rounded border border-border bg-surface p-3.5">
-              <AlertCircle className="w-4 h-4 text-destructive shrink-0 mt-0.5" />
-              <span className="leading-relaxed">{item}</span>
-            </li>
-          ))}
-        </ul>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 py-1">
+          <ul className="lg:col-span-6 space-y-2.5 text-sm text-foreground">
+            {LANDING_COPY_KO.demo.beforeItems.map((item) => (
+              <li key={item} className="flex items-start gap-2.5 rounded border border-border bg-surface p-3.5">
+                <AlertCircle className="w-4 h-4 text-destructive shrink-0 mt-0.5" aria-hidden="true" />
+                <span className="leading-relaxed">{item}</span>
+              </li>
+            ))}
+          </ul>
+
+          {/* 수평 비교 마이크로 차트 */}
+          <div className="lg:col-span-6 rounded border border-border bg-surface p-4 space-y-4">
+            <div className="text-[11px] font-mono text-muted-foreground">구성 복잡도 비교 (사실 기준)</div>
+            {LANDING_COPY_KO.beforeComparison.map((row) => (
+              <div key={row.metric} className="space-y-1.5">
+                <div className="text-xs font-semibold text-foreground">{row.metric}</div>
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                    <div className="flex-1 h-2 rounded bg-background overflow-hidden border border-border/60">
+                      <div className="h-full bg-muted-foreground/50" style={{ width: `${row.beforeWidth}%` }} />
+                    </div>
+                    <span className="w-32 shrink-0 text-right">{row.beforeLabel}</span>
+                  </div>
+                  <div className="flex items-center gap-2 text-[11px] text-foreground font-medium">
+                    <div className="flex-1 h-2 rounded bg-background overflow-hidden border border-border/60">
+                      <div className="h-full bg-primary" style={{ width: `${row.afterWidth}%` }} />
+                    </div>
+                    <span className="w-32 shrink-0 text-right">{row.afterLabel}</span>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
       ) : (
         <div className="space-y-4">
           <div className="flex flex-wrap gap-2">
@@ -152,24 +182,28 @@ export function InteractiveSimulator() {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="rounded border border-border bg-surface p-4 space-y-2">
-              <div className="text-[11px] font-mono text-muted-foreground">1. 입력 이벤트</div>
-              <div className="text-xs font-mono text-foreground">{scenario.trigger}</div>
-              <div className="text-[11px] font-mono text-muted-foreground pt-2">2. 처리 결과</div>
-              <div className="text-xs font-mono text-emerald-500">{scenario.mcResult}</div>
-              <p className="text-xs text-muted-foreground pt-1">{scenario.extraNote}</p>
+            <div className="rounded border border-border bg-surface p-4 space-y-3">
+              <div className="pl-3 border-l-2 border-primary/60 space-y-1">
+                <div className="text-[11px] font-mono text-muted-foreground">1. 입력 이벤트</div>
+                <div className="text-xs font-mono text-foreground">{scenario.trigger}</div>
+              </div>
+              <div className="pl-3 border-l-2 border-success space-y-1">
+                <div className="text-[11px] font-mono text-muted-foreground">2. 처리 결과</div>
+                <div className="text-xs font-mono text-success">{scenario.mcResult}</div>
+                <p className="text-xs text-muted-foreground pt-0.5 leading-relaxed">{scenario.extraNote}</p>
+              </div>
             </div>
 
             <div
-              className="rounded border border-border bg-background p-4 space-y-2 border-l-4"
+              className="rounded border border-border bg-card p-4 space-y-2 border-l-4"
               style={{ borderLeftColor: scenario.discordColor }}
             >
               <div className="flex items-center gap-1.5 text-xs">
                 <span className="font-semibold text-foreground">Ru-Beacon</span>
-                <span className="rounded bg-[#5865F2] px-1 py-0.5 text-[9px] font-mono text-white leading-none">APP</span>
+                <span className="rounded bg-discord px-1 py-0.5 text-[9px] font-mono text-white leading-none">APP</span>
               </div>
               <div className="text-sm font-semibold text-foreground">{scenario.discordTitle}</div>
-              <p className="text-xs text-muted-foreground">{scenario.discordDesc}</p>
+              <p className="text-xs text-muted-foreground leading-relaxed">{scenario.discordDesc}</p>
             </div>
           </div>
         </div>
@@ -184,7 +218,7 @@ export function InteractiveSimulator() {
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           {demoServerAddress ? (
             <Button type="button" variant="outline" size="sm" onClick={handleCopyServer} className="h-8 text-xs gap-1.5">
-              {copied ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+              {copied ? <Check className="w-3.5 h-3.5 text-success" /> : <Copy className="w-3.5 h-3.5" />}
               {copied ? LANDING_COPY_KO.demo.copiedServerBtn : LANDING_COPY_KO.demo.copyServerBtn}
             </Button>
           ) : (
@@ -195,7 +229,7 @@ export function InteractiveSimulator() {
               href={demoDiscordUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center justify-center h-8 px-3 rounded border border-border text-xs font-medium text-foreground hover:bg-muted/60 gap-1.5"
+              className="inline-flex items-center justify-center h-8 px-3 rounded border border-border text-xs font-medium text-foreground hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring gap-1.5"
             >
               <ExternalLink className="w-3.5 h-3.5" />
               {LANDING_COPY_KO.demo.openDiscordBtn}

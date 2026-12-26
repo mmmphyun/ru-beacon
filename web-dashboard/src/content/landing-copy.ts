@@ -61,4 +61,61 @@ export const LANDING_COPY_KO = {
     subhead: "원클릭 스타터 팩 4종으로 출석·레벨 축하·채팅 릴레이를 바로 켤 수 있습니다.",
     cta: "Discord로 3분 무료 연결",
   },
+  hud: {
+    leftProtocol: "PAPER 1.20.1-26.x",
+    bridgeLabel: "WSS BRIDGE",
+    rightTarget: "DISCORD BOT",
+    statusKey: "BETA",
+    statusValue: "무료",
+  },
+  heroPipeline: [
+    {
+      label: "입력 계층",
+      title: "Paper 서버 플러그인",
+      detail: "백그라운드 코루틴 · 위험 명령어 하드 차단",
+    },
+    {
+      label: "연결 엔진",
+      title: "Ru-Beacon 워크플로우 엔진",
+      detail: "노드 그래프 조건 필터 · 중복 방지 · 감사 기록",
+    },
+    {
+      label: "출력 계층",
+      title: "Discord 길드",
+      detail: "임베드 · 역할 부여 · 출석 버튼 · 모달 · 채팅 릴레이",
+    },
+  ],
+  beforeComparison: [
+    {
+      metric: "설치 봇 수",
+      beforeLabel: "4-5개 개별 운영",
+      beforeWidth: 100,
+      afterLabel: "Ru-Beacon 1개",
+      afterWidth: 24,
+    },
+    {
+      metric: "ID 설정 방식",
+      beforeLabel: "18자리 수동 복붙",
+      beforeWidth: 92,
+      afterLabel: "채널·역할 드롭다운",
+      afterWidth: 28,
+    },
+    {
+      metric: "출석·모달 제작",
+      beforeLabel: "별도 스크립트 작성",
+      beforeWidth: 88,
+      afterLabel: "원클릭 스타터 템플릿",
+      afterWidth: 26,
+    },
+  ],
+  launchSteps: [
+    { step: "1", title: "Discord 계정 로그인", desc: "소유 서버를 선택하고 최소 권한 봇을 초대합니다." },
+    { step: "2", title: "config.yml 서버 붙여넣기", desc: "발급된 토큰이 채워진 설정을 플러그인 폴더에 넣습니다." },
+    { step: "3", title: "스타터 팩 1클릭 적용", desc: "출석·레벨 축하·채팅 릴레이 규칙을 바로 켭니다." },
+  ],
+  footer: {
+    license: "AGPL-3.0 오픈소스",
+    disclaimer: "Minecraft는 Mojang AB, Discord는 Discord Inc.의 상표이며 본 프로젝트는 공식 제휴 서비스가 아닙니다.",
+    consoleLinkLabel: "대시보드 열기",
+  },
 } as const;

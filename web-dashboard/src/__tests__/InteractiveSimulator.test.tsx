@@ -26,5 +26,7 @@ describe("InteractiveSimulator Before/After Demo", () => {
 
     fireEvent.click(screen.getByRole("tab", { name: "기존 방식 보기" }));
     expect(screen.getByText(/알림봇·연동봇·채팅봇·출석봇/)).toBeDefined();
+    expect(screen.getByText("구성 복잡도 비교 (사실 기준)")).toBeDefined();
+    expect(screen.getByText("4-5개 개별 운영")).toBeDefined();
   });
 });
