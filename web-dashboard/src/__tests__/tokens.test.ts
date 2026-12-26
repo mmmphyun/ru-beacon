@@ -50,6 +50,9 @@ describe("Ruby-Sand Design Tokens & SSOT Bridge", () => {
     expect(globalsContent).toContain("--surface: 36 26% 90%;");
     expect(globalsContent).toContain("--surface: 35 10% 11%;");
     expect(globalsContent).toContain("text-wrap: balance;");
+    expect(globalsContent).toContain("word-break: keep-all;");
+    expect(globalsContent).toContain("overflow-wrap: break-word;");
+    expect(globalsContent).toContain("container-type: inline-size;");
     expect(globalsContent).toContain("::details-content");
     expect(globalsContent).not.toContain("background-attachment: fixed;");
     expect(tailwindContent).toContain('surface: "hsl(var(--surface))"');

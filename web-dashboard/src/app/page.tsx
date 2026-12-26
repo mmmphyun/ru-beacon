@@ -10,6 +10,7 @@ import { trackFunnelStage } from "@/lib/funnel";
 import { ArrowDown, ArrowRight, Check } from "lucide-react";
 
 const TRUST_POINTS = LANDING_COPY_KO.hero.trustLine.split(" · ");
+const [HEADLINE_LEAD, HEADLINE_TAIL] = LANDING_COPY_KO.hero.headline.split(", ");
 
 export default function LandingPage() {
   useEffect(() => {
@@ -76,8 +77,10 @@ export default function LandingPage() {
           {/* 7:5 비대칭 그리드 */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-end">
             <div className="lg:col-span-7 space-y-6">
-              <h1 className="headline text-3xl sm:text-5xl lg:text-[3.1rem] font-bold leading-[1.14] tracking-tight">
-                {LANDING_COPY_KO.hero.headline}
+              <h1 className="headline text-3xl sm:text-5xl lg:text-[3.1rem] font-bold leading-[1.16] tracking-tight">
+                {HEADLINE_LEAD},{" "}
+                <br className="hidden sm:block" />
+                {HEADLINE_TAIL}
               </h1>
               <p className="text-base sm:text-lg text-muted-foreground leading-relaxed max-w-xl">
                 {LANDING_COPY_KO.hero.subhead}
