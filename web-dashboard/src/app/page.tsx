@@ -106,7 +106,7 @@ export default function LandingPage() {
           {/* 7:5 비대칭 그리드 */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-end">
             <div className="lg:col-span-7 space-y-6">
-              <h1 className="headline text-3xl sm:text-4xl lg:text-[2.5rem] xl:text-[2.7rem] font-bold leading-[1.18] tracking-tight">
+              <h1 className="headline text-2xl sm:text-3xl lg:text-[2rem] xl:text-[2.15rem] font-bold leading-[1.2] tracking-tight">
                 {HEADLINE_LEAD},{" "}
                 <br className="hidden sm:block" />
                 {HEADLINE_TAIL}

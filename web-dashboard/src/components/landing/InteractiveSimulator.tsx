@@ -131,8 +131,8 @@ export function InteractiveSimulator() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
-        <div className="flex items-center gap-4" role="tablist" aria-label="전후 비교">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:border-b sm:border-border">
+        <div className="flex items-center gap-5 border-b border-border sm:border-b-0" role="tablist" aria-label="전후 비교">
           <button
             id="demo-tab-before"
             type="button"
@@ -142,7 +142,7 @@ export function InteractiveSimulator() {
             tabIndex={mode === "before" ? 0 : -1}
             onClick={() => handleModeChange("before")}
             onKeyDown={(e) => handleTabKeyDown(e, "before")}
-            className={`pb-2 -mb-[17px] border-b-2 text-xs sm:text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-t ${
+            className={`pb-3 -mb-px border-b-2 text-xs sm:text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-t ${
               mode === "before"
                 ? "border-primary text-foreground"
                 : "border-transparent text-muted-foreground hover:text-foreground"
@@ -159,7 +159,7 @@ export function InteractiveSimulator() {
             tabIndex={mode === "after" ? 0 : -1}
             onClick={() => handleModeChange("after")}
             onKeyDown={(e) => handleTabKeyDown(e, "after")}
-            className={`pb-2 -mb-[17px] border-b-2 text-xs sm:text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-t ${
+            className={`pb-3 -mb-px border-b-2 text-xs sm:text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-t ${
               mode === "after"
                 ? "border-primary text-foreground"
                 : "border-transparent text-muted-foreground hover:text-foreground"
@@ -169,7 +169,7 @@ export function InteractiveSimulator() {
           </button>
         </div>
 
-        <Badge variant="outline" className="text-[11px] font-mono text-muted-foreground">
+        <Badge variant="outline" className="self-start sm:self-auto sm:mb-2 text-[11px] font-mono text-muted-foreground">
           {LANDING_COPY_KO.demo.disclaimer}
         </Badge>
       </div>

@@ -34,9 +34,9 @@ export function ThemeToggle() {
       <Button
         type="button"
         variant="outline"
-        size="sm"
+        size="icon"
         aria-label="테마 전환"
-        className="w-8 h-8 p-0 border-border text-muted-foreground"
+        className="border-border text-muted-foreground"
       >
         <span className="sr-only">테마 전환</span>
       </Button>
@@ -47,14 +47,14 @@ export function ThemeToggle() {
     <Button
       type="button"
       variant="outline"
-      size="sm"
+      size="icon"
       onClick={toggleTheme}
       aria-pressed={isDark}
       aria-label={isDark ? "라이트 모드로 전환" : "다크 모드로 전환"}
-      className="w-8 h-8 p-0 border-border text-muted-foreground hover:text-foreground transition-colors"
+      className="border-border text-foreground hover:bg-muted/60 transition-colors"
       title={isDark ? "라이트 모드로 전환" : "다크 모드로 전환"}
     >
-      {isDark ? <Sun className="w-3.5 h-3.5 text-warning" aria-hidden="true" /> : <Moon className="w-3.5 h-3.5 text-foreground" aria-hidden="true" />}
+      {isDark ? <Sun className="w-4 h-4 text-warning" aria-hidden="true" /> : <Moon className="w-4 h-4 text-foreground" aria-hidden="true" />}
     </Button>
   );
 }

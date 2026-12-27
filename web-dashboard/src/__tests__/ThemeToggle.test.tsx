@@ -30,6 +30,7 @@ describe("ThemeToggle", () => {
     const button = screen.getByRole("button", { name: "라이트 모드로 전환" });
     expect(button.getAttribute("aria-pressed")).toBe("true");
     expect(document.documentElement.classList.contains("dark")).toBe(true);
+    expect(button.querySelector("svg")?.getAttribute("class")).toContain("w-4 h-4");
 
     fireEvent.click(button);
     expect(document.documentElement.classList.contains("dark")).toBe(false);

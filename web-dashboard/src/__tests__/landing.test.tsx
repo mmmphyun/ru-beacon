@@ -48,7 +48,9 @@ describe("LandingPage v0.2.0 (stepsound 4-section layout)", () => {
 
     expect(container.querySelectorAll("details.faq-item").length).toBe(4);
     expect(container.querySelectorAll("summary h1, summary h2, summary h3, summary h4").length).toBe(0);
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(LANDING_COPY_KO.hero.headline);
+    const h1 = screen.getByRole("heading", { level: 1 });
+    expect(h1.textContent).toBe(LANDING_COPY_KO.hero.headline);
+    expect(h1.className).toContain("xl:text-[2.15rem]");
     expect(screen.getByLabelText("Ru-Beacon 연동 경로 구조도")).toBeDefined();
     expect(screen.getByText("Paper 1.20.1-26.x 서버")).toBeDefined();
     const compareTable = screen.getByRole("table", { name: LANDING_COPY_KO.comparisonTable.caption });
