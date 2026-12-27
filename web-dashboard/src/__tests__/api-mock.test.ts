@@ -55,6 +55,12 @@ describe("Same-Origin API client contract & zero mock fallback", () => {
 
     fetchSpy.mockRejectedValueOnce(new TypeError("Failed to fetch"));
     await expect(fetchUserProfile()).rejects.toBeInstanceOf(ApiError);
+
+    fetchSpy.mockResolvedValueOnce(jsonResponse("<html><body>Internal Stack Trace</body></html>", 502));
+    await expect(fetchUserProfile()).rejects.toMatchObject({
+      status: 502,
+      message: "서버 일시 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.",
+    });
   });
 
   it("fetchUserProfile은 백엔드 UserProfileDto를 정상 정규화해야 한다", async () => {

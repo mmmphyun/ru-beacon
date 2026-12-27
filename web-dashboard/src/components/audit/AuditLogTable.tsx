@@ -2,15 +2,16 @@
 
 import React, { useEffect, useState } from "react";
 import { AuditLogItem } from "@/types/workflow";
-import { fetchAuditLogs } from "@/lib/api";
+import { ApiError, fetchAuditLogs } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
-import { Shield, RefreshCw, ChevronDown, CheckCircle2, XCircle } from "lucide-react";
+import { AlertTriangle, Shield, RefreshCw, ChevronDown, CheckCircle2, XCircle } from "lucide-react";
 
 interface AuditLogTableProps {
   tenantId?: string;
   adminSecret?: string;
+  onAuthError?: () => void;
   title?: string;
   description?: string;
 }
@@ -18,6 +19,7 @@ interface AuditLogTableProps {
 export function AuditLogTable({
   tenantId,
   adminSecret,
+  onAuthError,
   title = "활동 감사 기록 (Audit Trail)",
   description = "서버 설정 변경, 규칙 적용, 관리자 작업 등 시스템에서 발생한 주요 작업 이력입니다.",
 }: AuditLogTableProps) {
@@ -25,13 +27,26 @@ export function AuditLogTable({
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const handleFetchError = (err: unknown) => {
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+      setErrorMsg("인증 정보가 유효하지 않거나 권한이 없습니다.");
+      onAuthError?.();
+      return;
+    }
+    setErrorMsg(err instanceof ApiError ? err.message : "감사 로그를 불러오지 못했습니다.");
+  };
 
   const loadInitialLogs = async () => {
     setLoading(true);
+    setErrorMsg(null);
     try {
       const res = await fetchAuditLogs({ tenantId, limit: 15, adminSecret });
       setLogs(res.items);
       setNextCursor(res.nextCursor);
+    } catch (err) {
+      handleFetchError(err);
     } finally {
       setLoading(false);
     }
@@ -40,10 +55,13 @@ export function AuditLogTable({
   const loadMoreLogs = async () => {
     if (!nextCursor || loadingMore) return;
     setLoadingMore(true);
+    setErrorMsg(null);
     try {
       const res = await fetchAuditLogs({ tenantId, cursor: nextCursor, limit: 15, adminSecret });
       setLogs((prev) => [...prev, ...res.items]);
       setNextCursor(res.nextCursor);
+    } catch (err) {
+      handleFetchError(err);
     } finally {
       setLoadingMore(false);
     }
@@ -77,7 +95,16 @@ export function AuditLogTable({
         </Button>
       </CardHeader>
 
-      <CardContent>
+      <CardContent className="space-y-3">
+        {errorMsg && (
+          <div
+            role="alert"
+            className="flex items-center gap-2 rounded border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+          >
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>{errorMsg}</span>
+          </div>
+        )}
         {loading ? (
           <div className="py-12 text-center text-xs text-muted-foreground">감사 로그를 불러오는 중...</div>
         ) : logs.length === 0 ? (

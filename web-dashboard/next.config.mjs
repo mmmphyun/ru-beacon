@@ -2,6 +2,23 @@
 const nextConfig = {
   reactStrictMode: true,
   output: process.env.BUILD_STANDALONE === "true" ? "standalone" : undefined,
+  async headers() {
+    return [
+      {
+        source: "/:path*",
+        headers: [
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "X-Frame-Options", value: "DENY" },
+          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+          { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+          {
+            key: "Content-Security-Policy",
+            value: "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'",
+          },
+        ],
+      },
+    ];
+  },
   async rewrites() {
     if (process.env.NODE_ENV !== "production" || Boolean(process.env.INTERNAL_API_URL)) {
       const target = (process.env.INTERNAL_API_URL || "http://localhost:8080").replace(/\/+$/, "");

@@ -42,18 +42,28 @@ async function parseErrorResponse(res: Response): Promise<ApiError> {
     try {
       const parsed = JSON.parse(raw) as Record<string, unknown>;
       const code = typeof parsed.error === "string" ? parsed.error : undefined;
-      const msg =
+      const rawMsg =
         typeof parsed.message === "string"
           ? parsed.message
           : typeof parsed.error === "string"
           ? parsed.error
           : res.statusText || `HTTP ${res.status}`;
+      const msg = rawMsg.slice(0, 300);
       return new ApiError(res.status, msg, code, parsed);
     } catch {
-      return new ApiError(res.status, raw);
+      // 비-JSON 응답(프록시 HTML 오류 페이지·스택 조각)은 원문 노출을 차단함
+      const fallbackMsg =
+        res.status >= 500
+          ? "서버 일시 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."
+          : res.statusText || "요청 처리에 실패했습니다.";
+      return new ApiError(res.status, fallbackMsg);
     }
   }
-  return new ApiError(res.status, res.statusText || `HTTP ${res.status}`);
+  const fallbackMsg =
+    res.status >= 500
+      ? "서버 일시 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."
+      : res.statusText || `HTTP ${res.status}`;
+  return new ApiError(res.status, fallbackMsg);
 }
 
 async function requestJson<T>(endpoint: string, options: RequestInit = {}): Promise<T> {

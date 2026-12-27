@@ -177,7 +177,7 @@ export function AdminConsoleClient() {
                 </div>
                 <CardTitle className="text-base font-semibold">2차 마스터 시크릿 인증</CardTitle>
                 <CardDescription className="text-xs text-muted-foreground">
-                  환경변수(PLATFORM_ADMIN_SECRET)에 설정된 2차 인증키를 입력하세요.
+                  운영자용 2차 인증키를 입력하세요.
                 </CardDescription>
               </CardHeader>
               <CardContent>
@@ -189,7 +189,7 @@ export function AdminConsoleClient() {
                     <Input
                       id="admin-secret-input"
                       type="password"
-                      placeholder="X-Platform-Admin-Secret 입력..."
+                      placeholder="2차 인증키 입력..."
                       value={inputSecret}
                       onChange={(e) => setInputSecret(e.target.value)}
                       className="text-xs font-mono h-9 bg-background"
@@ -207,6 +207,10 @@ export function AdminConsoleClient() {
         ) : activeTab === "audit" ? (
           <AuditLogTable
             adminSecret={adminSecret}
+            onAuthError={() => {
+              handleLock();
+              setErrorMsg("2차 인증키가 올바르지 않거나 만료되었습니다.");
+            }}
             title="플랫폼 전수 비즈니스 감사 로그"
             description="모든 테넌트의 워크플로우 배포, 토큰 발급, 이상 징후를 추적하는 플랫폼 전역 감사 스트림입니다."
           />
@@ -219,7 +223,7 @@ export function AdminConsoleClient() {
                   공개 베타 6단계 유저 퍼널 집계
                 </CardTitle>
                 <CardDescription className="text-xs text-muted-foreground mt-0.5">
-                  PostgreSQL funnel_events 기반 비식별 세션 전환율 집계입니다.
+                  비식별 세션 기준 6단계 전환율 집계입니다.
                 </CardDescription>
               </div>
               <div className="flex items-center gap-2">

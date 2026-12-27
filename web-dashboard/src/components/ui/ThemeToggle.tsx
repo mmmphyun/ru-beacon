@@ -11,31 +11,10 @@ export function ThemeToggle() {
   useEffect(() => {
     setMounted(true);
     const saved = localStorage.getItem("theme");
-    const mql = window.matchMedia("(prefers-color-scheme: dark)");
-
-    const applyTheme = (dark: boolean) => {
-      document.documentElement.classList.toggle("dark", dark);
-      setIsDark(dark);
-    };
-
-    if (saved === "dark") {
-      applyTheme(true);
-    } else if (saved === "light") {
-      applyTheme(false);
-    } else {
-      applyTheme(mql.matches);
-    }
-
-    // 사용자가 수동 테마를 저장하지 않은 경우 OS 테마 변경을 즉시 반영함
-    const handleSystemChange = (event: MediaQueryListEvent) => {
-      if (!localStorage.getItem("theme")) {
-        applyTheme(event.matches);
-      }
-    };
-    mql.addEventListener?.("change", handleSystemChange);
-    return () => {
-      mql.removeEventListener?.("change", handleSystemChange);
-    };
+    // 기본 테마는 다크 모드로 고정하고, 명시적으로 light를 저장한 경우에만 라이트 모드를 적용함
+    const useDark = saved !== "light";
+    document.documentElement.classList.toggle("dark", useDark);
+    setIsDark(useDark);
   }, []);
 
   const toggleTheme = () => {

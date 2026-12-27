@@ -51,6 +51,10 @@ describe("AdminConsoleClient Funnel Tab", () => {
     const { container } = render(<AdminConsoleClient />);
     expect(container.textContent).not.toContain("PIPELINE_STANDBY");
     expect(container.textContent).not.toContain("Loki");
+    expect(container.textContent).not.toContain("PLATFORM_ADMIN_SECRET");
+    expect(container.textContent).not.toContain("X-Platform-Admin-Secret");
+    expect(container.textContent).not.toContain("PostgreSQL");
+    expect(container.textContent).not.toContain("funnel_events");
     const header = screen.getByRole("banner");
     expect(header.querySelector('a[href="/"]')).not.toBeNull();
     expect(screen.getByText("PLATFORM SUPER ADMIN")).toBeDefined();
