@@ -50,7 +50,7 @@ describe("LandingPage v0.2.0 (stepsound 4-section layout)", () => {
     expect(container.querySelectorAll("summary h1, summary h2, summary h3, summary h4").length).toBe(0);
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(LANDING_COPY_KO.hero.headline);
     expect(screen.getByLabelText("Ru-Beacon 연동 경로 구조도")).toBeDefined();
-    expect(screen.getByText("MC PAPER 1.20.1-26.x")).toBeDefined();
+    expect(screen.getByText("Paper 1.20.1-26.x 서버")).toBeDefined();
     const compareTable = screen.getByRole("table", { name: LANDING_COPY_KO.comparisonTable.caption });
     expect(compareTable.querySelectorAll("tbody tr").length).toBe(5);
     expect(compareTable.querySelector("thead th:nth-child(2)")?.textContent).toContain("Ru-Beacon");
@@ -61,7 +61,7 @@ describe("LandingPage v0.2.0 (stepsound 4-section layout)", () => {
     expect(funnel.trackFunnelStage).toHaveBeenCalledWith("LANDING_VIEW");
   });
 
-  it("구버전 허위 스펙·BeaconStage 흔적이 단 한 건도 노출되지 않아야 한다", () => {
+  it("구버전 허위 스펙·BeaconStage·내부 인프라명·난해한 개발 용어가 노출되지 않아야 한다", () => {
     const { container } = render(<LandingPage />);
     const text = container.textContent || "";
     expect(text).not.toContain("LMAX");
@@ -69,5 +69,13 @@ describe("LandingPage v0.2.0 (stepsound 4-section layout)", () => {
     expect(text).not.toContain("0.08ms");
     expect(text).not.toContain("45ms");
     expect(text).not.toContain("BeaconStage");
+    expect(text).not.toContain("Redis");
+    expect(text).not.toContain("코루틴");
+    expect(text).not.toContain("WSS BRIDGE");
+    expect(text).not.toContain("minecraft.player.level_up");
+    expect(text).not.toContain("modal_apply");
+    expect(text).not.toContain("attend_claim_btn");
+    expect(text).not.toContain("PLATFORM_ADMIN_SECRET");
+    expect(text).not.toContain("funnel_events");
   });
 });

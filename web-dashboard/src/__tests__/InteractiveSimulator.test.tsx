@@ -28,9 +28,9 @@ describe("InteractiveSimulator Before/After Demo", () => {
     expect(screen.getByText("다이아몬드 3개")).toBeDefined();
     expect(funnel.trackFunnelStage).toHaveBeenCalledWith("DEMO_INTERACT", { metadata: { scenario: "attend_btn" } });
 
-    fireEvent.click(screen.getByRole("button", { name: "신청 모달 제출" }));
+    fireEvent.click(screen.getByRole("button", { name: "신청서 제출" }));
     expect(screen.getByText("화이트리스트 신청 처리 완료")).toBeDefined();
-    expect(screen.getByText("모달 폼: modal_apply")).toBeDefined();
+    expect(screen.getByText("신청 입력창: 화이트리스트 신청")).toBeDefined();
 
     const beforeTab = screen.getByRole("tab", { name: "기존 방식 보기" });
     const afterTab = screen.getByRole("tab", { name: "Ru-Beacon으로 체험하기" });
@@ -42,7 +42,7 @@ describe("InteractiveSimulator Before/After Demo", () => {
     expect(document.activeElement).toBe(beforeTab);
     expect(screen.getByRole("tabpanel").getAttribute("aria-labelledby")).toBe("demo-tab-before");
     expect(screen.getByText(/알림봇·연동봇·채팅봇·출석봇/)).toBeDefined();
-    expect(screen.getByText("구성 방식 비교 (정성 개념도)")).toBeDefined();
+    expect(screen.getByText("운영 방식 한눈에 비교")).toBeDefined();
     expect(screen.getByText("4-5개 개별 운영")).toBeDefined();
   });
 });

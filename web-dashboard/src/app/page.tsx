@@ -76,9 +76,8 @@ export default function LandingPage() {
       />
 
       <main className="flex-1">
-        {/* 섹션 1: 게임 네이티브 HUD 스트립 + 7:5 비대칭 에디토리얼 Hero */}
+        {/* 섹션 1: 상단 연결 상태 바 + 7:5 비대칭 에디토리얼 Hero */}
         <section className="max-w-6xl mx-auto px-4 sm:px-6 pt-8 sm:pt-12 pb-16 sm:pb-24 space-y-10 sm:space-y-12">
-          {/* 상단 프로토콜 브릿지 HUD */}
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
               <div className="flex items-center gap-2 sm:gap-3 text-[11px] font-mono text-muted-foreground min-w-0">
@@ -107,7 +106,7 @@ export default function LandingPage() {
           {/* 7:5 비대칭 그리드 */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-end">
             <div className="lg:col-span-7 space-y-6">
-              <h1 className="headline text-3xl sm:text-5xl lg:text-[3.1rem] font-bold leading-[1.16] tracking-tight">
+              <h1 className="headline text-3xl sm:text-4xl lg:text-[2.5rem] xl:text-[2.7rem] font-bold leading-[1.18] tracking-tight">
                 {HEADLINE_LEAD},{" "}
                 <br className="hidden sm:block" />
                 {HEADLINE_TAIL}
@@ -128,7 +127,7 @@ export default function LandingPage() {
                 ))}
               </ul>
 
-              <div className="pt-2 space-y-2.5">
+              <div className="pt-2">
                 <Link
                   href="/app"
                   className="inline-flex items-center justify-center h-12 px-7 rounded bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90 active:translate-y-px transition-colors gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
@@ -139,74 +138,72 @@ export default function LandingPage() {
               </div>
             </div>
 
-            {/* 우측 시그니처 피처: 경량 2D 마인크래프트 ↔ 디스코드 실화면 연결 프리뷰 */}
+            {/* 우측 시그니처 피처: 외곽 박스 없는 평탄한 2D 인게임 ↔ 디스코드 연결 프리뷰 */}
             <aside
               aria-label="Ru-Beacon 연동 경로 구조도"
-              className="lg:col-span-5 rounded border border-border bg-card p-4 sm:p-5"
+              className="lg:col-span-5 flex flex-col items-stretch"
             >
-              <div className="flex flex-col items-stretch">
-                {/* 상단: Paper 인게임 이벤트 카드 */}
-                <div className="rounded border border-border bg-background overflow-hidden">
-                  <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-border bg-surface text-[10px] font-mono text-muted-foreground">
-                    <span className="inline-flex items-center gap-1.5 text-foreground">
-                      <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-success" />
-                      MC PAPER 1.20.1-26.x
-                    </span>
-                    <span>코루틴 격리</span>
-                  </div>
-                  <div className="p-3.5 flex items-center gap-3">
-                    <IsometricBlockIcon />
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div className="text-[11px] font-mono text-foreground truncate">
-                        [EVENT] Steve 레벨 30 달성
-                      </div>
-                      <div className="flex items-center gap-1.5 text-[10px] font-mono text-success">
-                        <ShieldCheck className="w-3 h-3 shrink-0" aria-hidden="true" />
-                        <span>op/stop 하드 차단</span>
-                      </div>
+              {/* 상단: Paper 인게임 이벤트 카드 */}
+              <div className="rounded border border-border bg-card overflow-hidden">
+                <div className="flex items-center justify-between gap-2 px-3.5 py-2 border-b border-border bg-surface text-[11px] font-mono text-muted-foreground">
+                  <span className="inline-flex items-center gap-1.5 text-foreground">
+                    <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-success" />
+                    Paper 1.20.1-26.x 서버
+                  </span>
+                  <span>서버 렉 없음</span>
+                </div>
+                <div className="p-4 flex items-center gap-3">
+                  <IsometricBlockIcon />
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="text-xs font-semibold text-foreground truncate">
+                      Steve 님이 레벨 30 달성
+                    </div>
+                    <div className="flex items-center gap-1.5 text-[11px] text-success">
+                      <ShieldCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>op·stop 위험 명령 차단</span>
                     </div>
                   </div>
                 </div>
+              </div>
 
-                {/* 중앙: Ru-Beacon WSS 시그널 브릿지 */}
-                <div className="flex flex-col items-center py-1.5" aria-hidden="true">
-                  <span className="w-px h-2.5 bg-border" />
-                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-primary/40 bg-surface text-[10px] font-mono text-foreground">
-                    <RuBeaconLogo size={14} decorative />
-                    <span>Ru-Beacon 워크플로우 엔진</span>
-                  </div>
-                  <span className="w-px h-2 bg-primary/60" />
-                  <ArrowDown className="w-3.5 h-3.5 -mt-1 text-primary" />
+              {/* 중앙: Ru-Beacon 자동 연동 커넥터 */}
+              <div className="flex flex-col items-center py-2" aria-hidden="true">
+                <span className="w-px h-2.5 bg-border" />
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded bg-surface text-[11px] font-medium text-foreground">
+                  <RuBeaconLogo size={14} decorative />
+                  <span>Ru-Beacon 자동 연동</span>
                 </div>
+                <span className="w-px h-2.5 bg-primary/70" />
+                <ArrowDown className="w-3.5 h-3.5 -mt-1 text-primary" />
+              </div>
 
-                {/* 하단: Ruby-Sand 테마 Discord 임베드 결과 카드 */}
-                <div className="rounded border border-primary/40 bg-surface overflow-hidden">
-                  <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-border bg-background text-[10px] font-mono text-muted-foreground">
-                    <span className="inline-flex items-center gap-1 text-foreground">
-                      <Hash className="w-3 h-3 text-primary" aria-hidden="true" />
-                      알림
+              {/* 하단: Ruby-Sand 테마 Discord 알림 결과 카드 */}
+              <div className="rounded border border-primary/40 bg-card overflow-hidden">
+                <div className="flex items-center justify-between gap-2 px-3.5 py-2 border-b border-border bg-surface text-[11px] font-mono text-muted-foreground">
+                  <span className="inline-flex items-center gap-1 text-foreground">
+                    <Hash className="w-3 h-3 text-primary" aria-hidden="true" />
+                    알림
+                  </span>
+                  <span>Discord 알림 결과</span>
+                </div>
+                <div className="p-4 space-y-2.5">
+                  <div className="flex items-center gap-2 text-xs">
+                    <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-surface shrink-0">
+                      <RuBeaconLogo size={13} decorative />
                     </span>
-                    <span>Discord 임베드 결과</span>
+                    <span className="font-semibold text-foreground">Ru-Beacon</span>
+                    <span className="rounded bg-discord px-1 py-0.5 text-[9px] font-mono text-discord-foreground leading-none">
+                      APP
+                    </span>
                   </div>
-                  <div className="p-3.5 space-y-2">
-                    <div className="flex items-center gap-2 text-xs">
-                      <span className="inline-flex items-center justify-center w-5 h-5 rounded-full border border-border bg-background shrink-0">
-                        <RuBeaconLogo size={12} decorative />
-                      </span>
-                      <span className="font-semibold text-foreground">Ru-Beacon</span>
-                      <span className="rounded bg-discord px-1 py-0.5 text-[9px] font-mono text-discord-foreground leading-none">
-                        APP
-                      </span>
-                    </div>
-                    <div className="rounded border border-border border-l-4 border-l-primary bg-background p-2.5 space-y-1">
-                      <div className="text-xs font-semibold text-foreground">레벨 30 달성 축하</div>
-                      <p className="text-[11px] text-muted-foreground">
-                        Steve 님께 @레벨30 역할 부여 완료
-                      </p>
-                      <span className="inline-flex items-center rounded border border-primary/35 bg-primary/10 px-1.5 py-0.5 text-[10px] font-mono text-primary">
-                        @레벨30
-                      </span>
-                    </div>
+                  <div className="border-l-4 border-l-primary bg-surface/80 rounded-r px-3 py-2.5 space-y-1.5">
+                    <div className="text-xs font-semibold text-foreground">레벨 30 달성 축하</div>
+                    <p className="text-[11px] text-muted-foreground">
+                      Steve 님께 @레벨30 역할 부여 완료
+                    </p>
+                    <span className="inline-flex items-center rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                      @레벨30
+                    </span>
                   </div>
                 </div>
               </div>
@@ -214,16 +211,17 @@ export default function LandingPage() {
           </div>
         </section>
 
-        {/* 섹션 2: 풀블리드 플라크 Before/After 인터랙티브 웹 데모 */}
+        {/* 섹션 2: 풀블리드 플라크 Before/After 인터랙티브 웹 데모 + 비교 매트릭스 표 */}
         <section id="demo" className="bg-card border-y border-border scroll-mt-20">
-          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-16 sm:py-24 space-y-6">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-16 sm:py-24 space-y-10">
             <h2 className="headline text-2xl sm:text-3xl font-bold tracking-tight">
               {LANDING_COPY_KO.demo.title}
             </h2>
+
             <InteractiveSimulator />
 
-            {/* 스텝사운드 .versus 스타일 4열 반응형 비교 매트릭스 표 */}
-            <div className="pt-4 space-y-3">
+            {/* 평탄한 스텝사운드형 4열 비교 매트릭스 표 */}
+            <div className="pt-6 space-y-4">
               <h3 id="compare-table-caption" className="headline text-lg sm:text-xl font-bold tracking-tight">
                 {LANDING_COPY_KO.comparisonTable.caption}
               </h3>
@@ -231,7 +229,7 @@ export default function LandingPage() {
                 tabIndex={0}
                 role="region"
                 aria-labelledby="compare-table-caption"
-                className="compare-table-wrapper rounded border border-border bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="compare-table-wrapper border-y border-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <table className="w-full text-left border-collapse">
                   <caption className="sr-only">{LANDING_COPY_KO.comparisonTable.caption}</caption>
@@ -242,7 +240,7 @@ export default function LandingPage() {
                       </th>
                       <th
                         scope="col"
-                        className="px-4 py-3.5 font-bold text-foreground bg-surface border-x border-primary/35 w-[25%]"
+                        className="px-4 py-3.5 font-bold text-foreground bg-background w-[25%]"
                       >
                         <span className="inline-flex items-center gap-1.5">
                           <RuBeaconLogo size={14} decorative />
@@ -265,7 +263,7 @@ export default function LandingPage() {
                         </th>
                         <td
                           data-label={LANDING_COPY_KO.comparisonTable.columns[1]}
-                          className="px-4 py-3.5 bg-surface border-x border-primary/35 text-foreground font-medium"
+                          className="px-4 py-3.5 bg-background text-foreground font-medium"
                         >
                           <ComparisonCell status={row.rubeacon.status} text={row.rubeacon.text} />
                         </td>
@@ -298,7 +296,7 @@ export default function LandingPage() {
                 {LANDING_COPY_KO.faq.title}
               </h2>
               <p className="text-sm text-muted-foreground leading-relaxed">
-                틱 렉 격리, 위험 명령어 하드 차단, 장애 복구 방식, 공개 베타 한도를 확인하세요.
+                서버 렉 방지, 위험 명령 차단, 장애 시 동작, 무료 이용 한도를 확인하세요.
               </p>
             </div>
 
