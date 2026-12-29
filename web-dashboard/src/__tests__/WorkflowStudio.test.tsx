@@ -37,8 +37,8 @@ describe("WorkflowStudio", () => {
   it("빈 테넌트는 단일 시작 트리거로 시작하고 스타터 팩 불러오기 시 실제 채널 ID를 주입해야 한다", async () => {
     render(<WorkflowStudio tenantId="t_1" />);
     await waitFor(() => expect(api.fetchWorkflows).toHaveBeenCalledWith("t_1"));
-    expect(screen.getByText(/그래프 편집은 데스크톱 화면에서 지원합니다/)).toBeDefined();
-    expect(screen.getByText("시작 트리거")).toBeDefined();
+    expect(screen.getByText(/규칙 만들기와 수정은 PC 화면에서 지원합니다/)).toBeDefined();
+    expect(screen.getByText("시작 조건")).toBeDefined();
     expect(screen.queryByText("일일 출석 보상 지급 완료")).toBeNull();
 
     const starterBtn = screen.getByRole("button", { name: /스타터 팩 불러오기/ });
@@ -182,7 +182,7 @@ describe("WorkflowStudio", () => {
 
     fireEvent.change(screen.getByLabelText("규칙 이름"), { target: { value: "" } });
     fireEvent.click(screen.getByRole("button", { name: /임시 저장/ }));
-    expect(await screen.findByText(/그래프 검증 오류를 먼저 해결/)).toBeDefined();
+    expect(await screen.findByText(/잘못 설정된 항목을 먼저 수정/)).toBeDefined();
     expect(api.updateWorkflow).toHaveBeenCalledTimes(1);
   });
 
@@ -230,7 +230,7 @@ describe("WorkflowStudio", () => {
     render(<WorkflowStudio tenantId="t_1" editingWorkflowId="wf_modal_alias" />);
     await waitFor(() => expect(screen.getByDisplayValue("모달 규칙")).toBeDefined());
     fireEvent.click(screen.getByText("안내"));
-    fireEvent.click(await screen.findByRole("button", { name: /지정 채널에 버튼 패널 게시/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /선택한 채널에 버튼 메시지 올리기/ }));
 
     await waitFor(() => {
       expect(api.publishPanel).toHaveBeenCalledWith(
@@ -284,7 +284,7 @@ describe("WorkflowStudio", () => {
     render(<WorkflowStudio tenantId="t_1" editingWorkflowId="wf_modal_empty" />);
     await waitFor(() => expect(screen.getByDisplayValue("빈 모달 규칙")).toBeDefined());
     fireEvent.click(screen.getByText("안내"));
-    fireEvent.click(await screen.findByRole("button", { name: /지정 채널에 버튼 패널 게시/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /선택한 채널에 버튼 메시지 올리기/ }));
 
     await waitFor(() => {
       expect(api.publishPanel).toHaveBeenCalledWith(expect.objectContaining({ modalSchema: null }));

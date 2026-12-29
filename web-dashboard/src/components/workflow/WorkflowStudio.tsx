@@ -47,7 +47,7 @@ function createEmptyGraph(): { nodes: StudioNode[]; edges: StudioEdge[] } {
         id: "trigger_01",
         type: "trigger",
         position: { x: 80, y: 160 },
-        data: { label: "시작 트리거", nodeType: "TRIGGER", inputs: { event_type: "minecraft.player.level_up" }, filters: {} },
+        data: { label: "시작 조건", nodeType: "TRIGGER", inputs: { event_type: "minecraft.player.level_up" }, filters: {} },
       },
     ],
     edges: [],
@@ -161,7 +161,7 @@ export function WorkflowStudio({
       const detail = await fetchWorkflowDetail(id);
       if (reqId !== detailReqRef.current) return;
       if (!detail) {
-        setStatusMsg({ ok: false, text: "워크플로우 정보를 찾을 수 없습니다." });
+        setStatusMsg({ ok: false, text: "연동 규칙 정보를 찾을 수 없습니다." });
         return;
       }
       setWorkflowId(detail.id);
@@ -182,7 +182,7 @@ export function WorkflowStudio({
       }
     } catch (err) {
       if (reqId !== detailReqRef.current) return;
-      setStatusMsg({ ok: false, text: err instanceof ApiError ? err.message : "워크플로우를 불러오지 못했습니다." });
+      setStatusMsg({ ok: false, text: err instanceof ApiError ? err.message : "연동 규칙을 불러오지 못했습니다." });
     } finally {
       if (reqId === detailReqRef.current) setLoading(false);
     }
@@ -295,7 +295,7 @@ export function WorkflowStudio({
   const handleSave = async (activate: boolean) => {
     setStatusMsg(null);
     if (hasErrors) {
-      setStatusMsg({ ok: false, text: "그래프 검증 오류를 먼저 해결해 주세요." });
+      setStatusMsg({ ok: false, text: "잘못 설정된 항목을 먼저 수정해 주세요." });
       return;
     }
     setSaving(true);
@@ -313,7 +313,7 @@ export function WorkflowStudio({
       await refreshWorkflowList();
       onWorkflowSaved?.(activate);
     } catch (err) {
-      setStatusMsg({ ok: false, text: err instanceof ApiError ? err.message : "워크플로우 저장에 실패했습니다." });
+      setStatusMsg({ ok: false, text: err instanceof ApiError ? err.message : "연동 규칙 저장에 실패했습니다." });
     } finally {
       setSaving(false);
     }
@@ -343,7 +343,7 @@ export function WorkflowStudio({
         else resetToEmpty();
       }
     } catch (err) {
-      setStatusMsg({ ok: false, text: err instanceof ApiError ? err.message : "워크플로우 삭제에 실패했습니다." });
+      setStatusMsg({ ok: false, text: err instanceof ApiError ? err.message : "연동 규칙 삭제에 실패했습니다." });
     } finally {
       setBusyId(null);
     }
@@ -366,7 +366,7 @@ export function WorkflowStudio({
           <span>데스크톱 화면 전용 편집기</span>
         </div>
         <p className="text-muted-foreground leading-relaxed">
-          그래프 편집은 데스크톱 화면에서 지원합니다. 모바일에서는 규칙 조회와 ON/OFF 전환만 가능합니다.
+          규칙 만들기와 수정은 PC 화면에서 지원합니다. 모바일에서는 규칙 확인과 켜기/끄기만 가능합니다.
         </p>
         {onCancel && (
           <Button type="button" variant="outline" size="sm" onClick={onCancel} className="h-8 text-xs">
@@ -457,8 +457,8 @@ export function WorkflowStudio({
                 </div>
               )}
             </div>
-            <span className="hidden xl:inline text-[11px] font-mono text-muted-foreground truncate">
-              {workflowId ? `수정 중: ${workflowId}` : "새 규칙"}
+            <span className="hidden xl:inline text-[11px] text-muted-foreground truncate" title={workflowId ?? undefined}>
+              {workflowId ? "저장된 규칙 수정 중" : "새 규칙"}
             </span>
           </div>
 
@@ -511,7 +511,7 @@ export function WorkflowStudio({
           <div className="flex-1 min-w-0 h-full">
             {loading ? (
               <div className="h-full flex items-center justify-center bg-background text-xs text-muted-foreground font-mono">
-                워크플로우를 불러오는 중...
+                연동 규칙을 불러오는 중...
               </div>
             ) : (
               <WorkflowCanvas

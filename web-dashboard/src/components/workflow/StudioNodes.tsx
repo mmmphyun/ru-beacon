@@ -108,15 +108,25 @@ function NodeShell({
   );
 }
 
+const OPERATOR_SYMBOLS: Record<string, string> = {
+  EQUALS: "=",
+  NOT_EQUALS: "≠",
+  GREATER_THAN_OR_EQUAL: "≥",
+  GREATER_THAN: ">",
+  LESS_THAN_OR_EQUAL: "≤",
+  LESS_THAN: "<",
+  CONTAINS: "포함",
+};
+
 export function TriggerNode({ data, selected }: NodeProps<StudioNode>) {
   const eventType = String(data.inputs.event_type || "minecraft.player.level_up");
   const filterCustomId = data.filters?.custom_id;
-  const subtitle = filterCustomId ? `${summarizeEvent(eventType)} · ${filterCustomId}` : summarizeEvent(eventType);
+  const subtitle = summarizeEvent(eventType);
   return (
     <NodeShell
       title={data.label}
-      tag="TRIGGER"
-      subtitle={subtitle}
+      tag="시작"
+      subtitle={filterCustomId ? `${subtitle} · 버튼 지정됨` : subtitle}
       icon={<Zap className="w-3.5 h-3.5 text-primary shrink-0" />}
       selected={selected}
       hasError={data.hasError}
@@ -127,11 +137,12 @@ export function TriggerNode({ data, selected }: NodeProps<StudioNode>) {
 }
 
 export function ConditionNode({ id, data, selected }: NodeProps<StudioNode>) {
-  const subtitle = `${String(data.inputs.left || "?")} ${String(data.inputs.operator || "EQUALS")} ${String(data.inputs.right || "?")}`;
+  const opKey = String(data.inputs.operator || "EQUALS").toUpperCase();
+  const subtitle = `${String(data.inputs.left || "?")} ${OPERATOR_SYMBOLS[opKey] || opKey} ${String(data.inputs.right || "?")}`;
   return (
     <NodeShell
       title={data.label}
-      tag="COND"
+      tag="조건"
       subtitle={subtitle}
       icon={<GitBranch className="w-3.5 h-3.5 text-warning shrink-0" />}
       selected={selected}
@@ -141,8 +152,8 @@ export function ConditionNode({ id, data, selected }: NodeProps<StudioNode>) {
       <SelectedNodeToolbar nodeId={id} visible={selected} />
       <Handle type="target" position={Position.Left} className="!w-2.5 !h-2.5 !bg-muted-foreground !border-background" />
       <div className="mt-2 flex flex-col gap-1 items-end text-[9px] font-mono">
-        <span className="text-success pr-2">참 (on_true)</span>
-        <span className="text-muted-foreground pr-2">거짓 (on_false)</span>
+        <span className="text-success pr-2">조건 맞을 때</span>
+        <span className="text-muted-foreground pr-2">조건 안 맞을 때</span>
       </div>
       <Handle
         id="on_true"
@@ -167,14 +178,14 @@ export function DiscordActionNode({ id, data, selected }: NodeProps<StudioNode>)
     data.nodeType === "DISCORD_ADD_ROLE"
       ? `역할: ${String(data.inputs.role_id || "미지정")}`
       : data.nodeType === "DISCORD_OPEN_MODAL"
-      ? `모달: ${String(data.inputs.title || "미지정")}`
+      ? `신청서: ${String(data.inputs.title || "미지정")}`
       : data.nodeType === "DISCORD_SEND_EMBED"
-      ? String(data.inputs.embed_title || "임베드 제목 미입력")
+      ? String(data.inputs.embed_title || "알림 제목 미입력")
       : String(data.inputs.message || "메시지 미입력");
   return (
     <NodeShell
       title={data.label}
-      tag="DISCORD"
+      tag="디스코드"
       subtitle={subtitle}
       icon={<MessageSquare className="w-3.5 h-3.5 text-discord shrink-0" />}
       selected={selected}
@@ -192,7 +203,7 @@ export function MinecraftCommandNode({ id, data, selected }: NodeProps<StudioNod
   return (
     <NodeShell
       title={data.label}
-      tag="MC CMD"
+      tag="명령어"
       subtitle={String(data.inputs.command || "명령어 미입력")}
       icon={<Terminal className="w-3.5 h-3.5 text-success shrink-0" />}
       selected={selected}
@@ -210,14 +221,14 @@ export function AttendanceQuotaNode({ id, data, selected }: NodeProps<StudioNode
   const action = String(data.inputs.action || "RESERVE").toUpperCase();
   const subtitle =
     action === "RESERVE"
-      ? `예약 · 선착순 ${String(data.inputs.total_limit ?? 100)}명`
+      ? `1단계: 자리 잡기 · 선착순 ${String(data.inputs.total_limit ?? 100)}명`
       : action === "COMMIT"
-      ? "보상 확정 (COMMIT)"
-      : "예약 반환 (RELEASE)";
+      ? "2단계: 지급 완료 기록"
+      : "실패 시: 자리 되돌리기";
   return (
     <NodeShell
       title={data.label}
-      tag="QUOTA"
+      tag="선착순"
       subtitle={subtitle}
       icon={<Gift className="w-3.5 h-3.5 text-primary shrink-0" />}
       selected={selected}

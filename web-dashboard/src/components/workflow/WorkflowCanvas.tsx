@@ -52,22 +52,22 @@ function isEditableTarget(el: EventTarget | null): boolean {
 
 const ADD_NODE_PRESETS: Array<{ label: string; create: (id: string, x: number, y: number) => StudioNode }> = [
   {
-    label: "조건 분기",
+    label: "조건 확인",
     create: (id, x, y) => ({
       id,
       type: "condition",
       position: { x, y },
-      data: { label: "조건 분기", nodeType: "CONDITION_BRANCH", inputs: { left: "{Level}", operator: "GREATER_THAN_OR_EQUAL", right: "10" } },
+      data: { label: "조건 확인", nodeType: "CONDITION_BRANCH", inputs: { left: "{Level}", operator: "GREATER_THAN_OR_EQUAL", right: "10" } },
     }),
   },
   {
-    label: "Discord 임베드",
+    label: "디스코드 알림 카드",
     create: (id, x, y) => ({
       id,
       type: "discordAction",
       position: { x, y },
       data: {
-        label: "Discord 임베드",
+        label: "디스코드 알림 카드",
         nodeType: "DISCORD_SEND_EMBED",
         inputs: { channel_id: "", embed_title: "새 알림", embed_description: "{User_Nickname}", embed_color: "#d41153" },
       },
@@ -79,16 +79,16 @@ const ADD_NODE_PRESETS: Array<{ label: string; create: (id: string, x: number, y
       id,
       type: "discordAction",
       position: { x, y },
-      data: { label: "Discord 역할 부여", nodeType: "DISCORD_ADD_ROLE", inputs: { role_id: "", user_id: "{Discord_User_ID}" } },
+      data: { label: "디스코드 역할 부여", nodeType: "DISCORD_ADD_ROLE", inputs: { role_id: "", user_id: "{Discord_User_ID}" } },
     }),
   },
   {
-    label: "MC 명령",
+    label: "마인크래프트 명령어",
     create: (id, x, y) => ({
       id,
       type: "minecraftCommand",
       position: { x, y },
-      data: { label: "MC 명령 실행", nodeType: "MINECRAFT_DISPATCH_COMMAND", inputs: { command: "give {User_Nickname} diamond 1" } },
+      data: { label: "마인크래프트 명령어", nodeType: "MINECRAFT_DISPATCH_COMMAND", inputs: { command: "give {User_Nickname} diamond 1" } },
     }),
   },
   {
@@ -412,7 +412,7 @@ export function WorkflowCanvas({
         </CanvasNodeActionsContext.Provider>
         {!selectedNodeId && (
           <div className="pointer-events-none absolute bottom-3 left-14 rounded border border-border bg-card/90 px-2.5 py-1 text-[11px] text-muted-foreground backdrop-blur">
-            노드를 클릭해 세부 설정 편집 · 좌드래그: 선택 · 우/휠드래그: 이동 · Ctrl+C/V
+            블록을 클릭해 세부 설정 편집 · 좌드래그: 선택 · 우/휠드래그: 이동 · Ctrl+C/V
           </div>
         )}
       </div>

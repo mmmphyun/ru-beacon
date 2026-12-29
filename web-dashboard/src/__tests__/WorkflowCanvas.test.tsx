@@ -34,12 +34,12 @@ describe("WorkflowCanvas", () => {
   it("커스텀 노드 5종 추가 버튼과 자동 정렬·조건 분기 핸들을 렌더링해야 한다", () => {
     render(<CanvasHarness />);
 
-    expect(screen.getByText("시작 트리거")).toBeDefined();
-    expect(screen.getAllByText("조건 분기").length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText("참 (on_true)")).toBeDefined();
-    expect(screen.getByText("거짓 (on_false)")).toBeDefined();
+    expect(screen.getByText("시작 조건")).toBeDefined();
+    expect(screen.getAllByText("조건 확인").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText("조건 맞을 때")).toBeDefined();
+    expect(screen.getByText("조건 안 맞을 때")).toBeDefined();
     expect(screen.getByRole("button", { name: /자동 정렬/ })).toBeDefined();
-    expect(screen.getByRole("button", { name: /MC 명령/ })).toBeDefined();
+    expect(screen.getByRole("button", { name: /마인크래프트 명령어/ })).toBeDefined();
     expect(screen.getByRole("button", { name: /선착순 출석/ })).toBeDefined();
   });
 
@@ -47,10 +47,10 @@ describe("WorkflowCanvas", () => {
     let latest: StudioNode[] = [];
     const prevMaxX = Math.max(...astToGraph(WORKFLOW_STARTER_PACKS[1].definition).nodes.map((n) => n.position.x));
     render(<CanvasHarness onNodesSnapshot={(n) => { latest = n; }} />);
-    expect(screen.getByText(/노드를 클릭해 세부 설정 편집/)).toBeDefined();
+    expect(screen.getByText(/블록을 클릭해 세부 설정 편집/)).toBeDefined();
     expect(screen.getByRole("button", { name: "노드 삭제" })).toBeDefined();
-    fireEvent.click(screen.getByRole("button", { name: /MC 명령/ }));
-    expect(screen.getByText("MC 명령 실행")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: /마인크래프트 명령어/ }));
+    expect(screen.getAllByText("마인크래프트 명령어").length).toBeGreaterThanOrEqual(2);
     const added = latest.find((n) => n.data.nodeType === "MINECRAFT_DISPATCH_COMMAND");
     expect(added).toBeDefined();
     expect(added!.position.x).toBeGreaterThanOrEqual(prevMaxX + 240);
@@ -70,7 +70,7 @@ describe("WorkflowCanvas", () => {
     expect(ctxEv.defaultPrevented).toBe(true);
 
     // MC 명령 노드 추가 후 Ctrl+C -> Ctrl+V 복제
-    fireEvent.click(screen.getByRole("button", { name: /MC 명령/ }));
+    fireEvent.click(screen.getByRole("button", { name: /마인크래프트 명령어/ }));
     const countAfterAdd = latest.length;
     fireEvent.keyDown(document, { key: "c", ctrlKey: true });
     fireEvent.keyDown(document, { key: "v", ctrlKey: true });

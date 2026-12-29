@@ -13,6 +13,7 @@ import {
   CONDITION_OPERATORS,
   DEFAULT_VARIABLES,
   TRIGGER_EVENTS,
+  VARIABLE_LABELS,
   checkHardBlockedCommand,
   type StudioNode,
   type ValidationIssue,
@@ -75,12 +76,12 @@ export function normalizeHexColor(raw?: string | number): string {
 }
 
 const DISCORD_SUBTYPES: Array<{ value: string; label: string; defaults: Record<string, unknown> }> = [
-  { value: "DISCORD_SEND_EMBED", label: "Discord 임베드", defaults: { channel_id: "", embed_title: "새 알림", embed_description: "{User_Nickname}", embed_color: "#d41153" } },
-  { value: "DISCORD_SEND_MESSAGE", label: "Discord 메시지", defaults: { channel_id: "", message: "{User_Nickname} 알림" } },
-  { value: "DISCORD_ADD_ROLE", label: "Discord 역할 부여", defaults: { role_id: "", user_id: "{Discord_User_ID}" } },
+  { value: "DISCORD_SEND_EMBED", label: "디스코드 알림 카드", defaults: { channel_id: "", embed_title: "새 알림", embed_description: "{User_Nickname}", embed_color: "#d41153" } },
+  { value: "DISCORD_SEND_MESSAGE", label: "디스코드 메시지", defaults: { channel_id: "", message: "{User_Nickname} 알림" } },
+  { value: "DISCORD_ADD_ROLE", label: "디스코드 역할 부여", defaults: { role_id: "", user_id: "{Discord_User_ID}" } },
   {
     value: "DISCORD_OPEN_MODAL",
-    label: "Discord 모달",
+    label: "디스코드 신청서 팝업",
     defaults: {
       trigger_custom_id: "open_apply_modal_btn",
       modal_id: "modal_apply",
@@ -182,16 +183,17 @@ export function NodeInspector({
 
   const renderVarChips = (targetKey: string) => (
     <div className="space-y-1">
-      <div className="text-[10px] font-mono text-muted-foreground">변수 칩 (클릭하여 삽입)</div>
+      <div className="text-[10px] font-medium text-muted-foreground">자동 채우기 항목 (클릭해 넣기)</div>
       <div className="flex flex-wrap gap-1">
         {DEFAULT_VARIABLES.map((v) => (
           <button
             key={v}
             type="button"
+            title={`{${v}}`}
             onClick={() => insertVar(targetKey, v)}
-            className="rounded border border-border bg-background px-1.5 py-0.5 text-[10px] font-mono text-muted-foreground hover:border-primary hover:text-foreground transition-colors"
+            className="rounded border border-border bg-background px-1.5 py-0.5 text-[10px] text-muted-foreground hover:border-primary hover:text-foreground transition-colors"
           >
-            {`{${v}}`}
+            {VARIABLE_LABELS[v]}
           </button>
         ))}
       </div>
@@ -203,7 +205,7 @@ export function NodeInspector({
     setPanelStatus(null);
     const channelId = String(selectedNode.data.inputs.channel_id || "").trim();
     if (!/^\d{17,20}$/.test(channelId)) {
-      setPanelStatus({ ok: false, text: "유효한 Discord 채널 ID(17-20자리)를 먼저 선택하세요." });
+      setPanelStatus({ ok: false, text: "메시지를 보낼 디스코드 채널을 먼저 선택해 주세요." });
       return;
     }
     const rawButtons = Array.isArray(selectedNode.data.inputs.buttons)
@@ -289,8 +291,9 @@ export function NodeInspector({
         <div className="space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
-              <div className="text-xs font-semibold text-foreground truncate">{selectedNode.data.label}</div>
-              <div className="text-[10px] font-mono text-muted-foreground">{selectedNode.data.nodeType}</div>
+              <div className="text-xs font-semibold text-foreground truncate" title={selectedNode.data.nodeType}>
+                {selectedNode.data.label}
+              </div>
             </div>
             {onClose && (
               <button
@@ -315,13 +318,13 @@ export function NodeInspector({
                   onChange={(e) => onUpdateNode(selectedNode.id, { inputs: { ...selectedNode.data.inputs, event_type: e.target.value } })}
                 >
                   {TRIGGER_EVENTS.map((ev) => (
-                    <option key={ev.value} value={ev.value}>{ev.label} ({ev.value})</option>
+                    <option key={ev.value} value={ev.value}>{ev.label}</option>
                   ))}
                 </Select>
               </div>
               <div className="space-y-1">
                 <label htmlFor="insp-filter-custom-id" className="text-[11px] font-semibold text-foreground">
-                  필터 custom_id (선택)
+                  특정 버튼·신청서 이름 (선택)
                 </label>
                 <Input
                   id="insp-filter-custom-id"
@@ -341,7 +344,7 @@ export function NodeInspector({
           {selectedNode.data.nodeType === "CONDITION_BRANCH" && (
             <div className="space-y-2.5">
               <div className="space-y-1">
-                <label htmlFor="insp-left" className="text-[11px] font-semibold text-foreground">비교 좌변</label>
+                <label htmlFor="insp-left" className="text-[11px] font-semibold text-foreground">확인할 값</label>
                 <Input
                   id="insp-left"
                   value={String(selectedNode.data.inputs.left || "")}
@@ -350,7 +353,7 @@ export function NodeInspector({
               </div>
               {renderVarChips("left")}
               <div className="space-y-1">
-                <label htmlFor="insp-op" className="text-[11px] font-semibold text-foreground">연산자</label>
+                <label htmlFor="insp-op" className="text-[11px] font-semibold text-foreground">비교 조건</label>
                 <Select
                   id="insp-op"
                   value={String(selectedNode.data.inputs.operator || "EQUALS")}
@@ -362,7 +365,7 @@ export function NodeInspector({
                 </Select>
               </div>
               <div className="space-y-1">
-                <label htmlFor="insp-right" className="text-[11px] font-semibold text-foreground">비교 기준값</label>
+                <label htmlFor="insp-right" className="text-[11px] font-semibold text-foreground">기준 값</label>
                 <Input
                   id="insp-right"
                   value={String(selectedNode.data.inputs.right || "")}
@@ -375,7 +378,7 @@ export function NodeInspector({
           {selectedNode.type === "discordAction" && (
             <div className="space-y-1">
               <label htmlFor="insp-dc-subtype" className="text-[11px] font-semibold text-foreground">
-                Discord 액션 유형
+                디스코드 동작 종류
               </label>
               <Select
                 id="insp-dc-subtype"
@@ -391,7 +394,7 @@ export function NodeInspector({
                 }}
               >
                 {DISCORD_SUBTYPES.map((s) => (
-                  <option key={s.value} value={s.value}>{s.label} ({s.value})</option>
+                  <option key={s.value} value={s.value}>{s.label}</option>
                 ))}
               </Select>
             </div>
@@ -403,7 +406,7 @@ export function NodeInspector({
                 onUpdateNode(selectedNode.id, { inputs: { ...selectedNode.data.inputs, channel_id: v } })
               )}
               <div className="space-y-1">
-                <label htmlFor="insp-embed-title" className="text-[11px] font-semibold text-foreground">임베드 제목</label>
+                <label htmlFor="insp-embed-title" className="text-[11px] font-semibold text-foreground">알림 카드 제목</label>
                 <Input
                   id="insp-embed-title"
                   maxLength={256}
@@ -412,7 +415,7 @@ export function NodeInspector({
                 />
               </div>
               <div className="space-y-1">
-                <label htmlFor="insp-embed-desc" className="text-[11px] font-semibold text-foreground">임베드 설명</label>
+                <label htmlFor="insp-embed-desc" className="text-[11px] font-semibold text-foreground">알림 카드 내용</label>
                 <textarea
                   id="insp-embed-desc"
                   rows={3}
@@ -429,7 +432,7 @@ export function NodeInspector({
                   onUpdateNode(selectedNode.id, { inputs: { ...selectedNode.data.inputs, embed_color: nextHex } });
                 return (
                   <div className="space-y-1.5">
-                    <label htmlFor="insp-embed-color" className="text-[11px] font-semibold text-foreground">좌측 색상</label>
+                    <label htmlFor="insp-embed-color" className="text-[11px] font-semibold text-foreground">카드 왼쪽 띠 색상</label>
                     <div className="flex flex-wrap gap-1.5">
                       {EMBED_COLOR_SWATCHES.map((sw) => {
                         const active = safeHex.toLowerCase() === sw.hex.toLowerCase();
@@ -487,7 +490,7 @@ export function NodeInspector({
                 className="w-full h-8 text-xs gap-1.5 border-primary/40 text-primary hover:bg-primary/10"
               >
                 <Send className="w-3.5 h-3.5" />
-                지정 채널에 버튼 패널 게시
+                선택한 채널에 버튼 메시지 올리기
               </Button>
               {panelStatus && (
                 <div
@@ -532,7 +535,7 @@ export function NodeInspector({
                 onUpdateNode(selectedNode.id, { inputs: { ...selectedNode.data.inputs, role_id: v } })
               )}
               <div className="space-y-1">
-                <label htmlFor="insp-role-user" className="text-[11px] font-semibold text-foreground">대상 유저 ID</label>
+                <label htmlFor="insp-role-user" className="text-[11px] font-semibold text-foreground">역할을 받을 디스코드 사용자</label>
                 <Input
                   id="insp-role-user"
                   value={String(selectedNode.data.inputs.user_id || "{Discord_User_ID}")}
@@ -558,7 +561,7 @@ export function NodeInspector({
             return (
               <div className="space-y-2.5">
                 <div className="space-y-1">
-                  <label htmlFor="insp-modal-trigger" className="text-[11px] font-semibold text-foreground">트리거 버튼 custom_id</label>
+                  <label htmlFor="insp-modal-trigger" className="text-[11px] font-semibold text-foreground">연결할 버튼 이름</label>
                   <Input
                     id="insp-modal-trigger"
                     value={String(selectedNode.data.inputs.trigger_custom_id || "")}
@@ -566,7 +569,7 @@ export function NodeInspector({
                   />
                 </div>
                 <div className="space-y-1">
-                  <label htmlFor="insp-modal-id" className="text-[11px] font-semibold text-foreground">모달 ID</label>
+                  <label htmlFor="insp-modal-id" className="text-[11px] font-semibold text-foreground">신청서 구분 이름</label>
                   <Input
                     id="insp-modal-id"
                     value={modalSchema.customId}
@@ -574,7 +577,7 @@ export function NodeInspector({
                   />
                 </div>
                 <div className="space-y-1">
-                  <label htmlFor="insp-modal-title" className="text-[11px] font-semibold text-foreground">모달 제목 (최대 45자)</label>
+                  <label htmlFor="insp-modal-title" className="text-[11px] font-semibold text-foreground">신청서 제목 (최대 45자)</label>
                   <Input
                     id="insp-modal-title"
                     maxLength={45}
@@ -584,7 +587,7 @@ export function NodeInspector({
                 </div>
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-semibold text-foreground">입력 필드 ({fields.length}/5)</span>
+                    <span className="text-[11px] font-semibold text-foreground">질문 항목 ({fields.length}/5)</span>
                     <Button
                       type="button"
                       variant="outline"
@@ -600,34 +603,34 @@ export function NodeInspector({
                       }
                       className="h-6 px-2 text-[10px]"
                     >
-                      필드 추가
+                      질문 추가
                     </Button>
                   </div>
                   {fields.map((f, idx) => (
                     <div key={`${f.customId}-${idx}`} className="rounded border border-border bg-background p-2 space-y-1.5">
                       <Input
-                        aria-label={`모달 필드 ${idx + 1} 라벨`}
+                        aria-label={`질문 항목 ${idx + 1} 제목`}
                         maxLength={45}
                         value={f.label}
                         onChange={(e) => updateField(idx, { label: e.target.value })}
                       />
                       <div className="flex items-center gap-1.5">
                         <Input
-                          aria-label={`모달 필드 ${idx + 1} ID`}
+                          aria-label={`질문 항목 ${idx + 1} 이름`}
                           className="font-mono"
                           value={f.customId}
                           onChange={(e) => updateField(idx, { customId: e.target.value })}
                         />
                         <Select
                           selectSize="sm"
-                          containerClassName="shrink-0 w-28"
-                          aria-label={`모달 필드 ${idx + 1} 유형`}
+                          containerClassName="shrink-0 w-32"
+                          aria-label={`질문 항목 ${idx + 1} 입력 방식`}
                           value={f.style}
                           onChange={(e) => updateField(idx, { style: e.target.value as "SHORT" | "PARAGRAPH" })}
                           className="h-9 text-[11px]"
                         >
-                          <option value="SHORT">SHORT</option>
-                          <option value="PARAGRAPH">PARAGRAPH</option>
+                          <option value="SHORT">짧은 한 줄 입력</option>
+                          <option value="PARAGRAPH">긴 여러 줄 입력</option>
                         </Select>
                         {fields.length > 1 && (
                           <Button
@@ -684,9 +687,9 @@ export function NodeInspector({
                   value={String(selectedNode.data.inputs.action || "RESERVE")}
                   onChange={(e) => onUpdateNode(selectedNode.id, { inputs: { ...selectedNode.data.inputs, action: e.target.value } })}
                 >
-                  <option value="RESERVE">예약 (RESERVE)</option>
-                  <option value="COMMIT">확정 (COMMIT)</option>
-                  <option value="RELEASE">반환 (RELEASE)</option>
+                  <option value="RESERVE">1단계: 선착순 자리 잡기</option>
+                  <option value="COMMIT">2단계: 지급 완료 기록</option>
+                  <option value="RELEASE">실패 시: 자리 되돌리기</option>
                 </Select>
               </div>
               {String(selectedNode.data.inputs.action || "RESERVE") === "RESERVE" && (

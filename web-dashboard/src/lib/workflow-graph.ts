@@ -20,27 +20,45 @@ export const DEFAULT_VARIABLES = [
   "Command",
 ] as const;
 
+export const VARIABLE_LABELS: Record<(typeof DEFAULT_VARIABLES)[number], string> = {
+  User_Nickname: "플레이어 닉네임",
+  Minecraft_UUID: "플레이어 고유번호",
+  Discord_User: "디스코드 멘션",
+  Discord_User_ID: "디스코드 ID",
+  Server_Name: "서버 이름",
+  Current_Time: "현재 시각",
+  Level: "플레이어 레벨",
+  Advancement: "달성 도전과제",
+  Block_Type: "캔 블록 종류",
+  Entity_Type: "대상 몹 종류",
+  Entity_Name: "대상 이름",
+  World: "월드 이름",
+  Death_Cause: "사망 원인",
+  Custom_ID: "버튼·신청서 이름",
+  Command: "입력 명령어",
+};
+
 export const TRIGGER_EVENTS = [
-  { value: "minecraft.player.level_up", label: "MC 레벨업", source: "minecraft" },
-  { value: "minecraft.player.advancement_done", label: "MC 발전과제 달성", source: "minecraft" },
-  { value: "minecraft.block.break", label: "MC 블록 채굴", source: "minecraft" },
-  { value: "minecraft.entity.kill", label: "MC 몹 처치", source: "minecraft" },
-  { value: "minecraft.player.joined", label: "MC 서버 접속", source: "minecraft" },
-  { value: "minecraft.player.left", label: "MC 서버 퇴장", source: "minecraft" },
-  { value: "minecraft.player.death", label: "MC 플레이어 사망", source: "minecraft" },
-  { value: "discord.button.clicked", label: "Discord 버튼 클릭", source: "discord" },
-  { value: "discord.modal.submitted", label: "Discord 모달 제출", source: "discord" },
-  { value: "discord.command.executed", label: "Discord 슬래시 명령", source: "discord" },
+  { value: "minecraft.player.level_up", label: "마인크래프트 레벨업", source: "minecraft" },
+  { value: "minecraft.player.advancement_done", label: "마인크래프트 도전과제 달성", source: "minecraft" },
+  { value: "minecraft.block.break", label: "마인크래프트 블록 채굴", source: "minecraft" },
+  { value: "minecraft.entity.kill", label: "마인크래프트 몹 처치", source: "minecraft" },
+  { value: "minecraft.player.joined", label: "마인크래프트 서버 접속", source: "minecraft" },
+  { value: "minecraft.player.left", label: "마인크래프트 서버 퇴장", source: "minecraft" },
+  { value: "minecraft.player.death", label: "마인크래프트 플레이어 사망", source: "minecraft" },
+  { value: "discord.button.clicked", label: "디스코드 버튼 클릭", source: "discord" },
+  { value: "discord.modal.submitted", label: "디스코드 신청서 제출", source: "discord" },
+  { value: "discord.command.executed", label: "디스코드 슬래시 명령", source: "discord" },
 ] as const;
 
 export const CONDITION_OPERATORS = [
-  { value: "EQUALS", label: "같음 (EQUALS)" },
-  { value: "NOT_EQUALS", label: "다름 (NOT_EQUALS)" },
-  { value: "GREATER_THAN_OR_EQUAL", label: "이상 (>=)" },
+  { value: "EQUALS", label: "같음 (=)" },
+  { value: "NOT_EQUALS", label: "다름 (≠)" },
+  { value: "GREATER_THAN_OR_EQUAL", label: "이상 (≥)" },
   { value: "GREATER_THAN", label: "초과 (>)" },
-  { value: "LESS_THAN_OR_EQUAL", label: "이하 (<=)" },
+  { value: "LESS_THAN_OR_EQUAL", label: "이하 (≤)" },
   { value: "LESS_THAN", label: "미만 (<)" },
-  { value: "CONTAINS", label: "포함 (CONTAINS)" },
+  { value: "CONTAINS", label: "글자 포함" },
 ] as const;
 
 export const HARD_BLOCKED_COMMANDS = new Set([
@@ -127,14 +145,14 @@ export function checkHardBlockedCommand(rawCommand: string): string | null {
   const base = stripSlashAndNs(tokens[0]);
   const second = tokens[1] ? stripSlashAndNs(tokens[1]) : null;
   const pair = second ? `${base} ${second}` : null;
-  if (HARD_BLOCKED_COMMANDS.has(base)) return `플러그인 로컬 가드 하드 차단 명령어입니다: ${base}`;
-  if (pair && HARD_BLOCKED_PAIRS.has(pair)) return `플러그인 로컬 가드 하드 차단 명령어입니다: ${pair}`;
+  if (HARD_BLOCKED_COMMANDS.has(base)) return `서버 보안을 위해 자동 실행이 금지된 위험 명령어입니다: ${base}`;
+  if (pair && HARD_BLOCKED_PAIRS.has(pair)) return `서버 보안을 위해 자동 실행이 금지된 위험 명령어입니다: ${pair}`;
   for (let i = 0; i < tokens.length - 1; i++) {
     if (stripSlashAndNs(tokens[i]) === "run") {
       const cb = stripSlashAndNs(tokens[i + 1]);
       const cs = tokens[i + 2] ? stripSlashAndNs(tokens[i + 2]) : null;
       if (HARD_BLOCKED_COMMANDS.has(cb) || (cs && HARD_BLOCKED_PAIRS.has(`${cb} ${cs}`))) {
-        return `체이닝된 하드 차단 명령어입니다: ${cb}`;
+        return `명령어 뒤에 연결된 위험 명령어(${cb})는 보안상 실행할 수 없습니다.`;
       }
     }
   }
@@ -161,13 +179,13 @@ export function applyDagreLayout(nodes: StudioNode[], edges: StudioEdge[]): Stud
 
 function defaultLabelForType(nodeType: string): string {
   switch (nodeType) {
-    case "TRIGGER": return "시작 트리거";
-    case "CONDITION_BRANCH": return "조건 분기";
-    case "DISCORD_SEND_MESSAGE": return "Discord 메시지";
-    case "DISCORD_SEND_EMBED": return "Discord 임베드";
-    case "DISCORD_ADD_ROLE": return "Discord 역할 부여";
-    case "DISCORD_OPEN_MODAL": return "Discord 모달";
-    case "MINECRAFT_DISPATCH_COMMAND": return "MC 명령 실행";
+    case "TRIGGER": return "시작 조건";
+    case "CONDITION_BRANCH": return "조건 확인";
+    case "DISCORD_SEND_MESSAGE": return "디스코드 메시지";
+    case "DISCORD_SEND_EMBED": return "디스코드 알림 카드";
+    case "DISCORD_ADD_ROLE": return "디스코드 역할 부여";
+    case "DISCORD_OPEN_MODAL": return "디스코드 신청서 팝업";
+    case "MINECRAFT_DISPATCH_COMMAND": return "마인크래프트 명령어";
     case "ATTENDANCE_RESERVATION": return "선착순 출석";
     default: return nodeType;
   }
@@ -369,7 +387,7 @@ function checkTemplateVars(template: string, nodeId: string, issues: ValidationI
   while ((match = PLACEHOLDER_RE.exec(template)) !== null) {
     const key = match[1];
     if (!allowed.has(key) && !key.startsWith("Modal_")) {
-      issues.push({ level: "error", nodeId, message: `허용되지 않은 변수 {${key}}가 포함되었습니다.` });
+      issues.push({ level: "error", nodeId, message: `지원하지 않는 자동 채우기 항목 {${key}}이 들어 있습니다.` });
     }
   }
 }
@@ -382,24 +400,24 @@ export function validateWorkflowGraph(
 ): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
   if (!name.trim() || name.trim().length > 100) {
-    issues.push({ level: "error", message: "워크플로우 이름은 1-100자여야 합니다." });
+    issues.push({ level: "error", message: "규칙 이름은 1-100자로 입력해 주세요." });
   }
   if (!Number.isFinite(cooldownSeconds) || cooldownSeconds < 0 || cooldownSeconds > 86_400) {
-    issues.push({ level: "error", message: "쿨타임은 0-86400초 범위여야 합니다." });
+    issues.push({ level: "error", message: "재사용 대기시간은 0-86400초 범위로 입력해 주세요." });
   }
   const triggers = nodes.filter((n) => n.type === "trigger");
   if (triggers.length !== 1) {
-    issues.push({ level: "error", message: "시작 트리거 노드는 정확히 1개여야 합니다." });
+    issues.push({ level: "error", message: "시작 블록은 꼭 1개 있어야 합니다." });
     return issues;
   }
   const actionCount = nodes.length - 1;
   if (actionCount > 200) {
-    issues.push({ level: "error", message: "노드는 최대 200개까지 배치할 수 있습니다." });
+    issues.push({ level: "error", message: "블록은 최대 200개까지 놓을 수 있습니다." });
   }
   const trigger = triggers[0];
   const ast = graphToAst(nodes, edges, { cooldownSeconds });
   const cycle = detectCycleInAst(ast);
-  if (cycle) issues.push({ level: "error", message: `순환 참조가 감지되었습니다: ${cycle.join(" -> ")}` });
+  if (cycle) issues.push({ level: "error", message: "블록들이 서로 꼬리를 물고 무한 반복되도록 연결되어 있습니다. 되돌아가는 연결선을 지워 주세요." });
 
   const reached = new Set<string>([trigger.id]);
   const queue = [trigger.id];
@@ -414,15 +432,15 @@ export function validateWorkflowGraph(
   }
   for (const n of nodes) {
     if (!reached.has(n.id)) {
-      issues.push({ level: "warning", nodeId: n.id, message: `'${n.data.label}' 노드가 트리거와 연결되어 있지 않습니다.` });
+      issues.push({ level: "warning", nodeId: n.id, message: `'${n.data.label}' 블록이 시작 블록과 이어져 있지 않습니다.` });
     }
     const inp = n.data.inputs;
     const t = n.data.nodeType;
     if (t === "DISCORD_SEND_MESSAGE") {
       const ch = String(inp.channel_id || "").trim();
       const msg = String(inp.message || "");
-      if (!SNOWFLAKE_RE.test(ch)) issues.push({ level: "error", nodeId: n.id, message: "유효한 Discord 채널 ID(17-20자리)가 필요합니다." });
-      if (!msg.trim() || msg.length > 2000) issues.push({ level: "error", nodeId: n.id, message: "메시지는 1-2000자여야 합니다." });
+      if (!SNOWFLAKE_RE.test(ch)) issues.push({ level: "error", nodeId: n.id, message: "메시지를 보낼 디스코드 채널 ID(17-20자리 숫자)를 선택해 주세요." });
+      if (!msg.trim() || msg.length > 2000) issues.push({ level: "error", nodeId: n.id, message: "메시지는 1-2000자로 입력해 주세요." });
       else checkTemplateVars(msg, n.id, issues);
     } else if (t === "DISCORD_SEND_EMBED") {
       const ch = String(inp.channel_id || "").trim();
@@ -431,57 +449,57 @@ export function validateWorkflowGraph(
       const color = inp.embed_color ?? inp.color;
       const fields = Array.isArray(inp.fields) ? (inp.fields as Array<{ name?: string; value?: string }>) : [];
       const buttons = Array.isArray(inp.buttons) ? (inp.buttons as Array<{ customId?: string; custom_id?: string; label?: string; style?: string }>) : [];
-      if (!SNOWFLAKE_RE.test(ch)) issues.push({ level: "error", nodeId: n.id, message: "유효한 Discord 채널 ID(17-20자리)가 필요합니다." });
-      if (!title.trim() || title.length > 256) issues.push({ level: "error", nodeId: n.id, message: "임베드 제목은 1-256자여야 합니다." });
-      if (desc.length > 4096) issues.push({ level: "error", nodeId: n.id, message: "임베드 설명은 4096자 이하여야 합니다." });
-      if (!isValidEmbedColor(color)) issues.push({ level: "error", nodeId: n.id, message: "임베드 색상은 #RRGGBB 또는 0-0xFFFFFF 범위여야 합니다." });
-      if (fields.length > 25) issues.push({ level: "error", nodeId: n.id, message: "임베드 필드는 최대 25개입니다." });
+      if (!SNOWFLAKE_RE.test(ch)) issues.push({ level: "error", nodeId: n.id, message: "알림 카드를 보낼 디스코드 채널 ID(17-20자리 숫자)를 선택해 주세요." });
+      if (!title.trim() || title.length > 256) issues.push({ level: "error", nodeId: n.id, message: "알림 카드 제목은 1-256자로 입력해 주세요." });
+      if (desc.length > 4096) issues.push({ level: "error", nodeId: n.id, message: "알림 카드 내용은 4096자 이하로 입력해 주세요." });
+      if (!isValidEmbedColor(color)) issues.push({ level: "error", nodeId: n.id, message: "카드 색상은 #d41153 같은 6자리 색상 코드로 입력해 주세요." });
+      if (fields.length > 25) issues.push({ level: "error", nodeId: n.id, message: "알림 카드 추가 항목은 최대 25개입니다." });
       for (const f of fields) {
         const fname = String(f.name || "");
         const fval = String(f.value || "");
         if (!fname.trim() || fname.length > 256 || !fval.trim() || fval.length > 1024) {
-          issues.push({ level: "error", nodeId: n.id, message: "임베드 필드 이름은 1-256자, 값은 1-1024자여야 합니다." });
+          issues.push({ level: "error", nodeId: n.id, message: "알림 카드 항목의 제목(1-256자)과 내용(1-1024자)을 확인해 주세요." });
         }
         checkTemplateVars(fname, n.id, issues);
         checkTemplateVars(fval, n.id, issues);
       }
-      if (buttons.length > 5) issues.push({ level: "error", nodeId: n.id, message: "임베드 버튼은 최대 5개입니다." });
+      if (buttons.length > 5) issues.push({ level: "error", nodeId: n.id, message: "알림 카드 버튼은 최대 5개입니다." });
       for (const b of buttons) {
         const bid = String(b.customId ?? b.custom_id ?? "");
         const blabel = String(b.label ?? "");
         const bstyle = String(b.style ?? "PRIMARY").toUpperCase();
         if (!bid.trim() || bid.length > 100 || !blabel.trim() || blabel.length > 80 || !VALID_BTN_STYLES.has(bstyle)) {
-          issues.push({ level: "error", nodeId: n.id, message: "버튼 customId(1-100자)·label(1-80자)·style이 유효하지 않습니다." });
+          issues.push({ level: "error", nodeId: n.id, message: "버튼 이름·글자·색상 설정을 다시 확인해 주세요." });
         }
       }
       const totalLen = title.length + desc.length + fields.reduce((s, f) => s + String(f.name || "").length + String(f.value || "").length, 0);
-      if (totalLen > 6000) issues.push({ level: "error", nodeId: n.id, message: "임베드 전체 텍스트 길이는 6000자 이하여야 합니다." });
+      if (totalLen > 6000) issues.push({ level: "error", nodeId: n.id, message: "알림 카드 전체 글자 수는 6000자 이하로 입력해 주세요." });
       checkTemplateVars(title, n.id, issues);
       checkTemplateVars(desc, n.id, issues);
     } else if (t === "DISCORD_ADD_ROLE") {
       if (!SNOWFLAKE_RE.test(String(inp.role_id || "").trim())) {
-        issues.push({ level: "error", nodeId: n.id, message: "유효한 Discord 역할 ID(17-20자리)가 필요합니다." });
+        issues.push({ level: "error", nodeId: n.id, message: "부여할 디스코드 역할 ID(17-20자리 숫자)를 선택해 주세요." });
       }
     } else if (t === "DISCORD_OPEN_MODAL") {
       const triggerCustomId = String(inp.trigger_custom_id ?? inp.custom_id ?? "");
       const modalId = String(inp.modal_id ?? triggerCustomId);
       const mTitle = String(inp.title || "");
       const mFields = Array.isArray(inp.fields) ? (inp.fields as Array<{ customId?: string; custom_id?: string; label?: string; style?: string }>) : [];
-      if (!triggerCustomId.trim() || triggerCustomId.length > 100) issues.push({ level: "error", nodeId: n.id, message: "모달 트리거 custom_id는 1-100자여야 합니다." });
-      if (modalId.length > 100) issues.push({ level: "error", nodeId: n.id, message: "모달 ID는 100자 이하여야 합니다." });
-      if (!mTitle.trim() || mTitle.length > 45) issues.push({ level: "error", nodeId: n.id, message: "모달 제목은 1-45자여야 합니다." });
-      if (mFields.length < 1 || mFields.length > 5) issues.push({ level: "error", nodeId: n.id, message: "모달 필드는 1-5개여야 합니다." });
+      if (!triggerCustomId.trim() || triggerCustomId.length > 100) issues.push({ level: "error", nodeId: n.id, message: "신청서를 열 버튼 이름을 입력해 주세요 (1-100자)." });
+      if (modalId.length > 100) issues.push({ level: "error", nodeId: n.id, message: "신청서 구분 이름은 100자 이하로 입력해 주세요." });
+      if (!mTitle.trim() || mTitle.length > 45) issues.push({ level: "error", nodeId: n.id, message: "신청서 제목은 1-45자로 입력해 주세요." });
+      if (mFields.length < 1 || mFields.length > 5) issues.push({ level: "error", nodeId: n.id, message: "신청서 질문 항목은 1-5개여야 합니다." });
       for (const f of mFields) {
         const fid = String(f.customId ?? f.custom_id ?? "");
         const flabel = String(f.label ?? "");
         const fstyle = String(f.style ?? "SHORT").toUpperCase();
         if (!fid.trim() || fid.length > 100 || !flabel.trim() || flabel.length > 45 || !VALID_MODAL_STYLES.has(fstyle)) {
-          issues.push({ level: "error", nodeId: n.id, message: "모달 필드 customId(1-100자)·label(1-45자)·style이 유효하지 않습니다." });
+          issues.push({ level: "error", nodeId: n.id, message: "신청서 질문 항목의 이름·내용·입력 방식을 다시 확인해 주세요." });
         }
       }
     } else if (t === "MINECRAFT_DISPATCH_COMMAND") {
       const cmd = String(inp.command || "");
-      if (!cmd.trim()) issues.push({ level: "error", nodeId: n.id, message: "실행할 마인크래프트 명령어를 입력하세요." });
+      if (!cmd.trim()) issues.push({ level: "error", nodeId: n.id, message: "실행할 마인크래프트 명령어를 입력해 주세요." });
       else {
         checkTemplateVars(cmd, n.id, issues);
         const blocked = checkHardBlockedCommand(cmd);
@@ -491,7 +509,7 @@ export function validateWorkflowGraph(
       if (Number(inp.total_limit ?? 0) < 1) issues.push({ level: "error", nodeId: n.id, message: "선착순 정원은 1명 이상이어야 합니다." });
     } else if (t === "CONDITION_BRANCH") {
       if (!String(inp.left || "").trim() || !String(inp.right || "").trim()) {
-        issues.push({ level: "error", nodeId: n.id, message: "조건 비교 좌변과 우변을 모두 입력하세요." });
+        issues.push({ level: "error", nodeId: n.id, message: "조건에서 확인할 값과 기준 값을 모두 입력해 주세요." });
       }
     }
   }

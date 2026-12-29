@@ -22,7 +22,7 @@ export const WORKFLOW_STARTER_PACKS: StarterPack[] = [
   {
     id: "starter_attendance",
     name: "선착순 일일 출석 보상",
-    description: "버튼 클릭 -> 선착순 100명 예약 -> 아이템 지급 -> 확정 -> 임베드 알림",
+    description: "버튼 클릭 -> 선착순 100명 확인 -> 아이템 지급 -> 완료 기록 -> 알림 카드 전송",
     definition: {
       version: 1,
       cooldown_seconds: 5,
@@ -70,7 +70,7 @@ export const WORKFLOW_STARTER_PACKS: StarterPack[] = [
   {
     id: "starter_level_role",
     name: "레벨 달성 축하 + 역할 부여",
-    description: "레벨 30 이상 달성 시 축하 임베드 전송 및 Discord 역할 자동 부여",
+    description: "레벨 30 이상 달성 시 축하 알림 카드 전송 및 디스코드 역할 자동 부여",
     definition: {
       version: 1,
       cooldown_seconds: 5,
@@ -110,8 +110,8 @@ export const WORKFLOW_STARTER_PACKS: StarterPack[] = [
   },
   {
     id: "starter_modal_apply",
-    name: "신청 모달 → 인게임 처리",
-    description: "버튼 클릭 -> 신청 모달 제출 -> 인게임 명령 처리 및 결과 임베드",
+    name: "입장 신청서 팝업 → 자동 화이트리스트 등록",
+    description: "버튼 클릭 -> 신청서 제출 -> 게임 명령어 실행 -> 결과 알림 전송",
     definition: {
       version: 1,
       cooldown_seconds: 5,
@@ -160,7 +160,7 @@ export const WORKFLOW_STARTER_PACKS: StarterPack[] = [
   {
     id: "starter_join_death",
     name: "서버 접속·사망 실시간 알림",
-    description: "플레이어 사망 시 지정 채널에 원인 포함 Rich Embed 전송",
+    description: "플레이어가 사망하면 지정 채널에 사망 원인과 월드 정보를 알림 카드로 보냅니다.",
     definition: {
       version: 1,
       cooldown_seconds: 5,

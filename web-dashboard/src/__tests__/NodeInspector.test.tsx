@@ -87,7 +87,7 @@ describe("NodeInspector & DiscordPreviewCard", () => {
     expect(container.querySelector("img")).toBeNull();
     expect(screen.getByText(xssPayload)).toBeDefined();
 
-    fireEvent.click(screen.getByRole("button", { name: "{User_Nickname}" }));
+    fireEvent.click(screen.getByRole("button", { name: "플레이어 닉네임" }));
     expect(screen.getByDisplayValue("안녕 {User_Nickname}")).toBeDefined();
   });
 
@@ -109,12 +109,12 @@ describe("NodeInspector & DiscordPreviewCard", () => {
     };
     render(<InspectorHarness initialNode={node} />);
 
-    fireEvent.click(screen.getByRole("button", { name: /지정 채널에 버튼 패널 게시/ }));
+    fireEvent.click(screen.getByRole("button", { name: /선택한 채널에 버튼 메시지 올리기/ }));
     expect(await screen.findByRole("alert")).toBeDefined();
     expect(api.publishPanel).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByLabelText("채널 선택"), { target: { value: "123456789012345678" } });
-    fireEvent.click(screen.getByRole("button", { name: /지정 채널에 버튼 패널 게시/ }));
+    fireEvent.click(screen.getByRole("button", { name: /선택한 채널에 버튼 메시지 올리기/ }));
 
     await waitFor(() => {
       expect(api.publishPanel).toHaveBeenCalledWith(
@@ -156,13 +156,13 @@ describe("NodeInspector & DiscordPreviewCard", () => {
     };
     render(<InspectorHarness initialNode={node} />);
 
-    fireEvent.change(screen.getByLabelText("Discord 액션 유형"), { target: { value: "DISCORD_OPEN_MODAL" } });
-    fireEvent.change(screen.getByLabelText("모달 제목 (최대 45자)"), { target: { value: "화이트리스트 신청" } });
-    fireEvent.click(screen.getByRole("button", { name: "필드 추가" }));
+    fireEvent.change(screen.getByLabelText("디스코드 동작 종류"), { target: { value: "DISCORD_OPEN_MODAL" } });
+    fireEvent.change(screen.getByLabelText("신청서 제목 (최대 45자)"), { target: { value: "화이트리스트 신청" } });
+    fireEvent.click(screen.getByRole("button", { name: "질문 추가" }));
 
     expect(screen.getByText("화이트리스트 신청")).toBeDefined();
-    expect(screen.getByText("입력 필드 (2/5)")).toBeDefined();
-    expect(screen.getByText("MODAL POPUP")).toBeDefined();
+    expect(screen.getByText("질문 항목 (2/5)")).toBeDefined();
+    expect(screen.getByText("신청서 팝업 미리보기")).toBeDefined();
   });
 
   it("임베드 색상 스와치·컬러 피커 동기화 및 10진수 색상 정수 정규화가 정확해야 한다", () => {
@@ -181,9 +181,9 @@ describe("NodeInspector & DiscordPreviewCard", () => {
     expect(picker.value.toLowerCase()).toBe("#e11d48");
 
     fireEvent.click(screen.getByRole("button", { name: "색상 디스코드 블루" }));
-    expect((screen.getByLabelText("좌측 색상") as HTMLInputElement).value).toBe("#5865F2");
+    expect((screen.getByLabelText("카드 왼쪽 띠 색상") as HTMLInputElement).value).toBe("#5865F2");
 
     fireEvent.change(picker, { target: { value: "#3ba55c" } });
-    expect((screen.getByLabelText("좌측 색상") as HTMLInputElement).value).toBe("#3ba55c");
+    expect((screen.getByLabelText("카드 왼쪽 띠 색상") as HTMLInputElement).value).toBe("#3ba55c");
   });
 });

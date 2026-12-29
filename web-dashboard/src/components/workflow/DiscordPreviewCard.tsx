@@ -55,13 +55,13 @@ export function DiscordPreviewCard({
   return (
     <div className="rounded border border-border bg-background p-3 space-y-2">
       <div className="flex items-center justify-between text-[10px] font-mono text-muted-foreground">
-        <span>실시간 Discord 미리보기</span>
-        <span>{channelName ? `#${channelName}` : mode === "modal" ? "MODAL POPUP" : "#채널-미지정"}</span>
+        <span>실시간 디스코드 미리보기</span>
+        <span>{channelName ? `#${channelName}` : mode === "modal" ? "신청서 팝업 미리보기" : "#채널-미지정"}</span>
       </div>
 
       {mode === "modal" && modalSchema ? (
         <div className="rounded border border-border bg-card p-3 space-y-2">
-          <div className="text-xs font-semibold text-foreground">{modalSchema.title || "모달 제목"}</div>
+          <div className="text-xs font-semibold text-foreground">{modalSchema.title || "신청서 제목"}</div>
           {modalSchema.fields.map((f) => (
             <div key={f.customId} className="space-y-1">
               <div className="text-[11px] text-muted-foreground">

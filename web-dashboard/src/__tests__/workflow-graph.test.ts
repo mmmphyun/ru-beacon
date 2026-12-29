@@ -189,11 +189,11 @@ describe("workflow-graph AST round-trip & validation", () => {
 
     const issues = validateWorkflowGraph("세부 검증", nodes, edges);
     expect(issues.some((i) => i.level === "error" && i.nodeId === "e1" && i.message.includes("색상"))).toBe(true);
-    expect(issues.some((i) => i.level === "error" && i.nodeId === "e1" && i.message.includes("필드"))).toBe(true);
+    expect(issues.some((i) => i.level === "error" && i.nodeId === "e1" && i.message.includes("항목"))).toBe(true);
     expect(issues.some((i) => i.level === "error" && i.nodeId === "e1" && i.message.includes("버튼"))).toBe(true);
-    expect(issues.some((i) => i.level === "error" && i.nodeId === "m1" && i.message.includes("트리거"))).toBe(true);
-    expect(issues.some((i) => i.level === "error" && i.nodeId === "m1" && i.message.includes("모달 ID"))).toBe(true);
-    expect(issues.some((i) => i.level === "error" && i.nodeId === "m1" && i.message.includes("모달 필드"))).toBe(true);
-    expect(issues.some((i) => i.level === "error" && i.nodeId === "c1" && i.message.includes("하드 차단"))).toBe(true);
+    expect(issues.some((i) => i.level === "error" && i.nodeId === "m1" && i.message.includes("버튼 이름"))).toBe(true);
+    expect(issues.some((i) => i.level === "error" && i.nodeId === "m1" && i.message.includes("신청서 구분 이름"))).toBe(true);
+    expect(issues.some((i) => i.level === "error" && i.nodeId === "m1" && i.message.includes("질문 항목"))).toBe(true);
+    expect(issues.some((i) => i.level === "error" && i.nodeId === "c1" && i.message.includes("금지된 위험 명령어"))).toBe(true);
   });
 });
