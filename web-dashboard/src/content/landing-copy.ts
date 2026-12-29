@@ -6,6 +6,7 @@ export const LANDING_COPY_KO = {
     brand: "Ru-Beacon",
     nav: [
       { label: "전후 비교", href: "#demo" },
+      { label: "안전성 시연", href: "#safety" },
       { label: "안전성 FAQ", href: "#faq" },
     ],
     cta: "Discord로 3분 무료 연결",
@@ -17,6 +18,7 @@ export const LANDING_COPY_KO = {
       "레벨업 축하 알림, 역할 자동 부여, 출석 보상 버튼, 화이트리스트 신청서, 양방향 채팅까지 웹 화면에서 조립해 바로 적용합니다.",
     trustLine: "서버 렉 없는 분리 실행 · 최소 권한 봇 초대 · op·stop 위험 명령 자동 차단",
     cta: "Discord로 3분 무료 연결",
+    ctaNote: "카드 등록 없음 · 3분 연결",
   },
   demo: {
     title: "가입 전에 직접 눌러보고 차이를 확인하세요",

@@ -50,9 +50,12 @@ describe("LandingPage v0.2.0 (stepsound 4-section layout)", () => {
     expect(container.querySelectorAll("summary h1, summary h2, summary h3, summary h4").length).toBe(0);
     const h1 = screen.getByRole("heading", { level: 1 });
     expect(h1.textContent).toBe(LANDING_COPY_KO.hero.headline);
-    expect(h1.className).toContain("xl:text-[2.15rem]");
+    expect(h1.className).toContain("xl:text-[3.35rem]");
     expect(screen.getByLabelText("Ru-Beacon 연동 경로 구조도")).toBeDefined();
-    expect(screen.getByText("Paper 1.20.1-26.x 서버")).toBeDefined();
+    expect(screen.getByText("말로만 안전하다고 하지 않습니다")).toBeDefined();
+    expect(screen.getByRole("tab", { name: "위험 명령 차단" })).toBeDefined();
+    expect(screen.getByRole("tab", { name: "출석 연타 방어" })).toBeDefined();
+    expect(screen.getByRole("tab", { name: "서버 렉 격리" })).toBeDefined();
     const compareTable = screen.getByRole("table", { name: LANDING_COPY_KO.comparisonTable.caption });
     expect(compareTable.querySelectorAll("tbody tr").length).toBe(5);
     expect(compareTable.querySelector("thead th:nth-child(2)")?.textContent).toContain("Ru-Beacon");
