@@ -54,6 +54,17 @@ services:
       REDIS_PORT: ${REDIS_PORT:-6379}
       DEV_MOCK_AUTH: ${DEV_MOCK_AUTH:-true}
       ENABLE_SIMULATION: ${ENABLE_SIMULATION:-true}
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      SESSION_SECRET: ${SESSION_SECRET:-dev-session-secret-change-in-production}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
+      DISCORD_CLIENT_ID: ${DISCORD_CLIENT_ID:-}
+      DISCORD_CLIENT_SECRET: ${DISCORD_CLIENT_SECRET:-}
+      DISCORD_REDIRECT_URI: ${DISCORD_REDIRECT_URI:-http://localhost:3000/api/v1/auth/discord/callback}
+      DISCORD_BOT_TOKEN: ${DISCORD_BOT_TOKEN:-}
+      FEEDBACK_WEBHOOK_URL: ${FEEDBACK_WEBHOOK_URL:-}
+      PLATFORM_SUPER_ADMIN_IDS: ${PLATFORM_SUPER_ADMIN_IDS:-}
+      PLATFORM_ADMIN_SECRET: ${PLATFORM_ADMIN_SECRET:-}
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-}
     ports:
       - "${API_PORT:-8080}:8080"
     depends_on:
@@ -92,12 +103,24 @@ services:
     profiles: ["app", "full"]
     restart: unless-stopped
     environment:
+      DATABASE_URL: ${DATABASE_URL:-jdbc:postgresql://postgres:5432/rubeacon}
+      DATABASE_USER: ${POSTGRES_USER:-postgres}
+      DATABASE_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       REDIS_HOST: ${REDIS_HOST:-redis}
       REDIS_PORT: ${REDIS_PORT:-6379}
       DISCORD_BOT_TOKEN: ${DISCORD_BOT_TOKEN:-}
+      API_INTERNAL_URL: ${API_INTERNAL_URL:-http://api-service:8080}
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-}
+      METRICS_PORT: ${BOT_METRICS_PORT:-8082}
+    ports:
+      - "${BOT_METRICS_PORT:-8082}:8082"
     depends_on:
+      postgres:
+        condition: service_healthy
       redis:
         condition: service_healthy
+      api-service:
+        condition: service_started
 
   # ----------------------------------------------------------------------------
   # Tier 1.5: Frontend Dashboard (핫 리로드 기본 기동 - docker compose up -d)
@@ -112,8 +135,8 @@ services:
       - "${WEB_PORT:-3000}:3000"
     environment:
       PORT: ${WEB_PORT:-3000}
-      NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8080}
-      NEXT_PUBLIC_DEV_MOCK: ${NEXT_PUBLIC_DEV_MOCK:-true}
+      INTERNAL_API_URL: ${INTERNAL_API_URL:-http://api-service:8080}
+      NEXT_PUBLIC_DISCORD_CLIENT_ID: ${NEXT_PUBLIC_DISCORD_CLIENT_ID:-}
       WATCHPACK_POLLING: "true"
     volumes:
       - ./web-dashboard:/app
