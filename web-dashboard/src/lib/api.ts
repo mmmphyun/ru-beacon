@@ -406,6 +406,19 @@ export async function sendFunnelEvent(data: FunnelEventRequest): Promise<boolean
   }
 }
 
+export async function unlockAdminSession(secret: string): Promise<{ verified: boolean; expiresInSeconds: number }> {
+  return requestJson<{ verified: boolean; expiresInSeconds: number }>("/api/v1/auth/admin-session", {
+    method: "POST",
+    body: JSON.stringify({ secret }),
+  });
+}
+
+export async function lockAdminSession(): Promise<{ verified: boolean }> {
+  return requestJson<{ verified: boolean }>("/api/v1/auth/admin-session", {
+    method: "DELETE",
+  });
+}
+
 export async function fetchAdminFunnel(
   days: number = 30,
   adminSecret?: string

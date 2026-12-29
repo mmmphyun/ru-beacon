@@ -103,6 +103,7 @@ export interface UserProfile {
   username: string;
   avatar: string | null;
   isPlatformSuperAdmin: boolean;
+  adminSessionVerified?: boolean;
   tenants: TenantMemberItem[];
   ownedGuilds?: { id: string; name: string }[];
 }

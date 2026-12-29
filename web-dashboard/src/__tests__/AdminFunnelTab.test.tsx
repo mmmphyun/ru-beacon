@@ -9,6 +9,8 @@ vi.mock("@/lib/api", async () => {
   return {
     ...actual,
     fetchAdminFunnel: vi.fn(),
+    unlockAdminSession: vi.fn().mockResolvedValue({ verified: true, expiresInSeconds: 1800 }),
+    lockAdminSession: vi.fn().mockResolvedValue({ verified: false }),
     fetchAuditLogs: vi.fn().mockResolvedValue({ items: [], nextCursor: null }),
   };
 });
@@ -32,10 +34,10 @@ beforeAll(() => {
 describe("AdminConsoleClient Funnel Tab", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    window.sessionStorage.setItem("ru_beacon_admin_secret", "test-secret");
+    window.sessionStorage.clear();
   });
 
-  it("Loki 플레이스홀더를 제거하고 6단계 유저 퍼널 집계를 렌더링해야 한다", async () => {
+  it("Loki 플레이스홀더를 제거하고 HttpOnly 세션 기반 6단계 유저 퍼널 집계를 렌더링해야 한다", async () => {
     vi.mocked(api.fetchAdminFunnel).mockResolvedValue({
       days: 30,
       stages: [
@@ -48,7 +50,15 @@ describe("AdminConsoleClient Funnel Tab", () => {
       ],
     });
 
-    const { container } = render(<AdminConsoleClient />);
+    const { container } = render(<AdminConsoleClient initialAdminVerified={false} />);
+    fireEvent.change(screen.getByPlaceholderText(/2차 인증키/), { target: { value: "test-secret" } });
+    fireEvent.click(screen.getByRole("button", { name: /2차 인증 및 잠금 해제/ }));
+
+    await waitFor(() => {
+      expect(api.unlockAdminSession).toHaveBeenCalledWith("test-secret");
+      expect(window.sessionStorage.getItem("ru_beacon_admin_secret")).toBeNull();
+    });
+
     expect(container.textContent).not.toContain("PIPELINE_STANDBY");
     expect(container.textContent).not.toContain("Loki");
     expect(container.textContent).not.toContain("PLATFORM_ADMIN_SECRET");
@@ -64,7 +74,7 @@ describe("AdminConsoleClient Funnel Tab", () => {
     fireEvent.click(screen.getByRole("button", { name: /유저 퍼널 집계/ }));
 
     await waitFor(() => {
-      expect(api.fetchAdminFunnel).toHaveBeenCalledWith(30, "test-secret");
+      expect(api.fetchAdminFunnel).toHaveBeenCalledWith(30);
       expect(screen.getByText("1. 랜딩 방문")).toBeDefined();
       expect(screen.getByText("6. 첫 규칙 활성화")).toBeDefined();
       expect(screen.getByText("50%")).toBeDefined();
@@ -72,13 +82,13 @@ describe("AdminConsoleClient Funnel Tab", () => {
 
     fireEvent.change(screen.getByLabelText("집계 기간"), { target: { value: "7" } });
     await waitFor(() => {
-      expect(api.fetchAdminFunnel).toHaveBeenCalledWith(7, "test-secret");
+      expect(api.fetchAdminFunnel).toHaveBeenCalledWith(7);
     });
   });
 
   it("401/403 오류 시 재인증 안내 오류 메시지를 노출해야 한다", async () => {
     vi.mocked(api.fetchAdminFunnel).mockRejectedValueOnce(new api.ApiError(403, "Forbidden"));
-    render(<AdminConsoleClient />);
+    render(<AdminConsoleClient initialAdminVerified={true} />);
     fireEvent.click(screen.getByRole("button", { name: /유저 퍼널 집계/ }));
 
     await waitFor(() => {

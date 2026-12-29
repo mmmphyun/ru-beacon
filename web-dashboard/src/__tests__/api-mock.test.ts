@@ -181,4 +181,18 @@ describe("Same-Origin API client contract & zero mock fallback", () => {
     vi.spyOn(global, "fetch").mockRejectedValueOnce(new Error("offline"));
     expect(await sendFunnelEvent({ sessionId: "s1", stage: "LANDING_VIEW" })).toBe(false);
   });
+
+  it("unlockAdminSession과 lockAdminSession은 /api/v1/auth/admin-session POST/DELETE를 호출한다", async () => {
+    const fetchSpy = vi.spyOn(global, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({ verified: true, expiresInSeconds: 1800 }),
+    } as Response);
+    const { unlockAdminSession, lockAdminSession } = await import("@/lib/api");
+    await unlockAdminSession("master-key");
+    await lockAdminSession();
+    expect(fetchSpy.mock.calls[0][0]).toBe("/api/v1/auth/admin-session");
+    expect(fetchSpy.mock.calls[0][1]?.method).toBe("POST");
+    expect(fetchSpy.mock.calls[1][0]).toBe("/api/v1/auth/admin-session");
+    expect(fetchSpy.mock.calls[1][1]?.method).toBe("DELETE");
+  });
 });

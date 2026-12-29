@@ -7,6 +7,7 @@ interface UserProfileResponse {
   discordUserId: string;
   username: string;
   isPlatformSuperAdmin: boolean;
+  adminSessionVerified?: boolean;
 }
 
 /**
@@ -24,6 +25,7 @@ export default async function AdminPage() {
   const sessionCookie = cookieStore.get("RU_BEACON_SESSION")?.value;
 
   let isSuperAdmin = !isProduction;
+  let initialAdminVerified = false;
 
   if (sessionCookie) {
     try {
@@ -37,6 +39,7 @@ export default async function AdminPage() {
       if (res.ok) {
         const data = (await res.json()) as UserProfileResponse;
         isSuperAdmin = data.isPlatformSuperAdmin === true;
+        initialAdminVerified = data.adminSessionVerified === true;
       } else if (isProduction) {
         isSuperAdmin = false;
       }
@@ -51,5 +54,5 @@ export default async function AdminPage() {
     notFound();
   }
 
-  return <AdminConsoleClient />;
+  return <AdminConsoleClient initialAdminVerified={initialAdminVerified} />;
 }

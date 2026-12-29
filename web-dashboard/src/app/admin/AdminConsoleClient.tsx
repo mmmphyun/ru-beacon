@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import type { FunnelStage, FunnelSummaryResponse } from "@/types/workflow";
-import { ApiError, fetchAdminFunnel } from "@/lib/api";
+import { ApiError, fetchAdminFunnel, lockAdminSession, unlockAdminSession } from "@/lib/api";
 import { AuditLogTable } from "@/components/audit/AuditLogTable";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -29,11 +29,14 @@ const FUNNEL_STAGE_LABELS: Record<FunnelStage, string> = {
   FIRST_WORKFLOW_ACTIVE: "6. 첫 규칙 활성화",
 };
 
-export function AdminConsoleClient() {
+export function AdminConsoleClient({
+  initialAdminVerified = false,
+}: {
+  initialAdminVerified?: boolean;
+}) {
   const [activeTab, setActiveTab] = useState<"audit" | "funnel">("audit");
-  const [adminSecret, setAdminSecret] = useState<string>("");
   const [inputSecret, setInputSecret] = useState<string>("");
-  const [isUnlocked, setIsUnlocked] = useState(false);
+  const [isUnlocked, setIsUnlocked] = useState(initialAdminVerified);
   const [errorMsg, setErrorMsg] = useState("");
 
   const [funnelDays, setFunnelDays] = useState<number>(30);
@@ -41,19 +44,11 @@ export function AdminConsoleClient() {
   const [funnelLoading, setFunnelLoading] = useState(false);
   const [funnelError, setFunnelError] = useState<string | null>(null);
 
-  useEffect(() => {
-    const saved = sessionStorage.getItem("ru_beacon_admin_secret");
-    if (saved) {
-      setAdminSecret(saved);
-      setIsUnlocked(true);
-    }
-  }, []);
-
-  const loadFunnel = async (days: number, secret: string) => {
+  const loadFunnel = async (days: number) => {
     setFunnelLoading(true);
     setFunnelError(null);
     try {
-      const res = await fetchAdminFunnel(days, secret);
+      const res = await fetchAdminFunnel(days);
       setFunnelData(res);
     } catch (err) {
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
@@ -69,26 +64,36 @@ export function AdminConsoleClient() {
 
   useEffect(() => {
     if (isUnlocked && activeTab === "funnel") {
-      loadFunnel(funnelDays, adminSecret);
+      loadFunnel(funnelDays);
     }
-  }, [isUnlocked, activeTab, funnelDays, adminSecret]);
+  }, [isUnlocked, activeTab, funnelDays]);
 
-  const handleUnlock = (e: React.FormEvent) => {
+  const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!inputSecret.trim()) {
+    const trimmed = inputSecret.trim();
+    if (!trimmed) {
       setErrorMsg("마스터 시크릿을 입력해주세요.");
       return;
     }
 
-    sessionStorage.setItem("ru_beacon_admin_secret", inputSecret.trim());
-    setAdminSecret(inputSecret.trim());
-    setIsUnlocked(true);
-    setErrorMsg("");
+    try {
+      await unlockAdminSession(trimmed);
+      setInputSecret("");
+      setIsUnlocked(true);
+      setErrorMsg("");
+    } catch (err) {
+      setErrorMsg(
+        err instanceof ApiError ? err.message : "2차 관리자 인증에 실패했습니다."
+      );
+    }
   };
 
-  const handleLock = () => {
-    sessionStorage.removeItem("ru_beacon_admin_secret");
-    setAdminSecret("");
+  const handleLock = async () => {
+    try {
+      await lockAdminSession();
+    } catch {
+      // 서버 세션 만료 시에도 클라이언트 UI는 즉시 잠금 처리
+    }
     setIsUnlocked(false);
     setFunnelData(null);
   };
@@ -206,9 +211,8 @@ export function AdminConsoleClient() {
           </div>
         ) : activeTab === "audit" ? (
           <AuditLogTable
-            adminSecret={adminSecret}
             onAuthError={() => {
-              handleLock();
+              void handleLock();
               setErrorMsg("2차 인증키가 올바르지 않거나 만료되었습니다.");
             }}
             title="플랫폼 전수 비즈니스 감사 로그"
@@ -244,7 +248,7 @@ export function AdminConsoleClient() {
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={() => loadFunnel(funnelDays, adminSecret)}
+                  onClick={() => loadFunnel(funnelDays)}
                   disabled={funnelLoading}
                   className="h-8 text-xs gap-1.5"
                 >
