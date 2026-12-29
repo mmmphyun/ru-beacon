@@ -24,6 +24,18 @@ object RedisNamespaces {
 
     const val STREAM_MAX_LEN = 10_000L
     const val DAILY_EVENT_QUOTA_TTL_SECONDS = 93_600L
+    const val LOCK_STALE_INSTANCE_REAPER = "lock:rubeacon:stale-instance-reaper"
+
+    val LUA_DAILY_QUOTA: String = """
+        local current = redis.call('INCR', KEYS[1])
+        if current == 1 then
+            redis.call('EXPIRE', KEYS[1], ARGV[2])
+        end
+        if current > tonumber(ARGV[1]) then
+            return 0
+        end
+        return 1
+    """.trimIndent()
 
     /**
      * 특정 테넌트 전용 비즈니스 이벤트 스트림 키 반환.
@@ -40,6 +52,28 @@ object RedisNamespaces {
      * 테넌트별 양방향 채팅 릴레이 설정 Redis 캐시 키 반환.
      */
     fun chatRelayConfigKey(tenantId: String): String = "rubeacon:chat-relay:config:$tenantId"
+
+    /**
+     * 길드별 텍스트 채널 ID 목록 캐시 키 반환.
+     */
+    fun discordGuildChannelsKey(guildId: String): String = "rubeacon:discord:guild:$guildId:channels"
+
+    /**
+     * 채널 ID -> 소속 길드 ID 역매핑 캐시 키 반환.
+     */
+    fun discordChannelGuildKey(channelId: String): String = "rubeacon:discord:channel-guild:$channelId"
+
+    /**
+     * 봇 인터랙션 유저별 쿨다운 키 반환.
+     */
+    fun botInteractionCooldownKey(tenantId: String, userId: String): String =
+        "cooldown:bot:interaction:$tenantId:$userId"
+
+    /**
+     * WSS 제어 프레임(PING/COMMAND_RES) 전용 레이트리밋 버킷 키 반환.
+     */
+    fun wsControlRateLimitKey(tenantId: String, instanceId: String): String =
+        "ratelimit:ws:ctrl:$tenantId:$instanceId"
 
     /**
      * 플레이어·워크플로우 단위 도배 방지 쿨타임 키 반환.

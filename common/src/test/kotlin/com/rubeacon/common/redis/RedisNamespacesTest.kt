@@ -43,5 +43,24 @@ class RedisNamespacesTest {
             "rubeacon:chat-relay:config:tenant_01",
             RedisNamespaces.chatRelayConfigKey("tenant_01")
         )
+        assertEquals(
+            "rubeacon:discord:guild:123456:channels",
+            RedisNamespaces.discordGuildChannelsKey("123456")
+        )
+        assertEquals(
+            "rubeacon:discord:channel-guild:987654",
+            RedisNamespaces.discordChannelGuildKey("987654")
+        )
+        assertEquals(
+            "cooldown:bot:interaction:tenant_01:user_01",
+            RedisNamespaces.botInteractionCooldownKey("tenant_01", "user_01")
+        )
+        assertEquals(
+            "ratelimit:ws:ctrl:tenant_01:inst_01",
+            RedisNamespaces.wsControlRateLimitKey("tenant_01", "inst_01")
+        )
+        assertEquals("lock:rubeacon:stale-instance-reaper", RedisNamespaces.LOCK_STALE_INSTANCE_REAPER)
+        assertEquals(true, RedisNamespaces.LUA_DAILY_QUOTA.contains("redis.call('INCR', KEYS[1])"))
+        assertEquals(true, RedisNamespaces.LUA_DAILY_QUOTA.contains("redis.call('EXPIRE', KEYS[1], ARGV[2])"))
     }
 }
