@@ -20,8 +20,6 @@ import {
   Layers,
   Settings,
   Shield,
-  PlusCircle,
-  ListFilter,
   LogOut,
   ShieldAlert,
   Sliders,
@@ -29,12 +27,10 @@ import {
 
 export default function TenantConsolePage() {
   const [activeTab, setActiveTab] = useState<"onboarding" | "workflow" | "settings" | "audit">("workflow");
-  const [workflowSubView, setWorkflowSubView] = useState<"list" | "studio">("list");
-  const [editingWorkflowId, setEditingWorkflowId] = useState<string | null>(null);
+  const [selectedTenantId, setSelectedTenantId] = useState<string | null>(null);
   const [user, setUser] = useState<UserProfile | null>(null);
   const [loadingUser, setLoadingUser] = useState(true);
   const [sessionError, setSessionError] = useState<string | null>(null);
-  const [refreshTrigger, setRefreshTrigger] = useState(0);
 
   const loadSession = async () => {
     setLoadingUser(true);
@@ -43,10 +39,17 @@ export default function TenantConsolePage() {
       const profile = await fetchUserProfile();
       setUser(profile);
       if (profile) {
-        trackFunnelStage("LOGIN_SUCCESS", { tenantId: profile.tenants[0]?.tenantId ?? null });
+        const nextTenantId =
+          profile.tenants.some((t) => t.tenantId === selectedTenantId)
+            ? selectedTenantId
+            : profile.tenants[0]?.tenantId ?? null;
+        setSelectedTenantId(nextTenantId);
+        trackFunnelStage("LOGIN_SUCCESS", { tenantId: nextTenantId });
         if (profile.tenants.length === 0) {
           setActiveTab("onboarding");
         }
+      } else {
+        setSelectedTenantId(null);
       }
     } catch (err) {
       setSessionError(err instanceof ApiError ? err.message : "세션 확인 중 오류가 발생했습니다.");
@@ -67,12 +70,6 @@ export default function TenantConsolePage() {
       role
     );
     await loadSession();
-  };
-
-  const handleWorkflowSaved = () => {
-    setRefreshTrigger((prev) => prev + 1);
-    setEditingWorkflowId(null);
-    setWorkflowSubView("list");
   };
 
   if (loadingUser) {
@@ -136,23 +133,41 @@ export default function TenantConsolePage() {
     );
   }
 
-  const currentTenant = user.tenants[0] || {
-    tenantId: "tenant_default",
-    guildName: user.ownedGuilds?.[0]?.name || "새 마인크래프트 서버",
-    role: "OWNER" as const,
-  };
+  const currentTenant =
+    user.tenants.find((t) => t.tenantId === selectedTenantId) ||
+    user.tenants[0] || {
+      tenantId: "tenant_default",
+      guildName: user.ownedGuilds?.[0]?.name || "새 마인크래프트 서버",
+      role: "OWNER" as const,
+    };
 
   const isOwner = currentTenant.role === "OWNER";
+  const isWorkflowTab = activeTab === "workflow";
 
   return (
     <div className="min-h-screen flex flex-col bg-background text-foreground selection:bg-primary selection:text-primary-foreground">
       <AppHeader
-        maxWidth="7xl"
+        maxWidth={isWorkflowTab ? "full" : "7xl"}
         context={
           <>
-            <span className="text-xs font-medium text-foreground truncate max-w-[140px] sm:max-w-none">
-              {currentTenant.guildName}
-            </span>
+            {user.tenants.length > 1 ? (
+              <select
+                aria-label="서버 선택"
+                value={currentTenant.tenantId}
+                onChange={(e) => setSelectedTenantId(e.target.value)}
+                className="h-7 max-w-[180px] sm:max-w-[240px] rounded border border-border bg-card px-2 text-xs font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {user.tenants.map((t) => (
+                  <option key={t.tenantId} value={t.tenantId}>
+                    {t.guildName}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span className="text-xs font-medium text-foreground truncate max-w-[140px] sm:max-w-none">
+                {currentTenant.guildName}
+              </span>
+            )}
             <Badge
               variant="outline"
               className={`text-[10px] font-mono px-1.5 py-0 shrink-0 ${
@@ -224,7 +239,7 @@ export default function TenantConsolePage() {
 
       {/* 대시보드 4대 탭 네비게이션: 모바일 가로 스크롤 안전 처리 */}
       <div className="border-b border-border/60 bg-muted/20">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 flex space-x-6 overflow-x-auto whitespace-nowrap">
+        <div className={`${isWorkflowTab ? "w-full" : "max-w-7xl mx-auto"} px-4 sm:px-6 flex space-x-6 overflow-x-auto whitespace-nowrap`}>
           <button
             type="button"
             onClick={() => setActiveTab("workflow")}
@@ -273,82 +288,20 @@ export default function TenantConsolePage() {
       </div>
 
       {/* 메인 컨텐츠 영역 */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
-        {/* 탭 1: 워크플로우 자동화 (서브 세그먼트: 목록 <-> 스튜디오) */}
+      <main className={isWorkflowTab ? "flex-1 w-full px-3 sm:px-4 py-3" : "flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6"}>
+        {/* 탭 1: 통합 노드 그래프 스튜디오 (데스크톱 단일 IDE / 모바일 조회 전용) */}
         {activeTab === "workflow" && (
-          <div className="space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2 border-b border-border/40">
-              <div className="inline-flex rounded border border-border bg-muted/40 p-0.5 text-xs">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingWorkflowId(null);
-                    setWorkflowSubView("list");
-                  }}
-                  className={`px-3 py-1.5 rounded transition-all font-medium flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-                    workflowSubView === "list"
-                      ? "bg-card text-foreground font-semibold border border-border/60"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  <ListFilter className="w-3.5 h-3.5" /> 연동 규칙 목록
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingWorkflowId(null);
-                    setWorkflowSubView("studio");
-                  }}
-                  className={`px-3 py-1.5 rounded transition-all font-medium flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-                    workflowSubView === "studio"
-                      ? "bg-card text-foreground font-semibold border border-border/60"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  <PlusCircle className="w-3.5 h-3.5 text-primary" /> 노드 그래프 스튜디오
-                </button>
-              </div>
-
-              {workflowSubView === "list" && (
-                <Button
-                  size="sm"
-                  onClick={() => {
-                    setEditingWorkflowId(null);
-                    setWorkflowSubView("studio");
-                  }}
-                  className="hidden lg:inline-flex h-8 text-xs bg-primary hover:bg-primary/90 text-primary-foreground font-medium gap-1 self-start sm:self-auto"
-                >
-                  <PlusCircle className="w-3.5 h-3.5" />
-                  새 연동 규칙 만들기
-                </Button>
-              )}
+          <>
+            <div className="hidden lg:block">
+              <WorkflowStudio key={currentTenant.tenantId} tenantId={currentTenant.tenantId} />
             </div>
-
-            {workflowSubView === "list" ? (
-              <WorkflowList
-                tenantId={currentTenant.tenantId}
-                refreshTrigger={refreshTrigger}
-                onCreateNew={() => {
-                  setEditingWorkflowId(null);
-                  setWorkflowSubView("studio");
-                }}
-                onEdit={(id) => {
-                  setEditingWorkflowId(id);
-                  setWorkflowSubView("studio");
-                }}
-              />
-            ) : (
-              <WorkflowStudio
-                tenantId={currentTenant.tenantId}
-                editingWorkflowId={editingWorkflowId}
-                onWorkflowSaved={handleWorkflowSaved}
-                onCancel={() => {
-                  setEditingWorkflowId(null);
-                  setWorkflowSubView("list");
-                }}
-              />
-            )}
-          </div>
+            <div className="lg:hidden space-y-3">
+              <div className="rounded border border-warning/40 bg-warning/10 p-3 text-xs text-muted-foreground">
+                그래프 편집은 데스크톱 화면에서 지원합니다. 모바일에서는 규칙 조회와 ON/OFF 전환만 가능합니다.
+              </div>
+              <WorkflowList key={currentTenant.tenantId} tenantId={currentTenant.tenantId} />
+            </div>
+          </>
         )}
 
         {/* 탭 2: 개요 & 온보딩 (OWNER 가드) */}

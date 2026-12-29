@@ -9,10 +9,11 @@ const MAX_WIDTH_CLASS = {
   "5xl": "max-w-5xl",
   "6xl": "max-w-6xl",
   "7xl": "max-w-7xl",
+  full: "w-full",
 } as const;
 
 interface AppHeaderProps {
-  maxWidth?: "5xl" | "6xl" | "7xl";
+  maxWidth?: "5xl" | "6xl" | "7xl" | "full";
   brandLabel?: string;
   context?: React.ReactNode;
   nav?: React.ReactNode;

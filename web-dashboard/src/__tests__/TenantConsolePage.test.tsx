@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeAll, afterEach } from "vitest";
 import React from "react";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import TenantConsolePage from "../app/app/page";
 import * as api from "@/lib/api";
 
@@ -58,7 +58,7 @@ describe("TenantConsolePage", () => {
     });
   });
 
-  it("인증된 사용자에게 피드백 버튼과 노드 그래프 스튜디오 탭을 노출하고 LOGIN_SUCCESS를 기록해야 한다", async () => {
+  it("인증된 단일 테넌트 사용자에게 서버 선택기 없이 통합 스튜디오·피드백 버튼을 노출하고 LOGIN_SUCCESS를 기록해야 한다", async () => {
     vi.spyOn(api, "fetchUserProfile").mockResolvedValueOnce({
       discordUserId: "u_1",
       username: "Owner",
@@ -66,7 +66,9 @@ describe("TenantConsolePage", () => {
       isPlatformSuperAdmin: false,
       tenants: [{ tenantId: "t_1", guildName: "테스트 서버", role: "OWNER" }],
     });
-    vi.spyOn(api, "fetchWorkflows").mockResolvedValueOnce([]);
+    vi.spyOn(api, "fetchWorkflows").mockResolvedValue([]);
+    vi.spyOn(api, "fetchDiscordChannels").mockResolvedValue([]);
+    vi.spyOn(api, "fetchDiscordRoles").mockResolvedValue([]);
     const funnelSpy = vi.spyOn(api, "sendFunnelEvent").mockResolvedValue(true);
 
     render(<TenantConsolePage />);
@@ -77,6 +79,40 @@ describe("TenantConsolePage", () => {
       expect(screen.getByRole("button", { name: /의견 보내기/ })).toBeDefined();
       expect(screen.getByText("채팅 · 2FA 설정")).toBeDefined();
     });
+    expect(screen.queryByRole("combobox", { name: "서버 선택" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "연동 규칙 목록" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "노드 그래프 스튜디오" })).toBeNull();
     expect(funnelSpy).toHaveBeenCalledWith(expect.objectContaining({ stage: "LOGIN_SUCCESS", tenantId: "t_1" }));
+  });
+
+  it("다중 테넌트 보유 시 헤더 서버 선택기로 테넌트와 역할 배지를 전환해야 한다", async () => {
+    vi.spyOn(api, "fetchUserProfile").mockResolvedValueOnce({
+      discordUserId: "u_2",
+      username: "MultiOwner",
+      avatar: null,
+      isPlatformSuperAdmin: false,
+      tenants: [
+        { tenantId: "t_1", guildName: "첫 번째 서버", role: "OWNER" },
+        { tenantId: "t_2", guildName: "두 번째 서버", role: "ADMIN" },
+      ],
+    });
+    const wfSpy = vi.spyOn(api, "fetchWorkflows").mockResolvedValue([]);
+    vi.spyOn(api, "fetchDiscordChannels").mockResolvedValue([]);
+    vi.spyOn(api, "fetchDiscordRoles").mockResolvedValue([]);
+    vi.spyOn(api, "sendFunnelEvent").mockResolvedValue(true);
+
+    render(<TenantConsolePage />);
+
+    const switcher = await screen.findByRole("combobox", { name: "서버 선택" });
+    expect((switcher as HTMLSelectElement).value).toBe("t_1");
+    expect(screen.getByText("OWNER")).toBeDefined();
+
+    fireEvent.change(switcher, { target: { value: "t_2" } });
+
+    await waitFor(() => {
+      expect((switcher as HTMLSelectElement).value).toBe("t_2");
+      expect(screen.getByText("ADMIN")).toBeDefined();
+      expect(wfSpy).toHaveBeenCalledWith("t_2");
+    });
   });
 });
