@@ -10,12 +10,13 @@ import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.route
+import kotlinx.coroutines.Dispatchers
 import kotlinx.serialization.Serializable
 import org.jetbrains.exposed.sql.SortOrder
 import org.jetbrains.exposed.sql.andWhere
 import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.selectAll
-import org.jetbrains.exposed.sql.transactions.transaction
+import org.jetbrains.exposed.sql.transactions.experimental.newSuspendedTransaction
 import java.time.OffsetDateTime
 import java.time.format.DateTimeParseException
 import java.util.UUID
@@ -48,7 +49,14 @@ data class AuditLogPageResponse(
  */
 fun maskIpAddress(ip: String?): String? {
     if (ip.isNullOrBlank()) return null
-    val clean = ip.trim().removePrefix("/").split(":")[0] // 포트 또는 CIDR 프리픽스 제거
+    val withoutCidr = ip.trim().substringBefore("/").trim()
+    val clean = if (withoutCidr.startsWith("[")) {
+        withoutCidr.substringAfter("[").substringBefore("]")
+    } else if (withoutCidr.contains(".") && withoutCidr.count { it == ':' } == 1) {
+        withoutCidr.substringBefore(":")
+    } else {
+        withoutCidr
+    }
     return if (clean.contains(".")) {
         val parts = clean.split(".")
         if (parts.size == 4) {
@@ -124,7 +132,7 @@ fun Route.auditLogRoutes(oauthService: DiscordOAuthService) {
                 }
             } else null
 
-            val query = transaction {
+            val query = newSuspendedTransaction(Dispatchers.IO) {
                 var q = AuditLogs.selectAll()
                 if (!tenantId.isNullOrBlank()) {
                     q = q.where { AuditLogs.tenantId eq tenantId }

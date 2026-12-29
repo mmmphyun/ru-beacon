@@ -22,6 +22,7 @@ import io.ktor.server.routing.patch
 import io.ktor.server.routing.post
 import io.ktor.server.routing.put
 import io.ktor.server.routing.route
+import kotlinx.coroutines.Dispatchers
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -37,8 +38,9 @@ import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.andWhere
 import org.jetbrains.exposed.sql.deleteWhere
 import org.jetbrains.exposed.sql.insert
+import org.jetbrains.exposed.sql.max
 import org.jetbrains.exposed.sql.selectAll
-import org.jetbrains.exposed.sql.transactions.transaction
+import org.jetbrains.exposed.sql.transactions.experimental.newSuspendedTransaction
 import org.jetbrains.exposed.sql.update
 import org.slf4j.LoggerFactory
 import java.time.OffsetDateTime
@@ -158,7 +160,7 @@ private suspend fun ApplicationCall.validateWorkflowChannels(
         }
     }
     if (botRestService == null) return true
-    val guildId = transaction {
+    val guildId = newSuspendedTransaction(Dispatchers.IO) {
         Tenants.selectAll().where { Tenants.id eq tenantId }.singleOrNull()?.get(Tenants.discordGuildId)
     } ?: run {
         respond(HttpStatusCode.NotFound, mapOf("error" to "존재하지 않는 테넌트입니다."))
@@ -338,7 +340,7 @@ private suspend fun ApplicationCall.authorizeWorkflow(
         respond(HttpStatusCode.Unauthorized, mapOf("error" to "인증 세션이 필요합니다."))
         return null
     }
-    val wf = transaction { Workflows.selectAll().where { Workflows.id eq workflowId }.singleOrNull() }
+    val wf = newSuspendedTransaction(Dispatchers.IO) { Workflows.selectAll().where { Workflows.id eq workflowId }.singleOrNull() }
     if (wf == null) {
         respond(HttpStatusCode.NotFound, mapOf("error" to "Workflow not found"))
         return null
@@ -357,7 +359,7 @@ private suspend fun ApplicationCall.activateWorkflowVersion(
     redisPublisher: RedisEventPublisher?,
     maxActiveWorkflowsPerTenant: Int
 ) {
-    val targetVerRow = transaction {
+    val targetVerRow = newSuspendedTransaction(Dispatchers.IO) {
         val query = WorkflowVersions.selectAll().where { WorkflowVersions.workflowId eq workflowId }
         if (targetVersion != null) {
             query.andWhere { WorkflowVersions.version eq targetVersion }.singleOrNull()
@@ -381,7 +383,7 @@ private suspend fun ApplicationCall.activateWorkflowVersion(
     }
 
     val targetVer = targetVerRow[WorkflowVersions.version]
-    val activated = transaction {
+    val activated = newSuspendedTransaction(Dispatchers.IO) {
         activateInTx(tenantId, workflowId, targetVer, actorId, action, maxActiveWorkflowsPerTenant, OffsetDateTime.now())
     }
     if (!activated) {
@@ -410,7 +412,7 @@ fun Route.workflowRoutes(
             }
             call.requireTenantAccess(tenantId, oauthService) ?: return@get
 
-            val list = transaction {
+            val list = newSuspendedTransaction(Dispatchers.IO) {
                 Workflows.selectAll()
                     .where { Workflows.tenantId eq tenantId }
                     .orderBy(Workflows.updatedAt, SortOrder.DESC)
@@ -433,11 +435,12 @@ fun Route.workflowRoutes(
             val workflowId = call.parameters["id"] ?: return@get call.respond(HttpStatusCode.BadRequest)
             call.authorizeWorkflow(workflowId, oauthService) ?: return@get
 
-            val detail = transaction {
-                val wf = Workflows.selectAll().where { Workflows.id eq workflowId }.singleOrNull() ?: return@transaction null
+            val detail = newSuspendedTransaction(Dispatchers.IO) {
+                val wf = Workflows.selectAll().where { Workflows.id eq workflowId }.singleOrNull() ?: return@newSuspendedTransaction null
                 val versions = WorkflowVersions.selectAll()
                     .where { WorkflowVersions.workflowId eq workflowId }
                     .orderBy(WorkflowVersions.version, SortOrder.DESC)
+                    .limit(50)
                     .map {
                         WorkflowVersionDto(
                             id = it[WorkflowVersions.id],
@@ -469,6 +472,10 @@ fun Route.workflowRoutes(
                 return@post
             }
             call.requireTenantAccess(req.tenantId, oauthService) ?: return@post
+            if (req.definition.toByteArray(Charsets.UTF_8).size > 65_536) {
+                call.respond(HttpStatusCode.PayloadTooLarge, mapOf("error" to "워크플로우 정의는 64KB 이하여야 합니다."))
+                return@post
+            }
             if (parseWorkflowJson(req.definition) == null) {
                 call.respond(HttpStatusCode.BadRequest, mapOf("error" to "MALFORMED_JSON", "message" to "Workflow definition is empty or invalid JSON"))
                 return@post
@@ -478,7 +485,11 @@ fun Route.workflowRoutes(
             val workflowId = "wf_" + UUID.randomUUID().toString().replace("-", "").take(16)
             val versionId = "wfv_" + UUID.randomUUID().toString().replace("-", "").take(16)
             val now = OffsetDateTime.now()
-            transaction {
+            val created = newSuspendedTransaction(Dispatchers.IO) {
+                val totalCount = Workflows.selectAll().where { Workflows.tenantId eq req.tenantId }.count()
+                if (totalCount >= 100L) {
+                    return@newSuspendedTransaction false
+                }
                 Workflows.insert {
                     it[id] = workflowId
                     it[tenantId] = req.tenantId
@@ -499,6 +510,11 @@ fun Route.workflowRoutes(
                     it[createdAt] = now
                 }
                 recordAuditLogInTx(req.tenantId, session.discordUserId, "WORKFLOW_CREATE", "WORKFLOW", workflowId)
+                true
+            }
+            if (!created) {
+                call.respond(HttpStatusCode.Conflict, mapOf("error" to "테넌트당 워크플로우 최대 생성 한도(100개)를 초과했습니다."))
+                return@post
             }
             call.respond(HttpStatusCode.Created, WorkflowActionResponse(workflowId = workflowId, version = 1, status = "DRAFT"))
         }
@@ -508,6 +524,10 @@ fun Route.workflowRoutes(
             val (tenantId, _) = call.authorizeWorkflow(workflowId, oauthService) ?: return@post
             val actorId = call.resolveUserSession()?.discordUserId ?: "system"
             val req = call.receiveJsonBounded<CreateVersionRequest>(131_072) ?: return@post
+            if (req.definition.toByteArray(Charsets.UTF_8).size > 65_536) {
+                call.respond(HttpStatusCode.PayloadTooLarge, mapOf("error" to "워크플로우 정의는 64KB 이하여야 합니다."))
+                return@post
+            }
             if (parseWorkflowJson(req.definition) == null) {
                 call.respond(HttpStatusCode.BadRequest, mapOf("error" to "MALFORMED_JSON", "message" to "Workflow definition is empty or invalid JSON"))
                 return@post
@@ -515,11 +535,16 @@ fun Route.workflowRoutes(
             if (!call.validateWorkflowChannels(tenantId, req.definition, botRestService)) return@post
 
             val now = OffsetDateTime.now()
-            val newVersion = transaction {
+            val newVersion = newSuspendedTransaction(Dispatchers.IO) {
                 Tenants.selectAll().where { Tenants.id eq tenantId }.forUpdate().singleOrNull()
-                val maxVersion = WorkflowVersions.selectAll()
+                val versionCount = WorkflowVersions.selectAll().where { WorkflowVersions.workflowId eq workflowId }.count()
+                if (versionCount >= 50L) {
+                    return@newSuspendedTransaction -1
+                }
+                val maxExpr = WorkflowVersions.version.max()
+                val maxVersion = WorkflowVersions.select(maxExpr)
                     .where { WorkflowVersions.workflowId eq workflowId }
-                    .maxOfOrNull { it[WorkflowVersions.version] } ?: 0
+                    .singleOrNull()?.get(maxExpr) ?: 0
                 val nextVer = maxVersion + 1
                 WorkflowVersions.insert {
                     it[id] = "wfv_" + UUID.randomUUID().toString().replace("-", "").take(16)
@@ -542,6 +567,10 @@ fun Route.workflowRoutes(
                 )
                 nextVer
             }
+            if (newVersion == -1) {
+                call.respond(HttpStatusCode.Conflict, mapOf("error" to "워크플로우당 버전 최대 한도(50개)를 초과했습니다."))
+                return@post
+            }
             call.respond(HttpStatusCode.Created, WorkflowActionResponse(workflowId = workflowId, version = newVersion, status = "DRAFT"))
         }
 
@@ -550,7 +579,7 @@ fun Route.workflowRoutes(
             val (tenantId, _) = call.authorizeWorkflow(workflowId, oauthService) ?: return@post
             val actorId = call.resolveUserSession()?.discordUserId ?: "system"
             val req = try { call.receive<DeployWorkflowRequest>() } catch (_: Exception) { DeployWorkflowRequest() }
-            val deployDef = transaction {
+            val deployDef = newSuspendedTransaction(Dispatchers.IO) {
                 val targetVer = req.version ?: WorkflowVersions.selectAll()
                     .where { WorkflowVersions.workflowId eq workflowId }
                     .orderBy(WorkflowVersions.version, SortOrder.DESC)
@@ -576,6 +605,10 @@ fun Route.workflowRoutes(
                 return@put
             }
             if (req.definition != null) {
+                if (req.definition.toByteArray(Charsets.UTF_8).size > 65_536) {
+                    call.respond(HttpStatusCode.PayloadTooLarge, mapOf("error" to "워크플로우 정의는 64KB 이하여야 합니다."))
+                    return@put
+                }
                 if (parseWorkflowJson(req.definition) == null) {
                     call.respond(HttpStatusCode.BadRequest, mapOf("error" to "MALFORMED_JSON", "message" to "Workflow definition is empty or invalid JSON"))
                     return@put
@@ -591,19 +624,25 @@ fun Route.workflowRoutes(
             }
 
             val now = OffsetDateTime.now()
-            val txResult = transaction {
+            val txResult = newSuspendedTransaction(Dispatchers.IO) {
                 Tenants.selectAll().where { Tenants.id eq tenantId }.forUpdate().singleOrNull()
                 val currentWf = Workflows.selectAll().where { Workflows.id eq workflowId }.singleOrNull()
-                    ?: return@transaction "NOT_FOUND" to (null to null)
+                    ?: return@newSuspendedTransaction "NOT_FOUND" to (null to null)
                 Workflows.update({ Workflows.id eq workflowId }) {
                     if (req.name != null) it[name] = req.name
                     if (req.description != null) it[description] = req.description
                     it[updatedAt] = now
                 }
                 val nextVer = if (req.definition != null) {
-                    val maxVer = WorkflowVersions.selectAll()
+                    val versionCount = WorkflowVersions.selectAll().where { WorkflowVersions.workflowId eq workflowId }.count()
+                    if (versionCount >= 50L) {
+                        rollback()
+                        return@newSuspendedTransaction "VERSION_QUOTA_EXCEEDED" to (null to null)
+                    }
+                    val maxExpr = WorkflowVersions.version.max()
+                    val maxVer = WorkflowVersions.select(maxExpr)
                         .where { WorkflowVersions.workflowId eq workflowId }
-                        .maxOfOrNull { it[WorkflowVersions.version] } ?: 0
+                        .singleOrNull()?.get(maxExpr) ?: 0
                     val v = maxVer + 1
                     WorkflowVersions.insert {
                         it[id] = "wfv_" + UUID.randomUUID().toString().replace("-", "").take(16)
@@ -623,7 +662,7 @@ fun Route.workflowRoutes(
                 if (nextVer != null && req.activate) {
                     if (!activateInTx(tenantId, workflowId, nextVer, actorId, "WORKFLOW_UPDATE_DEPLOY", maxActiveWorkflowsPerTenant, now)) {
                         rollback()
-                        return@transaction "QUOTA_EXCEEDED" to (null to null)
+                        return@newSuspendedTransaction "QUOTA_EXCEEDED" to (null to null)
                     }
                     activeVer = nextVer
                 } else {
@@ -636,6 +675,10 @@ fun Route.workflowRoutes(
                 "QUOTA_EXCEEDED" -> call.respond(
                     HttpStatusCode.Conflict,
                     mapOf("error" to "WORKFLOW_QUOTA_EXCEEDED", "message" to "무료 티어 활성 워크플로우 한도(${maxActiveWorkflowsPerTenant}개)를 초과했습니다.")
+                )
+                "VERSION_QUOTA_EXCEEDED" -> call.respond(
+                    HttpStatusCode.Conflict,
+                    mapOf("error" to "VERSION_QUOTA_EXCEEDED", "message" to "워크플로우당 버전 최대 한도(50개)를 초과했습니다.")
                 )
                 else -> {
                     val (updatedVersion, activeVer) = txResult.second
@@ -662,7 +705,7 @@ fun Route.workflowRoutes(
             val req = call.receive<ToggleWorkflowRequest>()
             if (!req.active) {
                 val now = OffsetDateTime.now()
-                transaction {
+                newSuspendedTransaction(Dispatchers.IO) {
                     WorkflowVersions.update({
                         (WorkflowVersions.workflowId eq workflowId) and (WorkflowVersions.status eq "ACTIVE")
                     }) { it[status] = "INACTIVE" }
@@ -683,7 +726,7 @@ fun Route.workflowRoutes(
             val workflowId = call.parameters["id"] ?: return@delete call.respond(HttpStatusCode.BadRequest)
             val (tenantId, _) = call.authorizeWorkflow(workflowId, oauthService) ?: return@delete
             val actorId = call.resolveUserSession()?.discordUserId ?: "system"
-            transaction {
+            newSuspendedTransaction(Dispatchers.IO) {
                 recordAuditLogInTx(tenantId, actorId, "WORKFLOW_DELETE", "WORKFLOW", workflowId)
                 Workflows.deleteWhere { Workflows.id eq workflowId }
             }

@@ -2,8 +2,10 @@ package com.rubeacon.api.service
 
 import com.rubeacon.api.db.AccountLinks
 import com.rubeacon.api.db.Tenants
+import org.jetbrains.exposed.exceptions.ExposedSQLException
 import org.jetbrains.exposed.sql.ResultRow
 import org.jetbrains.exposed.sql.SortOrder
+import org.jetbrains.exposed.sql.VarCharColumnType
 import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.selectAll
@@ -48,9 +50,16 @@ class AccountLinkService {
         return (1..6).map { chars[random.nextInt(chars.length)] }.joinToString("")
     }
 
+    private fun org.jetbrains.exposed.sql.Transaction.lockUserAccountScope(tenantId: String, discordUserId: String) {
+        exec(
+            "SELECT pg_advisory_xact_lock(hashtext(?))",
+            listOf(VarCharColumnType(256) to "al:u:$tenantId:$discordUserId")
+        )
+    }
+
     /**
      * 신규 연동 요청을 등록하고 5분 만료 일회성 코드를 발급함.
-     * 테넌트의 최대 연동 허용 수를 초과하면 LimitExceeded 반환.
+     * 유저 단위 pg_advisory_xact_lock으로 테넌트 전역 직렬화 병목을 제거함 (M-02).
      */
     fun requestLink(
         tenantId: String,
@@ -59,11 +68,11 @@ class AccountLinkService {
         minecraftUsername: String
     ): LinkResult = transaction {
         val tenant = Tenants
-            .selectAll()
+            .select(Tenants.maxAccountLinksPerUser)
             .where { Tenants.id eq tenantId }
-            .forUpdate()
             .singleOrNull() ?: return@transaction LinkResult.TenantNotFound
 
+        lockUserAccountScope(tenantId, discordUserId)
         val maxAllowed = tenant[Tenants.maxAccountLinksPerUser]
 
         // 해당 디스코드 유저의 활성 연동 수 확인 (자기 자신 제외)
@@ -116,25 +125,37 @@ class AccountLinkService {
             }
             LinkResult.Success(id, code, expiresAt)
         } else {
-            AccountLinks.insert {
-                it[AccountLinks.id] = linkId
-                it[AccountLinks.tenantId] = tenantId
-                it[AccountLinks.discordUserId] = discordUserId
-                it[AccountLinks.minecraftUuid] = minecraftUuid
-                it[AccountLinks.minecraftUsername] = minecraftUsername
-                it[AccountLinks.status] = "PENDING"
-                it[AccountLinks.verificationCode] = code
-                it[AccountLinks.codeExpiresAt] = expiresAt
-                it[AccountLinks.failedAttempts] = 0
-                it[AccountLinks.createdAt] = now
-                it[AccountLinks.updatedAt] = now
+            try {
+                AccountLinks.insert {
+                    it[AccountLinks.id] = linkId
+                    it[AccountLinks.tenantId] = tenantId
+                    it[AccountLinks.discordUserId] = discordUserId
+                    it[AccountLinks.minecraftUuid] = minecraftUuid
+                    it[AccountLinks.minecraftUsername] = minecraftUsername
+                    it[AccountLinks.status] = "PENDING"
+                    it[AccountLinks.verificationCode] = code
+                    it[AccountLinks.codeExpiresAt] = expiresAt
+                    it[AccountLinks.failedAttempts] = 0
+                    it[AccountLinks.createdAt] = now
+                    it[AccountLinks.updatedAt] = now
+                }
+                LinkResult.Success(linkId, code, expiresAt)
+            } catch (e: ExposedSQLException) {
+                if (e.sqlState == "23505") {
+                    val owner = AccountLinks
+                        .select(AccountLinks.discordUserId)
+                        .where { (AccountLinks.tenantId eq tenantId) and (AccountLinks.minecraftUuid eq minecraftUuid) }
+                        .singleOrNull()?.get(AccountLinks.discordUserId) ?: ""
+                    LinkResult.AlreadyLinked(owner)
+                } else {
+                    throw e
+                }
             }
-            LinkResult.Success(linkId, code, expiresAt)
         }
     }
 
     /**
-     * 마인크래프트 인게임(UUID 기반) 인증 코드를 검증하고 ACTIVE 상태로 전환함 (행 잠금 + 상수 시간 비교).
+     * 마인크래프트 인게임(UUID 기반) 인증 코드를 검증하고 ACTIVE 상태로 전환함 (유저 Advisory Lock + 상수 시간 비교).
      */
     fun verifyCode(
         tenantId: String,
@@ -143,10 +164,20 @@ class AccountLinkService {
         expectedDiscordUserId: String? = null
     ): VerifyResult = transaction {
         val tenant = Tenants
-            .selectAll()
+            .select(Tenants.maxAccountLinksPerUser)
             .where { Tenants.id eq tenantId }
-            .forUpdate()
             .singleOrNull() ?: return@transaction VerifyResult.NotFound
+
+        val initialOwner = AccountLinks
+            .select(AccountLinks.discordUserId)
+            .where {
+                (AccountLinks.tenantId eq tenantId) and
+                        (AccountLinks.minecraftUuid eq minecraftUuid) and
+                        (AccountLinks.status eq "PENDING")
+            }
+            .singleOrNull()?.get(AccountLinks.discordUserId) ?: return@transaction VerifyResult.NotFound
+
+        lockUserAccountScope(tenantId, initialOwner)
 
         val link = AccountLinks
             .selectAll()
@@ -170,10 +201,11 @@ class AccountLinkService {
         code: String
     ): VerifyResult = transaction {
         val tenant = Tenants
-            .selectAll()
+            .select(Tenants.maxAccountLinksPerUser)
             .where { Tenants.id eq tenantId }
-            .forUpdate()
             .singleOrNull() ?: return@transaction VerifyResult.NotFound
+
+        lockUserAccountScope(tenantId, discordUserId)
 
         val pending = AccountLinks
             .selectAll()

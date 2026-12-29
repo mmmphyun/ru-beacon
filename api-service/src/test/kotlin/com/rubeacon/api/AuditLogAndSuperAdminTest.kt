@@ -211,6 +211,14 @@ class AuditLogAndSuperAdminTest : BaseIntegrationTest() {
     }
 
     @Test
+    fun `maskIpAddress는 IPv6와 대괄호 IPv6 포트 및 IPv4 CIDR을 올바르게 마스킹해야 한다`() {
+        assertEquals("2001:db8:****:****", com.rubeacon.api.routes.maskIpAddress("2001:db8:85a3::1"))
+        assertEquals("2001:db8:****:****", com.rubeacon.api.routes.maskIpAddress("[2001:db8::1]:443"))
+        assertEquals("192.168.***.***", com.rubeacon.api.routes.maskIpAddress("192.168.1.10/24"))
+        assertEquals("192.168.***.***", com.rubeacon.api.routes.maskIpAddress("192.168.1.10:8080"))
+    }
+
+    @Test
     fun `Discord OAuth2 콜백 시 state 파라미터가 쿠키와 불일치하면 400 Bad Request 반환되어야 한다`() = testApplication {
         val oauthService = DiscordOAuthService(jedis)
 

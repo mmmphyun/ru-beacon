@@ -20,10 +20,11 @@ import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
+import kotlinx.coroutines.Dispatchers
 import kotlinx.serialization.Serializable
 import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.selectAll
-import org.jetbrains.exposed.sql.transactions.transaction
+import org.jetbrains.exposed.sql.transactions.experimental.newSuspendedTransaction
 import org.jetbrains.exposed.sql.update
 import org.slf4j.LoggerFactory
 import java.time.OffsetDateTime
@@ -148,17 +149,17 @@ fun Route.tenantRoutes(
             }
 
             // 단일 트랜잭션 + 행 잠금으로 TOCTOU·길드 중복·소유권 덮어쓰기 차단
-            val result = transaction {
+            val result = newSuspendedTransaction(Dispatchers.IO) {
                 val existingTenant = Tenants.selectAll().where { Tenants.id eq req.tenantId }.forUpdate().singleOrNull()
                 val guildOwnerTenant = Tenants.selectAll().where { Tenants.discordGuildId eq req.discordGuildId }.singleOrNull()
                 if (guildOwnerTenant != null && guildOwnerTenant[Tenants.id] != req.tenantId) {
-                    return@transaction "GUILD_CONFLICT"
+                    return@newSuspendedTransaction "GUILD_CONFLICT"
                 }
                 if (!AuthConfig.isDevMockAuth && existingTenant != null) {
                     val existingGuildId = existingTenant[Tenants.discordGuildId]
                     val existingGuild = cachedGuilds.find { it.id == existingGuildId }
                     if (existingGuild == null || !existingGuild.isOwner) {
-                        return@transaction "FORBIDDEN"
+                        return@newSuspendedTransaction "FORBIDDEN"
                     }
                 }
 
@@ -234,10 +235,10 @@ fun Route.tenantRoutes(
             get("/{id}") {
                 val tenantId = call.parameters["id"] ?: return@get call.respond(HttpStatusCode.BadRequest)
                 val t = call.attributes.getOrNull(VerifiedTenantAttributeKey)
-                    ?: transaction { Tenants.selectAll().where { Tenants.id eq tenantId }.singleOrNull() }
+                    ?: newSuspendedTransaction(Dispatchers.IO) { Tenants.selectAll().where { Tenants.id eq tenantId }.singleOrNull() }
                     ?: return@get call.respond(HttpStatusCode.NotFound, mapOf("error" to "Tenant not found"))
 
-                val detail = transaction {
+                val detail = newSuspendedTransaction(Dispatchers.IO) {
                     val policy = Admin2faPolicies.selectAll().where { Admin2faPolicies.tenantId eq tenantId }.singleOrNull()
                     val instances = MinecraftInstances.selectAll().where { MinecraftInstances.tenantId eq tenantId }
                         .map {
@@ -295,14 +296,14 @@ fun Route.tenantRoutes(
             val networkId = req.networkId ?: ("net_" + req.tenantId)
             val now = OffsetDateTime.now()
 
-            val outcome = transaction {
+            val outcome = newSuspendedTransaction(Dispatchers.IO) {
                 Tenants.selectAll().where { Tenants.id eq req.tenantId }.forUpdate().singleOrNull()
-                    ?: return@transaction "TENANT_NOT_FOUND"
+                    ?: return@newSuspendedTransaction "TENANT_NOT_FOUND"
 
                 val netRow = MinecraftNetworks.selectAll().where { MinecraftNetworks.id eq networkId }.singleOrNull()
-                    ?: return@transaction "NETWORK_NOT_FOUND"
+                    ?: return@newSuspendedTransaction "NETWORK_NOT_FOUND"
                 if (netRow[MinecraftNetworks.tenantId] != req.tenantId) {
-                    return@transaction "NETWORK_FORBIDDEN"
+                    return@newSuspendedTransaction "NETWORK_FORBIDDEN"
                 }
 
                 val existing = MinecraftInstances.selectAll().where { MinecraftInstances.id eq req.instanceId }.singleOrNull()

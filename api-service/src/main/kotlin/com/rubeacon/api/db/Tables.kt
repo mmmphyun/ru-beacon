@@ -149,7 +149,7 @@ object AuditLogs : Table("audit_logs") {
     }).nullable()
     val createdAt = timestampWithTimeZone("created_at").clientDefault { OffsetDateTime.now() }
 
-    override val primaryKey = PrimaryKey(id)
+    override val primaryKey = PrimaryKey(id, createdAt)
 }
 
 /**

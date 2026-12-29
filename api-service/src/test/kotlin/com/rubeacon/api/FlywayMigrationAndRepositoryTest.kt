@@ -249,4 +249,88 @@ class FlywayMigrationAndRepositoryTest : BaseIntegrationTest() {
             DiscordPanels.deleteAll()
         }
     }
+
+    @Test
+    fun `V5 인덱스 정합성과 V6 audit_logs 파티션 테이블 및 reapStaleInstances 분산 락 배치가 검증되어야 한다`() {
+        dataSource.connection.use { conn ->
+            conn.createStatement().use { st ->
+                // V5: 미사용 GIN 인덱스 2종 삭제 확인
+                st.executeQuery(
+                    "SELECT count(*) FROM pg_indexes WHERE indexname IN ('idx_audit_logs_details_gin','idx_workflow_versions_definition_gin')"
+                ).use { rs ->
+                    assertTrue(rs.next())
+                    assertEquals(0, rs.getInt(1), "미사용 GIN 인덱스 2종이 삭제되어야 합니다")
+                }
+                // V5: 신규 인덱스 3종 존재 확인
+                st.executeQuery(
+                    "SELECT count(*) FROM pg_indexes WHERE indexname IN ('idx_audit_logs_created_at','idx_funnel_events_created_at','idx_minecraft_instances_online')"
+                ).use { rs ->
+                    assertTrue(rs.next())
+                    assertEquals(3, rs.getInt(1), "V5 신규 인덱스 3종이 존재해야 합니다")
+                }
+                // V6: audit_logs relkind='p' 파티션 테이블 및 default 파티션 확인
+                st.executeQuery("SELECT relkind FROM pg_class WHERE relname = 'audit_logs'").use { rs ->
+                    assertTrue(rs.next())
+                    assertEquals("p", rs.getString(1), "audit_logs는 RANGE 파티션 테이블이어야 합니다")
+                }
+                st.executeQuery("SELECT to_regclass('audit_logs_default') IS NOT NULL").use { rs ->
+                    assertTrue(rs.next())
+                    assertTrue(rs.getBoolean(1), "audit_logs_default 파티션이 존재해야 합니다")
+                }
+            }
+        }
+
+        // reapStaleInstances 분산 락 경합 시 스킵(0) 및 정상 mget 배치 회수 확인
+        val tenantId = "tenant_reap_batch"
+        val netId = "net_reap_batch"
+        val instStale = "inst_reap_stale"
+        val instLive = "inst_reap_live"
+        transaction(database) {
+            Tenants.insert {
+                it[id] = tenantId
+                it[name] = "Reap Batch"
+                it[discordGuildId] = "555555555555555555"
+            }
+            MinecraftNetworks.insert {
+                it[id] = netId
+                it[this.tenantId] = tenantId
+                it[name] = "Net"
+            }
+            MinecraftInstances.insert {
+                it[id] = instStale
+                it[this.networkId] = netId
+                it[this.tenantId] = tenantId
+                it[instanceType] = "BACKEND"
+                it[name] = "Stale"
+                it[tokenHash] = authService.hashToken("t1")
+                it[status] = "ONLINE"
+                it[lastHeartbeatAt] = OffsetDateTime.now().minusMinutes(5)
+            }
+            MinecraftInstances.insert {
+                it[id] = instLive
+                it[this.networkId] = netId
+                it[this.tenantId] = tenantId
+                it[instanceType] = "BACKEND"
+                it[name] = "Live"
+                it[tokenHash] = authService.hashToken("t2")
+                it[status] = "ONLINE"
+                it[lastHeartbeatAt] = OffsetDateTime.now()
+            }
+        }
+        jedis.del(com.rubeacon.common.redis.RedisNamespaces.LOCK_STALE_INSTANCE_REAPER)
+        jedis.del(com.rubeacon.common.redis.RedisNamespaces.instanceHeartbeatKey(instStale))
+        jedis.setex(com.rubeacon.common.redis.RedisNamespaces.instanceHeartbeatKey(instLive), 60L, "1")
+
+        // 락 점유 중이면 스킵
+        jedis.setex(com.rubeacon.common.redis.RedisNamespaces.LOCK_STALE_INSTANCE_REAPER, 30L, "other-pod")
+        assertEquals(0, authService.reapStaleInstances(jedis))
+
+        // 락 해제 후 배치 회수 -> instStale만 STALE 전이
+        jedis.del(com.rubeacon.common.redis.RedisNamespaces.LOCK_STALE_INSTANCE_REAPER)
+        assertEquals(1, authService.reapStaleInstances(jedis))
+        transaction(database) {
+            assertEquals("STALE", MinecraftInstances.selectAll().where { MinecraftInstances.id eq instStale }.single()[MinecraftInstances.status])
+            assertEquals("ONLINE", MinecraftInstances.selectAll().where { MinecraftInstances.id eq instLive }.single()[MinecraftInstances.status])
+        }
+    }
 }

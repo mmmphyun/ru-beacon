@@ -60,34 +60,53 @@ class InstanceAuthService {
 
     /**
      * Redis Presence 키가 만료되었으나 RDB에 여전히 ONLINE으로 남아있는 고아 세션을 STALE로 일괄 정리함.
-     * 트랜잭션 순도 규칙에 따라 Redis I/O를 DB 트랜잭션 외부에서 수행함.
+     * 분산 락 + Redis mget 배치 조회로 다중 파드 중복 실행 및 N+1 RTT를 제거함 (H-09).
      *
      * @return STALE로 전이된 고아 인스턴스 수
      */
     fun reapStaleInstances(jedis: JedisPooled): Int {
-        val onlineIds = transaction {
-            MinecraftInstances.select(MinecraftInstances.id)
-                .where { MinecraftInstances.status eq "ONLINE" }
-                .map { it[MinecraftInstances.id] }
-        }
-        if (onlineIds.isEmpty()) return 0
+        val lockToken = java.util.UUID.randomUUID().toString()
+        val locked = runCatching {
+            jedis.set(
+                RedisNamespaces.LOCK_STALE_INSTANCE_REAPER,
+                lockToken,
+                redis.clients.jedis.params.SetParams.setParams().nx().ex(50L)
+            ) == "OK"
+        }.getOrDefault(false)
+        if (!locked) return 0
 
-        val staleIds = onlineIds.filter { id ->
-            !jedis.exists(RedisNamespaces.instanceHeartbeatKey(id))
-        }
-        if (staleIds.isEmpty()) return 0
+        try {
+            val onlineIds = transaction {
+                MinecraftInstances.select(MinecraftInstances.id)
+                    .where { MinecraftInstances.status eq "ONLINE" }
+                    .map { it[MinecraftInstances.id] }
+            }
+            if (onlineIds.isEmpty()) return 0
 
-        val now = OffsetDateTime.now()
-        val staleCutoff = now.minusSeconds(RedisNamespaces.HEARTBEAT_TTL_SECONDS)
-        return transaction {
-            // 리퍼 도중 재연결된 인스턴스를 STALE로 덮어쓰지 않도록 lastHeartbeatAt 유예 조건 추가
-            MinecraftInstances.update({
-                (MinecraftInstances.id inList staleIds) and
-                    (MinecraftInstances.status eq "ONLINE") and
-                    (MinecraftInstances.lastHeartbeatAt.isNull() or (MinecraftInstances.lastHeartbeatAt less staleCutoff))
-            }) {
-                it[status] = "STALE"
-                it[updatedAt] = now
+            val keys = onlineIds.map { RedisNamespaces.instanceHeartbeatKey(it) }.toTypedArray()
+            val presenceValues = jedis.mget(*keys)
+            val staleIds = onlineIds.filterIndexed { idx, _ ->
+                presenceValues.getOrNull(idx) == null
+            }
+            if (staleIds.isEmpty()) return 0
+
+            val now = OffsetDateTime.now()
+            val staleCutoff = now.minusSeconds(RedisNamespaces.HEARTBEAT_TTL_SECONDS)
+            return transaction {
+                // 리퍼 도중 재연결된 인스턴스를 STALE로 덮어쓰지 않도록 lastHeartbeatAt 유예 조건 추가
+                MinecraftInstances.update({
+                    (MinecraftInstances.id inList staleIds) and
+                        (MinecraftInstances.status eq "ONLINE") and
+                        (MinecraftInstances.lastHeartbeatAt.isNull() or (MinecraftInstances.lastHeartbeatAt less staleCutoff))
+                }) {
+                    it[status] = "STALE"
+                    it[updatedAt] = now
+                }
+            }
+        } finally {
+            runCatching {
+                val releaseLua = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end"
+                jedis.eval(releaseLua, listOf(RedisNamespaces.LOCK_STALE_INSTANCE_REAPER), listOf(lockToken))
             }
         }
     }
