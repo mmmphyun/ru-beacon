@@ -131,7 +131,7 @@ describe("WorkflowStudio", () => {
     fireEvent.click(screen.getByRole("button", { name: "규칙 A 끄기" }));
     await waitFor(() => expect(api.toggleWorkflow).toHaveBeenCalledWith("wf_1", false));
 
-    fireEvent.click(screen.getByRole("button", { name: "규칙 A 삭제" }));
+    fireEvent.click(screen.getByRole("button", { name: "규칙 A 규칙 삭제" }));
     fireEvent.click(screen.getByRole("button", { name: "삭제 확인" }));
     await waitFor(() => expect(api.deleteWorkflow).toHaveBeenCalledWith("wf_1"));
 

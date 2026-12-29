@@ -1,10 +1,51 @@
 "use client";
 
-import React from "react";
-import { Handle, Position, type NodeProps } from "@xyflow/react";
+import React, { createContext, useContext } from "react";
+import { Handle, NodeToolbar, Position, type NodeProps } from "@xyflow/react";
 import type { StudioNode } from "@/lib/workflow-graph";
 import { TRIGGER_EVENTS } from "@/lib/workflow-graph";
-import { Zap, GitBranch, MessageSquare, Terminal, Gift, AlertTriangle } from "lucide-react";
+import { Zap, GitBranch, MessageSquare, Terminal, Gift, AlertTriangle, Copy, Trash2 } from "lucide-react";
+
+export const CanvasNodeActionsContext = createContext<{
+  duplicateNode?: (id: string) => void;
+  deleteNode?: (id: string) => void;
+}>({});
+
+function SelectedNodeToolbar({ nodeId, visible }: { nodeId: string; visible?: boolean }) {
+  const { duplicateNode, deleteNode } = useContext(CanvasNodeActionsContext);
+  if (!duplicateNode && !deleteNode) return null;
+  return (
+    <NodeToolbar
+      isVisible={Boolean(visible)}
+      position={Position.Top}
+      offset={8}
+      className="flex items-center gap-1 rounded border border-border bg-card p-1 shadow-elevation-2"
+    >
+      {duplicateNode && (
+        <button
+          type="button"
+          onClick={() => duplicateNode(nodeId)}
+          aria-label="선택한 노드 복제"
+          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-foreground hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Copy className="w-3 h-3" />
+          복제
+        </button>
+      )}
+      {deleteNode && (
+        <button
+          type="button"
+          onClick={() => deleteNode(nodeId)}
+          aria-label="선택한 노드 삭제"
+          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-destructive hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Trash2 className="w-3 h-3" />
+          노드 삭제
+        </button>
+      )}
+    </NodeToolbar>
+  );
+}
 
 function nodeBorderClass(selected?: boolean, hasError?: boolean, isOrphan?: boolean): string {
   if (hasError) return "border-destructive ring-1 ring-destructive/40";
@@ -85,7 +126,7 @@ export function TriggerNode({ data, selected }: NodeProps<StudioNode>) {
   );
 }
 
-export function ConditionNode({ data, selected }: NodeProps<StudioNode>) {
+export function ConditionNode({ id, data, selected }: NodeProps<StudioNode>) {
   const subtitle = `${String(data.inputs.left || "?")} ${String(data.inputs.operator || "EQUALS")} ${String(data.inputs.right || "?")}`;
   return (
     <NodeShell
@@ -97,6 +138,7 @@ export function ConditionNode({ data, selected }: NodeProps<StudioNode>) {
       hasError={data.hasError}
       isOrphan={data.isOrphan}
     >
+      <SelectedNodeToolbar nodeId={id} visible={selected} />
       <Handle type="target" position={Position.Left} className="!w-2.5 !h-2.5 !bg-muted-foreground !border-background" />
       <div className="mt-2 flex flex-col gap-1 items-end text-[9px] font-mono">
         <span className="text-success pr-2">참 (on_true)</span>
@@ -120,7 +162,7 @@ export function ConditionNode({ data, selected }: NodeProps<StudioNode>) {
   );
 }
 
-export function DiscordActionNode({ data, selected }: NodeProps<StudioNode>) {
+export function DiscordActionNode({ id, data, selected }: NodeProps<StudioNode>) {
   const subtitle =
     data.nodeType === "DISCORD_ADD_ROLE"
       ? `역할: ${String(data.inputs.role_id || "미지정")}`
@@ -139,13 +181,14 @@ export function DiscordActionNode({ data, selected }: NodeProps<StudioNode>) {
       hasError={data.hasError}
       isOrphan={data.isOrphan}
     >
+      <SelectedNodeToolbar nodeId={id} visible={selected} />
       <Handle type="target" position={Position.Left} className="!w-2.5 !h-2.5 !bg-muted-foreground !border-background" />
       <Handle type="source" position={Position.Right} className="!w-2.5 !h-2.5 !bg-primary !border-background" />
     </NodeShell>
   );
 }
 
-export function MinecraftCommandNode({ data, selected }: NodeProps<StudioNode>) {
+export function MinecraftCommandNode({ id, data, selected }: NodeProps<StudioNode>) {
   return (
     <NodeShell
       title={data.label}
@@ -156,13 +199,14 @@ export function MinecraftCommandNode({ data, selected }: NodeProps<StudioNode>) 
       hasError={data.hasError}
       isOrphan={data.isOrphan}
     >
+      <SelectedNodeToolbar nodeId={id} visible={selected} />
       <Handle type="target" position={Position.Left} className="!w-2.5 !h-2.5 !bg-muted-foreground !border-background" />
       <Handle type="source" position={Position.Right} className="!w-2.5 !h-2.5 !bg-primary !border-background" />
     </NodeShell>
   );
 }
 
-export function AttendanceQuotaNode({ data, selected }: NodeProps<StudioNode>) {
+export function AttendanceQuotaNode({ id, data, selected }: NodeProps<StudioNode>) {
   const action = String(data.inputs.action || "RESERVE").toUpperCase();
   const subtitle =
     action === "RESERVE"
@@ -180,6 +224,7 @@ export function AttendanceQuotaNode({ data, selected }: NodeProps<StudioNode>) {
       hasError={data.hasError}
       isOrphan={data.isOrphan}
     >
+      <SelectedNodeToolbar nodeId={id} visible={selected} />
       <Handle type="target" position={Position.Left} className="!w-2.5 !h-2.5 !bg-muted-foreground !border-background" />
       <Handle type="source" position={Position.Right} className="!w-2.5 !h-2.5 !bg-primary !border-background" />
     </NodeShell>

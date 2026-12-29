@@ -163,8 +163,8 @@ export function WorkflowRulesSidebar({
                       type="button"
                       disabled={isBusy}
                       onClick={() => setConfirmDeleteId(wf.id)}
-                      aria-label={`${wf.name} 삭제`}
-                      title="삭제"
+                      aria-label={`${wf.name} 규칙 삭제`}
+                      title="규칙 삭제"
                       className="rounded p-1 text-muted-foreground hover:text-destructive hover:bg-destructive/10 disabled:opacity-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <Trash2 className="w-3 h-3" />

@@ -47,7 +47,8 @@ describe("WorkflowCanvas", () => {
     let latest: StudioNode[] = [];
     const prevMaxX = Math.max(...astToGraph(WORKFLOW_STARTER_PACKS[1].definition).nodes.map((n) => n.position.x));
     render(<CanvasHarness onNodesSnapshot={(n) => { latest = n; }} />);
-    expect(screen.getByText("노드를 클릭해 세부 설정 편집")).toBeDefined();
+    expect(screen.getByText(/노드를 클릭해 세부 설정 편집/)).toBeDefined();
+    expect(screen.getByRole("button", { name: "노드 삭제" })).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: /MC 명령/ }));
     expect(screen.getByText("MC 명령 실행")).toBeDefined();
     const added = latest.find((n) => n.data.nodeType === "MINECRAFT_DISPATCH_COMMAND");
@@ -55,5 +56,37 @@ describe("WorkflowCanvas", () => {
     expect(added!.position.x).toBeGreaterThanOrEqual(prevMaxX + 240);
     fireEvent.click(screen.getByRole("button", { name: /자동 정렬/ }));
     expect(screen.getByText("오류 0 · 경고 0")).toBeDefined();
+  });
+
+  it("우클릭 컨텍스트 메뉴를 차단하고 Ctrl+C/V는 입력 포커스 외 비-트리거 노드만 복제해야 한다", () => {
+    let latest: StudioNode[] = [];
+    const { container } = render(<CanvasHarness onNodesSnapshot={(n) => { latest = n; }} />);
+
+    // 우클릭 드래그 종료 시 네이티브 contextmenu 차단
+    const paneWrap = container.querySelector(".react-flow")?.parentElement;
+    expect(paneWrap).not.toBeNull();
+    const ctxEv = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+    paneWrap!.dispatchEvent(ctxEv);
+    expect(ctxEv.defaultPrevented).toBe(true);
+
+    // MC 명령 노드 추가 후 Ctrl+C -> Ctrl+V 복제
+    fireEvent.click(screen.getByRole("button", { name: /MC 명령/ }));
+    const countAfterAdd = latest.length;
+    fireEvent.keyDown(document, { key: "c", ctrlKey: true });
+    fireEvent.keyDown(document, { key: "v", ctrlKey: true });
+    expect(latest.length).toBe(countAfterAdd + 1);
+
+    // input 포커스 중에는 Ctrl+V 무시
+    const input = document.createElement("input");
+    document.body.appendChild(input);
+    input.focus();
+    fireEvent.keyDown(input, { key: "v", ctrlKey: true });
+    expect(latest.length).toBe(countAfterAdd + 1);
+    document.body.removeChild(input);
+
+    // 선택된 비-트리거 노드의 NodeToolbar 복제·삭제 버튼은 트리거에는 없어야 함
+    expect(screen.queryByRole("button", { name: "선택한 노드 삭제" })).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "선택한 노드 삭제" }));
+    expect(latest.length).toBe(countAfterAdd);
   });
 });

@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef } from "react";
+import React, { useCallback, useEffect, useMemo, useRef } from "react";
 import {
   ReactFlow,
   Background,
   Controls,
   MiniMap,
+  SelectionMode,
   addEdge,
   type Connection,
   type EdgeChangeset,
@@ -20,7 +21,8 @@ import {
   type StudioNode,
   type ValidationIssue,
 } from "@/lib/workflow-graph";
-import { STUDIO_NODE_TYPES } from "./StudioNodes";
+import { CanvasNodeActionsContext, STUDIO_NODE_TYPES } from "./StudioNodes";
+import { CanvasOffscreenIndicators } from "./CanvasOffscreenIndicators";
 import { Button } from "@/components/ui/button";
 import { LayoutGrid, Plus, Trash2, AlertTriangle, CheckCircle2 } from "lucide-react";
 
@@ -37,7 +39,16 @@ interface WorkflowCanvasProps {
   onSelectEdge: (edgeId: string | null) => void;
 }
 
-const FIT_VIEW_OPTIONS = { padding: 0.16, minZoom: 0.78, maxZoom: 1 } as const;
+const ANCHOR_ZOOM = 0.9;
+const DEFAULT_NODE_H = 104;
+
+function isEditableTarget(el: EventTarget | null): boolean {
+  if (!(el instanceof HTMLElement)) return false;
+  if (el.isContentEditable) return true;
+  return Boolean(
+    el.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""], [role="textbox"]')
+  );
+}
 
 const ADD_NODE_PRESETS: Array<{ label: string; create: (id: string, x: number, y: number) => StudioNode }> = [
   {
@@ -104,16 +115,126 @@ export function WorkflowCanvas({
   onSelectEdge,
 }: WorkflowCanvasProps) {
   const rfRef = useRef<ReactFlowInstance<StudioNode, StudioEdge> | null>(null);
+  const canvasWrapRef = useRef<HTMLDivElement | null>(null);
+  const nodesRef = useRef(nodes);
+  const edgesRef = useRef(edges);
+  const clipboardRef = useRef<{ nodes: StudioNode[]; edges: StudioEdge[] } | null>(null);
+  nodesRef.current = nodes;
+  edgesRef.current = edges;
+
   const errorCount = issues.filter((i) => i.level === "error").length;
   const warningCount = issues.filter((i) => i.level === "warning").length;
 
+  const anchorTriggerViewport = useCallback((duration: number) => {
+    const inst = rfRef.current;
+    if (!inst) return;
+    const list = nodesRef.current;
+    const trigger = list.find((n) => n.type === "trigger") ?? list[0];
+    if (!trigger) return;
+    const h = canvasWrapRef.current?.clientHeight || 600;
+    const nh = trigger.measured?.height ?? DEFAULT_NODE_H;
+    inst.setViewport(
+      {
+        x: 80 - trigger.position.x * ANCHOR_ZOOM,
+        y: h / 2 - (trigger.position.y + nh / 2) * ANCHOR_ZOOM,
+        zoom: ANCHOR_ZOOM,
+      },
+      { duration }
+    );
+  }, []);
+
   useEffect(() => {
     if (!viewportKey) return;
-    const rafId = requestAnimationFrame(() => {
-      rfRef.current?.fitView({ ...FIT_VIEW_OPTIONS, duration: 150 });
-    });
+    const rafId = requestAnimationFrame(() => anchorTriggerViewport(150));
     return () => cancelAnimationFrame(rafId);
-  }, [viewportKey]);
+  }, [viewportKey, anchorTriggerViewport]);
+
+  const duplicateNodesByIds = useCallback(
+    (sourceNodes: StudioNode[], sourceEdges: StudioEdge[]) => {
+      const copyable = sourceNodes.filter((n) => n.type !== "trigger");
+      if (copyable.length === 0) return;
+      const idMap = new Map<string, string>();
+      const stamp = Date.now().toString(36);
+      const clonedNodes: StudioNode[] = copyable.map((n, idx) => {
+        const nextId = `node_${stamp}_${idx}_${nodesRef.current.length}`;
+        idMap.set(n.id, nextId);
+        return {
+          ...n,
+          id: nextId,
+          position: { x: n.position.x + 36, y: n.position.y + 36 },
+          selected: true,
+          data: {
+            ...n.data,
+            inputs: JSON.parse(JSON.stringify(n.data.inputs ?? {})),
+            ...(n.data.filters ? { filters: { ...n.data.filters } } : {}),
+          },
+        };
+      });
+      const clonedEdges: StudioEdge[] = sourceEdges
+        .filter((e) => idMap.has(e.source) && idMap.has(e.target))
+        .map((e) => {
+          const s = idMap.get(e.source)!;
+          const t = idMap.get(e.target)!;
+          return { ...e, id: `${s}:${e.sourceHandle || "next"}->${t}`, source: s, target: t, selected: false };
+        });
+      onNodesChange([...nodesRef.current.map((n) => ({ ...n, selected: false })), ...clonedNodes]);
+      if (clonedEdges.length > 0) {
+        onEdgesChange([...edgesRef.current, ...clonedEdges]);
+      }
+      onSelectNode(clonedNodes[0].id);
+      onSelectEdge(null);
+    },
+    [onNodesChange, onEdgesChange, onSelectNode, onSelectEdge]
+  );
+
+  const duplicateSingleNode = useCallback(
+    (nodeId: string) => {
+      const target = nodesRef.current.find((n) => n.id === nodeId);
+      if (target) duplicateNodesByIds([target], []);
+    },
+    [duplicateNodesByIds]
+  );
+
+  const deleteSingleNode = useCallback(
+    (nodeId: string) => {
+      const target = nodesRef.current.find((n) => n.id === nodeId);
+      if (!target || target.type === "trigger") return;
+      onNodesChange(nodesRef.current.filter((n) => n.id !== nodeId));
+      onEdgesChange(edgesRef.current.filter((e) => e.source !== nodeId && e.target !== nodeId));
+      if (selectedNodeId === nodeId) onSelectNode(null);
+    },
+    [onNodesChange, onEdgesChange, onSelectNode, selectedNodeId]
+  );
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || !(e.ctrlKey || e.metaKey)) return;
+      if (isEditableTarget(e.target) || isEditableTarget(document.activeElement)) return;
+      const key = e.key.toLowerCase();
+      if (key === "c") {
+        if (window.getSelection()?.toString()) return;
+        const selected = nodesRef.current.filter((n) => (n.selected || n.id === selectedNodeId) && n.type !== "trigger");
+        if (selected.length === 0) return;
+        const ids = new Set(selected.map((n) => n.id));
+        clipboardRef.current = {
+          nodes: selected.map((n) => ({ ...n, data: { ...n.data, inputs: JSON.parse(JSON.stringify(n.data.inputs ?? {})) } })),
+          edges: edgesRef.current.filter((ed) => ids.has(ed.source) && ids.has(ed.target)),
+        };
+      } else if (key === "v") {
+        const clip = clipboardRef.current;
+        if (!clip || clip.nodes.length === 0) return;
+        e.preventDefault();
+        duplicateNodesByIds(clip.nodes, clip.edges);
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [selectedNodeId, duplicateNodesByIds]);
+
+  const nodeActions = useMemo(
+    () => ({ duplicateNode: duplicateSingleNode, deleteNode: deleteSingleNode }),
+    [duplicateSingleNode, deleteSingleNode]
+  );
 
   const errorNodeIds = new Set(issues.filter((i) => i.level === "error" && i.nodeId).map((i) => i.nodeId!));
   const orphanNodeIds = new Set(issues.filter((i) => i.level === "warning" && i.nodeId).map((i) => i.nodeId!));
@@ -167,8 +288,9 @@ export function WorkflowCanvas({
 
   const handleAutoLayout = () => {
     const laid = applyDagreLayout(nodes, edges);
+    nodesRef.current = laid;
     onNodesChange(laid);
-    setTimeout(() => rfRef.current?.fitView({ ...FIT_VIEW_OPTIONS, duration: 200 }), 0);
+    setTimeout(() => anchorTriggerViewport(200), 0);
   };
 
   const handleDeleteSelected = () => {
@@ -187,6 +309,7 @@ export function WorkflowCanvas({
   };
 
   const selectedIsTrigger = nodes.find((n) => n.id === selectedNodeId)?.type === "trigger";
+  const deleteLabel = selectedEdgeId ? "연결 삭제" : "노드 삭제";
 
   return (
     <div className="flex flex-col h-full min-h-[520px] bg-surface overflow-hidden">
@@ -235,52 +358,61 @@ export function WorkflowCanvas({
             onClick={handleDeleteSelected}
             disabled={(!selectedNodeId || selectedIsTrigger) && !selectedEdgeId}
             className="h-7 px-2 text-[11px] gap-1"
-            aria-label="선택 항목 삭제"
+            aria-label={deleteLabel}
           >
             <Trash2 className="w-3 h-3" />
-            삭제
+            {deleteLabel}
           </Button>
         </div>
       </div>
 
-      <div className="flex-1 min-h-0 bg-background relative">
-        <ReactFlow
-          nodes={decoratedNodes}
-          edges={edges}
-          nodeTypes={STUDIO_NODE_TYPES}
-          onInit={(inst) => {
-            rfRef.current = inst;
-          }}
-          onNodesChange={handleNodesChange}
-          onEdgesChange={handleEdgesChange}
-          onBeforeDelete={handleBeforeDelete}
-          onConnect={handleConnect}
-          isValidConnection={(conn) => isValidGraphConnection(conn as Connection, nodes, edges)}
-          onNodeClick={(_e, node) => {
-            onSelectNode(node.id);
-            onSelectEdge(null);
-          }}
-          onEdgeClick={(_e, edge) => {
-            onSelectEdge(edge.id);
-            onSelectNode(null);
-          }}
-          onPaneClick={() => {
-            onSelectNode(null);
-            onSelectEdge(null);
-          }}
-          minZoom={0.4}
-          maxZoom={1.6}
-          fitView
-          fitViewOptions={FIT_VIEW_OPTIONS}
-          deleteKeyCode={["Backspace", "Delete"]}
-        >
-          <Background color="hsl(var(--border))" gap={20} />
-          <Controls showInteractive={false} />
-          <MiniMap nodeColor="hsl(var(--border))" maskColor="hsl(var(--background) / 0.78)" />
-        </ReactFlow>
+      <div
+        ref={canvasWrapRef}
+        onContextMenu={(e) => e.preventDefault()}
+        className="flex-1 min-h-0 bg-background relative"
+      >
+        <CanvasNodeActionsContext.Provider value={nodeActions}>
+          <ReactFlow
+            nodes={decoratedNodes}
+            edges={edges}
+            nodeTypes={STUDIO_NODE_TYPES}
+            onInit={(inst) => {
+              rfRef.current = inst;
+              requestAnimationFrame(() => anchorTriggerViewport(0));
+            }}
+            onNodesChange={handleNodesChange}
+            onEdgesChange={handleEdgesChange}
+            onBeforeDelete={handleBeforeDelete}
+            onConnect={handleConnect}
+            isValidConnection={(conn) => isValidGraphConnection(conn as Connection, nodes, edges)}
+            onNodeClick={(_e, node) => {
+              onSelectNode(node.id);
+              onSelectEdge(null);
+            }}
+            onEdgeClick={(_e, edge) => {
+              onSelectEdge(edge.id);
+              onSelectNode(null);
+            }}
+            onPaneClick={() => {
+              onSelectNode(null);
+              onSelectEdge(null);
+            }}
+            panOnDrag={[1, 2]}
+            selectionOnDrag
+            selectionMode={SelectionMode.Partial}
+            minZoom={0.4}
+            maxZoom={1.6}
+            deleteKeyCode={["Backspace", "Delete"]}
+          >
+            <Background color="hsl(var(--border))" gap={20} />
+            <Controls showInteractive={false} />
+            <MiniMap nodeColor="hsl(var(--border))" maskColor="hsl(var(--background) / 0.78)" />
+            <CanvasOffscreenIndicators nodes={decoratedNodes} />
+          </ReactFlow>
+        </CanvasNodeActionsContext.Provider>
         {!selectedNodeId && (
           <div className="pointer-events-none absolute bottom-3 left-14 rounded border border-border bg-card/90 px-2.5 py-1 text-[11px] text-muted-foreground backdrop-blur">
-            노드를 클릭해 세부 설정 편집
+            노드를 클릭해 세부 설정 편집 · 좌드래그: 선택 · 우/휠드래그: 이동 · Ctrl+C/V
           </div>
         )}
       </div>

@@ -47,7 +47,7 @@ describe("WorkflowRulesSidebar", () => {
     fireEvent.click(screen.getByRole("button", { name: "출석 보상 끄기" }));
     expect(onToggle).toHaveBeenCalledWith(SAMPLE_WF);
 
-    fireEvent.click(screen.getByRole("button", { name: "출석 보상 삭제" }));
+    fireEvent.click(screen.getByRole("button", { name: "출석 보상 규칙 삭제" }));
     fireEvent.click(screen.getByRole("button", { name: "삭제 확인" }));
     expect(onDelete).toHaveBeenCalledWith("wf_1");
 
