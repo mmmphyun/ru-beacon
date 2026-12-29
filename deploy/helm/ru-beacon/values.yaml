@@ -7,6 +7,7 @@ config:
   databaseUser: "rubeacon_app"
   redisHost: "redis-master.database.svc.cluster.local"
   redisPort: "6379"
+  feedbackChannelId: ""
 
 secrets:
   databasePassword: "change_me_prod_db_secret"

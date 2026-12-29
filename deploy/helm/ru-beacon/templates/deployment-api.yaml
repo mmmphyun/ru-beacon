@@ -55,7 +55,6 @@ spec:
                 secretKeyRef:
                   name: {{ .Release.Name }}-secrets
                   key: DISCORD_BOT_TOKEN
-                  optional: true
             - name: FEEDBACK_WEBHOOK_URL
               valueFrom:
                 secretKeyRef:
