@@ -55,6 +55,7 @@ describe("Ruby-Sand Design Tokens & SSOT Bridge", () => {
     expect(globalsContent).toContain("container-type: inline-size;");
     expect(globalsContent).toContain("::details-content");
     expect(globalsContent).not.toContain("background-attachment: fixed;");
+    expect(globalsContent).not.toContain(".beacon-trace");
     expect(tailwindContent).toContain('surface: "hsl(var(--surface))"');
     expect(tailwindContent).toContain('discord: "hsl(var(--discord))"');
     expect(tailwindContent).toContain('"discord-foreground": "hsl(var(--discord-foreground))"');
