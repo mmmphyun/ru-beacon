@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type {
   DiscordChannelItem,
   DiscordRoleItem,
+  FeedbackDiagnostics,
   PanelModalFieldItem,
   PanelModalSchema,
   WorkflowDefinition,
@@ -55,11 +56,22 @@ function createEmptyGraph(): { nodes: StudioNode[]; edges: StudioEdge[] } {
   };
 }
 
+const ALLOWED_DIAG_NODE_TYPES = new Set([
+  "TRIGGER",
+  "CONDITION_BRANCH",
+  "DISCORD_SEND_MESSAGE",
+  "DISCORD_SEND_EMBED",
+  "DISCORD_ADD_ROLE",
+  "MINECRAFT_DISPATCH_COMMAND",
+  "ATTENDANCE_RESERVATION",
+]);
+
 interface WorkflowStudioProps {
   tenantId: string;
   editingWorkflowId?: string | null;
   onWorkflowSaved?: (deployed: boolean) => void;
   onCancel?: () => void;
+  onRegisterDiagnostics?: (getter: (() => FeedbackDiagnostics) | null) => void;
 }
 
 export function WorkflowStudio({
@@ -67,6 +79,7 @@ export function WorkflowStudio({
   editingWorkflowId,
   onWorkflowSaved,
   onCancel,
+  onRegisterDiagnostics,
 }: WorkflowStudioProps) {
   const emptyGraph = useMemo(() => createEmptyGraph(), []);
   const [workflows, setWorkflows] = useState<WorkflowSummary[]>([]);
@@ -237,6 +250,43 @@ export function WorkflowStudio({
   const issues = useMemo(() => validateWorkflowGraph(name, nodes, edges, cooldownSeconds), [name, nodes, edges, cooldownSeconds]);
   const hasErrors = issues.some((i) => i.level === "error");
   const selectedNode = nodes.find((n) => n.id === selectedNodeId) ?? null;
+
+  const nodesRef = useRef(nodes);
+  const edgesRef = useRef(edges);
+  const issuesRef = useRef(issues);
+  const zoomRef = useRef(0.9);
+  nodesRef.current = nodes;
+  edgesRef.current = edges;
+  issuesRef.current = issues;
+
+  const handleZoomChange = useCallback((zoom: number) => {
+    zoomRef.current = Math.round(zoom * 100) / 100;
+  }, []);
+
+  useEffect(() => {
+    if (!onRegisterDiagnostics) return;
+    onRegisterDiagnostics(() => {
+      const nodeTypeCounts: Record<string, number> = {};
+      for (const n of nodesRef.current) {
+        const t = n.data.nodeType;
+        if (!ALLOWED_DIAG_NODE_TYPES.has(t)) continue;
+        nodeTypeCounts[t] = (nodeTypeCounts[t] ?? 0) + 1;
+      }
+      const viewport =
+        typeof window !== "undefined" ? `${window.innerWidth}x${window.innerHeight}` : undefined;
+      return {
+        activeTab: "workflow",
+        nodeCount: Math.min(200, nodesRef.current.length),
+        edgeCount: Math.min(500, edgesRef.current.length),
+        nodeTypeCounts,
+        errorCount: Math.min(200, issuesRef.current.filter((i) => i.level === "error").length),
+        warningCount: Math.min(200, issuesRef.current.filter((i) => i.level === "warning").length),
+        zoom: zoomRef.current,
+        viewport,
+      };
+    });
+    return () => onRegisterDiagnostics(null);
+  }, [onRegisterDiagnostics]);
 
   const effectiveModalPreset = useMemo(() => {
     const modalNode = nodes.find((n) => n.data.nodeType === "DISCORD_OPEN_MODAL");
@@ -542,6 +592,7 @@ export function WorkflowStudio({
                 onEdgesChange={setEdges}
                 onSelectNode={setSelectedNodeId}
                 onSelectEdge={setSelectedEdgeId}
+                onZoomChange={handleZoomChange}
               />
             )}
           </div>

@@ -290,4 +290,66 @@ describe("WorkflowStudio", () => {
       expect(api.publishPanel).toHaveBeenCalledWith(expect.objectContaining({ modalSchema: null }));
     });
   });
+
+  it("onRegisterDiagnostics는 채널 ID·메시지 원문·토큰 없이 익명 구조 스냅샷만 반환해야 한다", async () => {
+    vi.mocked(api.fetchWorkflowDetail).mockResolvedValueOnce({
+      id: "wf_diag",
+      tenantId: "t_1",
+      name: "민감 규칙명",
+      description: "민감 설명",
+      activeVersion: 1,
+      versions: [
+        {
+          id: "wfv_d1",
+          version: 1,
+          status: "ACTIVE",
+          definition: JSON.stringify({
+            version: 1,
+            trigger: { id: "t1", event_type: "minecraft.player.level_up", next_node_ids: ["e1"] },
+            nodes: [
+              {
+                id: "e1",
+                node_type: "DISCORD_SEND_EMBED",
+                inputs: {
+                  channel_id: "1569872816977870858",
+                  embed_title: "비밀 토큰 제목",
+                  embed_description: "instance-token-secret",
+                },
+                next_node_ids: [],
+              },
+            ],
+          }),
+          publishedAt: null,
+          createdAt: "2026-12-20T00:00:00Z",
+        },
+      ],
+    });
+
+    let registered: (() => unknown) | null = null;
+    const { unmount } = render(
+      <WorkflowStudio
+        tenantId="t_1"
+        editingWorkflowId="wf_diag"
+        onRegisterDiagnostics={(fn) => {
+          registered = fn;
+        }}
+      />
+    );
+    await waitFor(() => expect(screen.getByDisplayValue("민감 규칙명")).toBeDefined());
+    expect(registered).not.toBeNull();
+    const snap = registered!() as Record<string, unknown>;
+    const serialized = JSON.stringify(snap);
+
+    expect(snap.activeTab).toBe("workflow");
+    expect(snap.nodeCount).toBe(2);
+    expect(snap.edgeCount).toBe(1);
+    expect(snap.nodeTypeCounts).toEqual({ TRIGGER: 1, DISCORD_SEND_EMBED: 1 });
+    expect(serialized).not.toContain("1569872816977870858");
+    expect(serialized).not.toContain("민감 규칙명");
+    expect(serialized).not.toContain("instance-token-secret");
+    expect(serialized).not.toContain("비밀 토큰 제목");
+
+    unmount();
+    expect(registered).toBeNull();
+  });
 });

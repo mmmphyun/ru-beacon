@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import Link from "next/link";
 import { WorkflowStudio } from "@/components/workflow/WorkflowStudio";
 import { WorkflowList } from "@/components/workflow/WorkflowList";
@@ -10,7 +10,7 @@ import { ServerSettingsPanel } from "@/components/settings/ServerSettingsPanel";
 import { FeedbackModal } from "@/components/feedback/FeedbackModal";
 import { trackFunnelStage } from "@/lib/funnel";
 import { ApiError, fetchUserProfile, devMockLogin, getDiscordLoginUrl, logoutUser } from "@/lib/api";
-import { UserProfile } from "@/types/workflow";
+import { FeedbackDiagnostics, UserProfile } from "@/types/workflow";
 import { AppHeader } from "@/components/layout/AppHeader";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -32,6 +32,21 @@ export default function TenantConsolePage() {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [loadingUser, setLoadingUser] = useState(true);
   const [sessionError, setSessionError] = useState<string | null>(null);
+  const studioDiagnosticsRef = useRef<(() => FeedbackDiagnostics) | null>(null);
+
+  const handleRegisterDiagnostics = useCallback((getter: (() => FeedbackDiagnostics) | null) => {
+    studioDiagnosticsRef.current = getter;
+  }, []);
+
+  const getFeedbackDiagnostics = useCallback((): FeedbackDiagnostics => {
+    if (activeTab === "workflow" && studioDiagnosticsRef.current) {
+      return studioDiagnosticsRef.current();
+    }
+    return {
+      activeTab,
+      viewport: typeof window !== "undefined" ? `${window.innerWidth}x${window.innerHeight}` : undefined,
+    };
+  }, [activeTab]);
 
   const loadSession = async () => {
     setLoadingUser(true);
@@ -228,7 +243,11 @@ export default function TenantConsolePage() {
             </div>
 
             {/* 의견 보내기 (캔버스 MiniMap 겹침 방지: 헤더 배치) */}
-            <FeedbackModal tenantId={currentTenant.tenantId} variant="header" />
+            <FeedbackModal
+              tenantId={currentTenant.tenantId}
+              variant="header"
+              getDiagnostics={getFeedbackDiagnostics}
+            />
 
             {/* 슈퍼어드민인 경우 관제센터 바로가기 */}
             {user?.isPlatformSuperAdmin && (
@@ -299,7 +318,11 @@ export default function TenantConsolePage() {
         {activeTab === "workflow" && (
           <>
             <div className="hidden lg:block">
-              <WorkflowStudio key={currentTenant.tenantId} tenantId={currentTenant.tenantId} />
+              <WorkflowStudio
+                key={currentTenant.tenantId}
+                tenantId={currentTenant.tenantId}
+                onRegisterDiagnostics={handleRegisterDiagnostics}
+              />
             </div>
             <div className="lg:hidden space-y-3">
               <div className="rounded border border-warning/40 bg-warning/10 p-3 text-xs text-muted-foreground">
