@@ -13,7 +13,15 @@ vi.mock("@/lib/api", async () => {
   };
 });
 
-function InspectorHarness({ initialNode }: { initialNode: StudioNode }) {
+function InspectorHarness({
+  initialNode,
+  hideMeta,
+  onClose,
+}: {
+  initialNode: StudioNode;
+  hideMeta?: boolean;
+  onClose?: () => void;
+}) {
   const [node, setNode] = useState(initialNode);
   const [name, setName] = useState("테스트 규칙");
   const [desc, setDesc] = useState("");
@@ -29,6 +37,8 @@ function InspectorHarness({ initialNode }: { initialNode: StudioNode }) {
       channels={[{ id: "123456789012345678", name: "출석-채널", type: 0 }]}
       roles={[{ id: "999888777666555444", name: "레벨30", color: 0, position: 1, managed: false }]}
       issues={[]}
+      hideMeta={hideMeta}
+      onClose={onClose}
       onMetaChange={(patch) => {
         if (patch.name !== undefined) setName(patch.name);
         if (patch.description !== undefined) setDesc(patch.description);
@@ -116,6 +126,21 @@ describe("NodeInspector & DiscordPreviewCard", () => {
       );
       expect(screen.getByRole("status").textContent).toContain("게시 요청");
     });
+  });
+
+  it("hideMeta=true 시 규칙 기본 정보를 숨기고 onClose 닫기 버튼을 노출해야 한다", () => {
+    const onClose = vi.fn();
+    const node: StudioNode = {
+      id: "cmd_01",
+      type: "minecraftCommand",
+      position: { x: 0, y: 0 },
+      data: { label: "MC 명령", nodeType: "MINECRAFT_DISPATCH_COMMAND", inputs: { command: "say hi" } },
+    };
+    render(<InspectorHarness initialNode={node} hideMeta onClose={onClose} />);
+    expect(screen.queryByText("규칙 기본 정보")).toBeNull();
+    expect(screen.getByDisplayValue("say hi")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "속성 패널 닫기" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("Discord 액션 유형을 DISCORD_OPEN_MODAL로 전환하고 제목·필드를 편집해 실시간 미리보기에 반영해야 한다", () => {

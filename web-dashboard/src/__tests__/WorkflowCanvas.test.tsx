@@ -5,7 +5,7 @@ import { WorkflowCanvas } from "@/components/workflow/WorkflowCanvas";
 import { astToGraph, type StudioEdge, type StudioNode } from "@/lib/workflow-graph";
 import { WORKFLOW_STARTER_PACKS } from "@/lib/workflow-starters";
 
-function CanvasHarness() {
+function CanvasHarness({ onNodesSnapshot }: { onNodesSnapshot?: (nodes: StudioNode[]) => void }) {
   const initial = astToGraph(WORKFLOW_STARTER_PACKS[1].definition);
   const [nodes, setNodes] = useState<StudioNode[]>(initial.nodes);
   const [edges, setEdges] = useState<StudioEdge[]>(initial.edges);
@@ -19,7 +19,10 @@ function CanvasHarness() {
       selectedNodeId={selectedNodeId}
       selectedEdgeId={selectedEdgeId}
       issues={[]}
-      onNodesChange={setNodes}
+      onNodesChange={(next) => {
+        setNodes(next);
+        onNodesSnapshot?.(next);
+      }}
       onEdgesChange={setEdges}
       onSelectNode={setSelectedNodeId}
       onSelectEdge={setSelectedEdgeId}
@@ -40,10 +43,16 @@ describe("WorkflowCanvas", () => {
     expect(screen.getByRole("button", { name: /선착순 출석/ })).toBeDefined();
   });
 
-  it("노드 추가 및 자동 정렬 클릭 시 그래프에 새 노드가 추가되어야 한다", () => {
-    render(<CanvasHarness />);
+  it("노드 추가 및 자동 정렬 클릭 시 기존 노드 폭(240px) 이상 떨어진 좌표에 배치되어야 한다", () => {
+    let latest: StudioNode[] = [];
+    const prevMaxX = Math.max(...astToGraph(WORKFLOW_STARTER_PACKS[1].definition).nodes.map((n) => n.position.x));
+    render(<CanvasHarness onNodesSnapshot={(n) => { latest = n; }} />);
+    expect(screen.getByText("노드를 클릭해 세부 설정 편집")).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: /MC 명령/ }));
     expect(screen.getByText("MC 명령 실행")).toBeDefined();
+    const added = latest.find((n) => n.data.nodeType === "MINECRAFT_DISPATCH_COMMAND");
+    expect(added).toBeDefined();
+    expect(added!.position.x).toBeGreaterThanOrEqual(prevMaxX + 240);
     fireEvent.click(screen.getByRole("button", { name: /자동 정렬/ }));
     expect(screen.getByText("오류 0 · 경고 0")).toBeDefined();
   });

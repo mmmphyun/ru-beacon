@@ -20,7 +20,7 @@ import {
 import { DiscordPreviewCard } from "./DiscordPreviewCard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { AlertTriangle, Check, Send } from "lucide-react";
+import { AlertTriangle, Check, Send, X } from "lucide-react";
 
 interface NodeInspectorProps {
   tenantId: string;
@@ -31,6 +31,8 @@ interface NodeInspectorProps {
   channels: DiscordChannelItem[];
   roles: DiscordRoleItem[];
   issues: ValidationIssue[];
+  hideMeta?: boolean;
+  onClose?: () => void;
   modalPanelPreset?: {
     title: string;
     description: string;
@@ -74,6 +76,8 @@ export function NodeInspector({
   channels,
   roles,
   issues,
+  hideMeta = false,
+  onClose,
   modalPanelPreset,
   onMetaChange,
   onUpdateNode,
@@ -221,48 +225,63 @@ export function NodeInspector({
     : undefined;
 
   return (
-    <aside className="rounded border border-border bg-card p-4 space-y-4 overflow-y-auto max-h-[680px]">
-      <div className="space-y-2.5 border-b border-border pb-4">
-        <div className="text-xs font-semibold text-foreground">규칙 기본 정보</div>
-        <div className="space-y-1">
-          <label htmlFor="wf-name" className="text-[11px] text-muted-foreground">규칙 이름</label>
-          <Input
-            id="wf-name"
-            value={workflowName}
-            maxLength={100}
-            onChange={(e) => onMetaChange({ name: e.target.value })}
-            placeholder="예: 레벨 30 달성 축하"
-          />
+    <aside className={`h-full overflow-y-auto bg-card p-4 space-y-4 ${hideMeta ? "" : "rounded border border-border max-h-[680px]"}`}>
+      {!hideMeta && (
+        <div className="space-y-2.5 border-b border-border pb-4">
+          <div className="text-xs font-semibold text-foreground">규칙 기본 정보</div>
+          <div className="space-y-1">
+            <label htmlFor="wf-name" className="text-[11px] text-muted-foreground">규칙 이름</label>
+            <Input
+              id="wf-name"
+              value={workflowName}
+              maxLength={100}
+              onChange={(e) => onMetaChange({ name: e.target.value })}
+              placeholder="예: 레벨 30 달성 축하"
+            />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="wf-desc" className="text-[11px] text-muted-foreground">설명 (선택)</label>
+            <Input
+              id="wf-desc"
+              value={workflowDescription}
+              onChange={(e) => onMetaChange({ description: e.target.value })}
+              placeholder="규칙 동작 요약"
+            />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="wf-cooldown" className="text-[11px] text-muted-foreground">쿨타임(초)</label>
+            <Input
+              id="wf-cooldown"
+              type="number"
+              min={0}
+              max={86400}
+              value={cooldownSeconds}
+              onChange={(e) => onMetaChange({ cooldownSeconds: Math.max(0, Math.min(86400, Number(e.target.value) || 0)) })}
+            />
+          </div>
         </div>
-        <div className="space-y-1">
-          <label htmlFor="wf-desc" className="text-[11px] text-muted-foreground">설명 (선택)</label>
-          <Input
-            id="wf-desc"
-            value={workflowDescription}
-            onChange={(e) => onMetaChange({ description: e.target.value })}
-            placeholder="규칙 동작 요약"
-          />
-        </div>
-        <div className="space-y-1">
-          <label htmlFor="wf-cooldown" className="text-[11px] text-muted-foreground">쿨타임(초)</label>
-          <Input
-            id="wf-cooldown"
-            type="number"
-            min={0}
-            max={86400}
-            value={cooldownSeconds}
-            onChange={(e) => onMetaChange({ cooldownSeconds: Math.max(0, Math.min(86400, Number(e.target.value) || 0)) })}
-          />
-        </div>
-      </div>
+      )}
 
       {!selectedNode ? (
         <p className="text-xs text-muted-foreground">캔버스에서 노드를 선택해 세부 옵션을 편집하세요.</p>
       ) : (
         <div className="space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-foreground">{selectedNode.data.label}</span>
-            <span className="text-[10px] font-mono text-muted-foreground">{selectedNode.data.nodeType}</span>
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-xs font-semibold text-foreground truncate">{selectedNode.data.label}</div>
+              <div className="text-[10px] font-mono text-muted-foreground">{selectedNode.data.nodeType}</div>
+            </div>
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="속성 패널 닫기"
+                title="닫기"
+                className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-surface transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
           </div>
 
           {selectedNode.type === "trigger" && (

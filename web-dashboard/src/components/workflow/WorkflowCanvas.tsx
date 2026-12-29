@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useRef } from "react";
+import React, { useCallback, useEffect, useRef } from "react";
 import {
   ReactFlow,
   Background,
@@ -30,11 +30,14 @@ interface WorkflowCanvasProps {
   selectedNodeId: string | null;
   selectedEdgeId: string | null;
   issues: ValidationIssue[];
+  viewportKey?: string;
   onNodesChange: (nodes: StudioNode[]) => void;
   onEdgesChange: (edges: StudioEdge[]) => void;
   onSelectNode: (nodeId: string | null) => void;
   onSelectEdge: (edgeId: string | null) => void;
 }
+
+const FIT_VIEW_OPTIONS = { padding: 0.16, minZoom: 0.78, maxZoom: 1 } as const;
 
 const ADD_NODE_PRESETS: Array<{ label: string; create: (id: string, x: number, y: number) => StudioNode }> = [
   {
@@ -94,6 +97,7 @@ export function WorkflowCanvas({
   selectedNodeId,
   selectedEdgeId,
   issues,
+  viewportKey,
   onNodesChange,
   onEdgesChange,
   onSelectNode,
@@ -102,6 +106,14 @@ export function WorkflowCanvas({
   const rfRef = useRef<ReactFlowInstance<StudioNode, StudioEdge> | null>(null);
   const errorCount = issues.filter((i) => i.level === "error").length;
   const warningCount = issues.filter((i) => i.level === "warning").length;
+
+  useEffect(() => {
+    if (!viewportKey) return;
+    const rafId = requestAnimationFrame(() => {
+      rfRef.current?.fitView({ ...FIT_VIEW_OPTIONS, duration: 150 });
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [viewportKey]);
 
   const errorNodeIds = new Set(issues.filter((i) => i.level === "error" && i.nodeId).map((i) => i.nodeId!));
   const orphanNodeIds = new Set(issues.filter((i) => i.level === "warning" && i.nodeId).map((i) => i.nodeId!));
@@ -147,8 +159,8 @@ export function WorkflowCanvas({
   const handleAddNode = (presetIdx: number) => {
     const preset = ADD_NODE_PRESETS[presetIdx];
     const id = `node_${Date.now().toString(36)}_${nodes.length}`;
-    const maxX = nodes.reduce((acc, n) => Math.max(acc, n.position.x), 0);
-    const nextNode = preset.create(id, maxX + 120, 120 + (nodes.length % 3) * 60);
+    const maxX = nodes.length > 0 ? nodes.reduce((acc, n) => Math.max(acc, n.position.x), 0) : -210;
+    const nextNode = preset.create(id, maxX + 290, 120 + (nodes.length % 3) * 48);
     onNodesChange([...nodes, nextNode]);
     onSelectNode(id);
   };
@@ -156,7 +168,7 @@ export function WorkflowCanvas({
   const handleAutoLayout = () => {
     const laid = applyDagreLayout(nodes, edges);
     onNodesChange(laid);
-    setTimeout(() => rfRef.current?.fitView({ padding: 0.2 }), 0);
+    setTimeout(() => rfRef.current?.fitView({ ...FIT_VIEW_OPTIONS, duration: 200 }), 0);
   };
 
   const handleDeleteSelected = () => {
@@ -177,7 +189,7 @@ export function WorkflowCanvas({
   const selectedIsTrigger = nodes.find((n) => n.id === selectedNodeId)?.type === "trigger";
 
   return (
-    <div className="flex flex-col h-full min-h-[540px] rounded border border-border bg-surface overflow-hidden">
+    <div className="flex flex-col h-full min-h-[520px] bg-surface overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-border bg-card">
         <div className="flex flex-wrap items-center gap-1.5">
           {ADD_NODE_PRESETS.map((preset, idx) => (
@@ -231,7 +243,7 @@ export function WorkflowCanvas({
         </div>
       </div>
 
-      <div className="flex-1 min-h-[480px] bg-background">
+      <div className="flex-1 min-h-0 bg-background relative">
         <ReactFlow
           nodes={decoratedNodes}
           edges={edges}
@@ -256,13 +268,21 @@ export function WorkflowCanvas({
             onSelectNode(null);
             onSelectEdge(null);
           }}
+          minZoom={0.4}
+          maxZoom={1.6}
           fitView
+          fitViewOptions={FIT_VIEW_OPTIONS}
           deleteKeyCode={["Backspace", "Delete"]}
         >
           <Background color="hsl(var(--border))" gap={20} />
           <Controls showInteractive={false} />
           <MiniMap nodeColor="hsl(var(--border))" maskColor="hsl(var(--background) / 0.78)" />
         </ReactFlow>
+        {!selectedNodeId && (
+          <div className="pointer-events-none absolute bottom-3 left-14 rounded border border-border bg-card/90 px-2.5 py-1 text-[11px] text-muted-foreground backdrop-blur">
+            노드를 클릭해 세부 설정 편집
+          </div>
+        )}
       </div>
     </div>
   );
