@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
-import { NodeInspector } from "@/components/workflow/NodeInspector";
+import { NodeInspector, normalizeHexColor, parseColorInt } from "@/components/workflow/NodeInspector";
 import type { StudioNode } from "@/lib/workflow-graph";
 import * as api from "@/lib/api";
 
@@ -163,5 +163,27 @@ describe("NodeInspector & DiscordPreviewCard", () => {
     expect(screen.getByText("화이트리스트 신청")).toBeDefined();
     expect(screen.getByText("입력 필드 (2/5)")).toBeDefined();
     expect(screen.getByText("MODAL POPUP")).toBeDefined();
+  });
+
+  it("임베드 색상 스와치·컬러 피커 동기화 및 10진수 색상 정수 정규화가 정확해야 한다", () => {
+    expect(parseColorInt("14753096")).toBe(14753096);
+    expect(normalizeHexColor("14753096")).toBe("#e11d48");
+    expect(normalizeHexColor("0x5865F2")).toBe("#5865f2");
+
+    const node: StudioNode = {
+      id: "embed_color_01",
+      type: "discordAction",
+      position: { x: 0, y: 0 },
+      data: { label: "Discord 임베드", nodeType: "DISCORD_SEND_EMBED", inputs: { channel_id: "123456789012345678", embed_title: "색상", embed_color: "14753096" } },
+    };
+    render(<InspectorHarness initialNode={node} />);
+    const picker = screen.getByLabelText("카드 색상 선택기") as HTMLInputElement;
+    expect(picker.value.toLowerCase()).toBe("#e11d48");
+
+    fireEvent.click(screen.getByRole("button", { name: "색상 디스코드 블루" }));
+    expect((screen.getByLabelText("좌측 색상") as HTMLInputElement).value).toBe("#5865F2");
+
+    fireEvent.change(picker, { target: { value: "#3ba55c" } });
+    expect((screen.getByLabelText("좌측 색상") as HTMLInputElement).value).toBe("#3ba55c");
   });
 });

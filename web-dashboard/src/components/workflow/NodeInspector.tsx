@@ -20,6 +20,7 @@ import {
 import { DiscordPreviewCard } from "./DiscordPreviewCard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { AlertTriangle, Check, Send, X } from "lucide-react";
 
 interface NodeInspectorProps {
@@ -45,10 +46,32 @@ interface NodeInspectorProps {
   onUpdateNode: (nodeId: string, patch: { inputs?: Record<string, unknown>; filters?: Record<string, string>; label?: string; nodeType?: string }) => void;
 }
 
-function parseColorInt(raw?: string): number {
-  const clean = (raw || "#d41153").trim().replace(/^#/, "");
-  const num = Number.parseInt(clean, 16);
+const EMBED_COLOR_SWATCHES = [
+  { hex: "#d41153", label: "루비" },
+  { hex: "#5865F2", label: "디스코드 블루" },
+  { hex: "#57F287", label: "초록" },
+  { hex: "#FEE75C", label: "노랑" },
+  { hex: "#ED4245", label: "빨강" },
+  { hex: "#EB459E", label: "핑크" },
+  { hex: "#3BA55C", label: "에메랄드" },
+  { hex: "#99AAB5", label: "슬레이트" },
+] as const;
+
+export function parseColorInt(raw?: string | number): number {
+  if (typeof raw === "number") {
+    return Number.isInteger(raw) && raw >= 0 && raw <= 0xffffff ? raw : 0xd41153;
+  }
+  const s = String(raw ?? "").trim();
+  if (!s) return 0xd41153;
+  let num = Number.NaN;
+  if (/^#[0-9a-fA-F]{6}$/.test(s)) num = Number.parseInt(s.slice(1), 16);
+  else if (/^0x[0-9a-fA-F]{1,6}$/i.test(s)) num = Number.parseInt(s.slice(2), 16);
+  else if (/^\d+$/.test(s)) num = Number.parseInt(s, 10);
   return Number.isFinite(num) && num >= 0 && num <= 0xffffff ? num : 0xd41153;
+}
+
+export function normalizeHexColor(raw?: string | number): string {
+  return `#${parseColorInt(raw).toString(16).padStart(6, "0")}`;
 }
 
 const DISCORD_SUBTYPES: Array<{ value: string; label: string; defaults: Record<string, unknown> }> = [
@@ -101,11 +124,10 @@ export function NodeInspector({
         채널 선택
       </label>
       {channels.length > 0 ? (
-        <select
+        <Select
           id="insp-channel"
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          className="w-full h-9 rounded border border-input bg-background px-2.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
         >
           <option value="">채널을 선택하세요</option>
           {channels.map((ch) => (
@@ -113,7 +135,7 @@ export function NodeInspector({
               #{ch.name}
             </option>
           ))}
-        </select>
+        </Select>
       ) : (
           <Input
             id="insp-channel"
@@ -133,11 +155,10 @@ export function NodeInspector({
         역할 선택
       </label>
       {roles.length > 0 ? (
-        <select
+        <Select
           id="insp-role"
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          className="w-full h-9 rounded border border-input bg-background px-2.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
         >
           <option value="">역할을 선택하세요</option>
           {roles.map((r) => (
@@ -145,7 +166,7 @@ export function NodeInspector({
               @{r.name}
             </option>
           ))}
-        </select>
+        </Select>
       ) : (
           <Input
             id="insp-role"
@@ -288,16 +309,15 @@ export function NodeInspector({
             <div className="space-y-2.5">
               <div className="space-y-1">
                 <label htmlFor="insp-trigger-ev" className="text-[11px] font-semibold text-foreground">시작 이벤트</label>
-                <select
+                <Select
                   id="insp-trigger-ev"
                   value={String(selectedNode.data.inputs.event_type || "")}
                   onChange={(e) => onUpdateNode(selectedNode.id, { inputs: { ...selectedNode.data.inputs, event_type: e.target.value } })}
-                  className="w-full h-9 rounded border border-input bg-background px-2.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                 >
                   {TRIGGER_EVENTS.map((ev) => (
                     <option key={ev.value} value={ev.value}>{ev.label} ({ev.value})</option>
                   ))}
-                </select>
+                </Select>
               </div>
               <div className="space-y-1">
                 <label htmlFor="insp-filter-custom-id" className="text-[11px] font-semibold text-foreground">
@@ -331,16 +351,15 @@ export function NodeInspector({
               {renderVarChips("left")}
               <div className="space-y-1">
                 <label htmlFor="insp-op" className="text-[11px] font-semibold text-foreground">연산자</label>
-                <select
+                <Select
                   id="insp-op"
                   value={String(selectedNode.data.inputs.operator || "EQUALS")}
                   onChange={(e) => onUpdateNode(selectedNode.id, { inputs: { ...selectedNode.data.inputs, operator: e.target.value } })}
-                  className="w-full h-9 rounded border border-input bg-background px-2.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                 >
                   {CONDITION_OPERATORS.map((op) => (
                     <option key={op.value} value={op.value}>{op.label}</option>
                   ))}
-                </select>
+                </Select>
               </div>
               <div className="space-y-1">
                 <label htmlFor="insp-right" className="text-[11px] font-semibold text-foreground">비교 기준값</label>
@@ -358,7 +377,7 @@ export function NodeInspector({
               <label htmlFor="insp-dc-subtype" className="text-[11px] font-semibold text-foreground">
                 Discord 액션 유형
               </label>
-              <select
+              <Select
                 id="insp-dc-subtype"
                 value={selectedNode.data.nodeType}
                 onChange={(e) => {
@@ -370,12 +389,11 @@ export function NodeInspector({
                     inputs: { ...found.defaults },
                   });
                 }}
-                className="w-full h-9 rounded border border-input bg-background px-2.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
               >
                 {DISCORD_SUBTYPES.map((s) => (
                   <option key={s.value} value={s.value}>{s.label} ({s.value})</option>
                 ))}
-              </select>
+              </Select>
             </div>
           )}
 
@@ -404,21 +422,59 @@ export function NodeInspector({
                   className="w-full rounded border border-input bg-background px-2.5 py-2 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                 />
               </div>
-              <div className="space-y-1">
-                <label htmlFor="insp-embed-color" className="text-[11px] font-semibold text-foreground">좌측 색상</label>
-                <Input
-                  id="insp-embed-color"
-                  value={String(selectedNode.data.inputs.embed_color || "#d41153")}
-                  onChange={(e) => onUpdateNode(selectedNode.id, { inputs: { ...selectedNode.data.inputs, embed_color: e.target.value } })}
-                />
-              </div>
+              {(() => {
+                const rawColor = String(selectedNode.data.inputs.embed_color ?? "#d41153");
+                const safeHex = normalizeHexColor(rawColor);
+                const setColor = (nextHex: string) =>
+                  onUpdateNode(selectedNode.id, { inputs: { ...selectedNode.data.inputs, embed_color: nextHex } });
+                return (
+                  <div className="space-y-1.5">
+                    <label htmlFor="insp-embed-color" className="text-[11px] font-semibold text-foreground">좌측 색상</label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {EMBED_COLOR_SWATCHES.map((sw) => {
+                        const active = safeHex.toLowerCase() === sw.hex.toLowerCase();
+                        return (
+                          <button
+                            key={sw.hex}
+                            type="button"
+                            aria-label={`색상 ${sw.label}`}
+                            title={`${sw.label} (${sw.hex})`}
+                            onClick={() => setColor(sw.hex)}
+                            style={{ backgroundColor: sw.hex }}
+                            className={`w-6 h-6 rounded border border-border/80 transition-transform hover:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                              active ? "ring-2 ring-ring ring-offset-1 ring-offset-card" : ""
+                            }`}
+                          />
+                        );
+                      })}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="color"
+                        aria-label="카드 색상 선택기"
+                        value={safeHex}
+                        onChange={(e) => setColor(e.target.value)}
+                        className="h-9 w-10 shrink-0 rounded border border-input bg-background p-0.5 cursor-pointer"
+                      />
+                      <Input
+                        id="insp-embed-color"
+                        className="font-mono uppercase"
+                        maxLength={10}
+                        value={rawColor}
+                        onChange={(e) => setColor(e.target.value)}
+                        placeholder="#d41153"
+                      />
+                    </div>
+                  </div>
+                );
+              })()}
               {renderVarChips("embed_description")}
               <DiscordPreviewCard
                 mode="embed"
                 channelName={selectedChannelName}
                 title={String(selectedNode.data.inputs.embed_title || "")}
                 description={String(selectedNode.data.inputs.embed_description || "")}
-                color={String(selectedNode.data.inputs.embed_color || "#d41153")}
+                color={normalizeHexColor(String(selectedNode.data.inputs.embed_color ?? "#d41153"))}
                 fields={Array.isArray(selectedNode.data.inputs.fields) ? (selectedNode.data.inputs.fields as Array<{ name?: string; value?: string; inline?: boolean }>) : []}
                 buttons={Array.isArray(selectedNode.data.inputs.buttons) ? (selectedNode.data.inputs.buttons as PanelButtonItem[]) : []}
               />
@@ -562,15 +618,17 @@ export function NodeInspector({
                           value={f.customId}
                           onChange={(e) => updateField(idx, { customId: e.target.value })}
                         />
-                        <select
+                        <Select
+                          selectSize="sm"
+                          containerClassName="shrink-0 w-28"
                           aria-label={`모달 필드 ${idx + 1} 유형`}
                           value={f.style}
                           onChange={(e) => updateField(idx, { style: e.target.value as "SHORT" | "PARAGRAPH" })}
-                          className="h-9 rounded border border-input bg-background px-2 text-[11px] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                          className="h-9 text-[11px]"
                         >
                           <option value="SHORT">SHORT</option>
                           <option value="PARAGRAPH">PARAGRAPH</option>
-                        </select>
+                        </Select>
                         {fields.length > 1 && (
                           <Button
                             type="button"
@@ -621,16 +679,15 @@ export function NodeInspector({
             <div className="space-y-2.5">
               <div className="space-y-1">
                 <label htmlFor="insp-att-action" className="text-[11px] font-semibold text-foreground">동작</label>
-                <select
+                <Select
                   id="insp-att-action"
                   value={String(selectedNode.data.inputs.action || "RESERVE")}
                   onChange={(e) => onUpdateNode(selectedNode.id, { inputs: { ...selectedNode.data.inputs, action: e.target.value } })}
-                  className="w-full h-9 rounded border border-input bg-background px-2.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                 >
                   <option value="RESERVE">예약 (RESERVE)</option>
                   <option value="COMMIT">확정 (COMMIT)</option>
                   <option value="RELEASE">반환 (RELEASE)</option>
-                </select>
+                </Select>
               </div>
               {String(selectedNode.data.inputs.action || "RESERVE") === "RESERVE" && (
                 <div className="space-y-1">

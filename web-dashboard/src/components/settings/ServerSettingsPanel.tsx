@@ -15,6 +15,7 @@ import { SNOWFLAKE_REGEX } from "@/lib/plugin-config";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { AlertTriangle, Check, MessageSquare, Shield } from "lucide-react";
 
 interface ServerSettingsPanelProps {
@@ -129,17 +130,12 @@ export function ServerSettingsPanel({ tenantId, isOwner }: ServerSettingsPanelPr
 
   const renderChannelField = (id: string, value: string, onChange: (v: string) => void) =>
     channels.length > 0 ? (
-      <select
-        id={id}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className="w-full h-9 rounded border border-input bg-background px-2.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-      >
+      <Select id={id} value={value} onChange={(e) => onChange(e.target.value)}>
         <option value="">채널 선택 안 함</option>
         {channels.map((ch) => (
           <option key={ch.id} value={ch.id}>#{ch.name}</option>
         ))}
-      </select>
+      </Select>
     ) : (
       <Input id={id} inputMode="numeric" value={value} onChange={(e) => onChange(e.target.value)} placeholder="123456789012345678" />
     );
@@ -206,32 +202,30 @@ export function ServerSettingsPanel({ tenantId, isOwner }: ServerSettingsPanelPr
           <form onSubmit={handleSavePolicy} className="space-y-3">
             <div className="space-y-1">
               <label htmlFor="sec-policy-mode" className="text-[11px] font-semibold text-foreground">보안 정책 모드</label>
-              <select
+              <Select
                 id="sec-policy-mode"
                 value={policyMode}
                 disabled={!isOwner}
                 onChange={(e) => setPolicyMode(e.target.value as PolicyMode)}
-                className="w-full h-9 rounded border border-input bg-background px-2.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50"
               >
                 <option value="MONITOR">MONITOR (알림·감사 로그 전용)</option>
                 <option value="DISABLED">DISABLED (비활성화)</option>
-              </select>
+              </Select>
             </div>
             <div className="space-y-1">
               <label htmlFor="sec-admin-role" className="text-[11px] font-semibold text-foreground">관리자 역할</label>
               {roles.length > 0 ? (
-                <select
+                <Select
                   id="sec-admin-role"
                   value={adminRoleId}
                   disabled={!isOwner}
                   onChange={(e) => setAdminRoleId(e.target.value)}
-                  className="w-full h-9 rounded border border-input bg-background px-2.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50"
                 >
                   <option value="">역할 선택 안 함</option>
                   {roles.map((r) => (
                     <option key={r.id} value={r.id}>@{r.name}</option>
                   ))}
-                </select>
+                </Select>
               ) : (
                 <Input id="sec-admin-role" inputMode="numeric" disabled={!isOwner} value={adminRoleId} onChange={(e) => setAdminRoleId(e.target.value)} placeholder="999888777666555444" />
               )}

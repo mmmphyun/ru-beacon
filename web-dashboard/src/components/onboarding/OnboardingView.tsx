@@ -20,6 +20,7 @@ import { trackFunnelStage } from "@/lib/funnel";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import {
   Bot,
   Key,
@@ -319,10 +320,9 @@ export function OnboardingView({ tenantId, isOwner = true, ownedGuilds, onComple
                   <label htmlFor="onb-guild-select" className="text-xs font-semibold text-foreground">
                     Discord 서버 선택
                   </label>
-                  <select
+                  <Select
                     id="onb-guild-select"
                     aria-label="소유한 Discord 서버 선택"
-                    className="w-full text-xs rounded border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary h-9"
                     defaultValue=""
                     onChange={(e) => {
                       const selected = guildsList.find((g) => g.id === e.target.value);
@@ -344,7 +344,7 @@ export function OnboardingView({ tenantId, isOwner = true, ownedGuilds, onComple
                         {guild.name} ({guild.id})
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </div>
               )}
 
@@ -382,11 +382,10 @@ export function OnboardingView({ tenantId, isOwner = true, ownedGuilds, onComple
                     관리자 역할 선택 (2FA Monitor 알림 대상)
                   </label>
                   {roles.length > 0 ? (
-                    <select
+                    <Select
                       id="onb-admin-role"
                       value={config.adminRoleId || ""}
                       onChange={(e) => setConfig({ ...config, adminRoleId: e.target.value })}
-                      className="w-full text-xs rounded border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary h-9"
                     >
                       <option value="">선택 안 함</option>
                       {roles.map((r) => (
@@ -394,7 +393,7 @@ export function OnboardingView({ tenantId, isOwner = true, ownedGuilds, onComple
                           @{r.name}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   ) : (
                     <Input
                       id="onb-admin-role"
@@ -412,11 +411,10 @@ export function OnboardingView({ tenantId, isOwner = true, ownedGuilds, onComple
                     2FA Monitor 알림 채널 (선택)
                   </label>
                   {channels.length > 0 ? (
-                    <select
+                    <Select
                       id="onb-auth-channel"
                       value={config.authChannelId || ""}
                       onChange={(e) => setConfig({ ...config, authChannelId: e.target.value })}
-                      className="w-full text-xs rounded border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary h-9"
                     >
                       <option value="">선택 안 함</option>
                       {channels.map((ch) => (
@@ -424,7 +422,7 @@ export function OnboardingView({ tenantId, isOwner = true, ownedGuilds, onComple
                           #{ch.name}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   ) : (
                     <Input
                       id="onb-auth-channel"
@@ -442,16 +440,16 @@ export function OnboardingView({ tenantId, isOwner = true, ownedGuilds, onComple
                 <label htmlFor="onb-policy-mode" className="text-xs font-semibold text-foreground">
                   2FA 보안 정책 모드 (v0.2.0)
                 </label>
-                <select
+                <Select
                   id="onb-policy-mode"
                   aria-label="2FA 보안 정책 모드"
+                  containerClassName="md:w-1/2"
                   value={config.policyMode}
                   onChange={(e) => setConfig({ ...config, policyMode: e.target.value as PolicyMode })}
-                  className="w-full md:w-1/2 text-xs rounded border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary h-9"
                 >
                   <option value="MONITOR">MONITOR (알림·감사 로그 전용)</option>
                   <option value="DISABLED">DISABLED (비활성화)</option>
-                </select>
+                </Select>
                 <p className="text-[11px] text-muted-foreground">
                   접속 차단(Enforce) 모드는 Discord 장애 시 서버장 Lockout 방지를 위해 v0.3으로 이연되었습니다.
                 </p>
