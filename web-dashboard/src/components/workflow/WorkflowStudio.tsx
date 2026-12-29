@@ -33,9 +33,10 @@ import { trackFunnelStage } from "@/lib/funnel";
 import { WorkflowCanvas } from "./WorkflowCanvas";
 import { NodeInspector } from "./NodeInspector";
 import { WorkflowRulesSidebar } from "./WorkflowRulesSidebar";
+import { StudioSpotlightTour } from "./StudioSpotlightTour";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { AlertTriangle, Check, Monitor, PanelLeftOpen, Rocket, Save, SlidersHorizontal, Sparkles } from "lucide-react";
+import { AlertTriangle, Check, HelpCircle, Monitor, PanelLeftOpen, Rocket, Save, SlidersHorizontal, Sparkles } from "lucide-react";
 
 const PLACEHOLDER_CHANNEL_ID = "123456789012345678";
 const PLACEHOLDER_ROLE_ID = "999888777666555444";
@@ -94,6 +95,7 @@ export function WorkflowStudio({
 
   const [starterMenuOpen, setStarterMenuOpen] = useState(false);
   const [metaOpen, setMetaOpen] = useState(false);
+  const [tourOpen, setTourOpen] = useState(false);
   const starterMenuRef = useRef<HTMLDivElement | null>(null);
   const starterBtnRef = useRef<HTMLButtonElement | null>(null);
   const metaRef = useRef<HTMLDivElement | null>(null);
@@ -426,7 +428,7 @@ export function WorkflowStudio({
                 </div>
               )}
             </div>
-            <div ref={starterMenuRef} className="relative shrink-0">
+            <div ref={starterMenuRef} data-tour="studio-starters" className="relative shrink-0">
               <Button
                 ref={starterBtnRef}
                 type="button"
@@ -463,14 +465,27 @@ export function WorkflowStudio({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            <Button type="button" variant="outline" size="sm" onClick={() => handleSave(false)} disabled={saving || loading} className="h-8 text-xs gap-1">
-              <Save className="w-3.5 h-3.5" />
-              임시 저장
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setTourOpen(true)}
+              aria-label="사용법 투어 보기"
+              title="사용법 투어"
+              className="h-8 w-8 p-0"
+            >
+              <HelpCircle className="w-3.5 h-3.5" />
             </Button>
-            <Button type="button" size="sm" onClick={() => handleSave(true)} disabled={saving || loading} className="h-8 text-xs gap-1">
-              <Rocket className="w-3.5 h-3.5" />
-              실서버 적용
-            </Button>
+            <div data-tour="studio-save" className="flex items-center gap-1.5">
+              <Button type="button" variant="outline" size="sm" onClick={() => handleSave(false)} disabled={saving || loading} className="h-8 text-xs gap-1">
+                <Save className="w-3.5 h-3.5" />
+                임시 저장
+              </Button>
+              <Button type="button" size="sm" onClick={() => handleSave(true)} disabled={saving || loading} className="h-8 text-xs gap-1">
+                <Rocket className="w-3.5 h-3.5" />
+                실서버 적용
+              </Button>
+            </div>
           </div>
         </div>
 
@@ -490,7 +505,7 @@ export function WorkflowStudio({
 
         <div className="flex-1 min-h-0 flex overflow-hidden">
           {sidebarOpen && (
-            <div className="w-[260px] shrink-0 border-r border-border h-full overflow-hidden">
+            <div data-tour="rules-sidebar" className="w-[260px] shrink-0 border-r border-border h-full overflow-hidden">
               <WorkflowRulesSidebar
                 workflows={workflows}
                 loading={listLoading}
@@ -508,7 +523,7 @@ export function WorkflowStudio({
             </div>
           )}
 
-          <div className="flex-1 min-w-0 h-full">
+          <div data-tour="studio-canvas" className="flex-1 min-w-0 h-full">
             {loading ? (
               <div className="h-full flex items-center justify-center bg-background text-xs text-muted-foreground font-mono">
                 연동 규칙을 불러오는 중...
@@ -554,6 +569,12 @@ export function WorkflowStudio({
           )}
         </div>
       </div>
+
+      <StudioSpotlightTour
+        open={tourOpen}
+        onOpenChange={setTourOpen}
+        onEnsureSidebarOpen={() => setSidebarOpen(true)}
+      />
     </div>
   );
 }
