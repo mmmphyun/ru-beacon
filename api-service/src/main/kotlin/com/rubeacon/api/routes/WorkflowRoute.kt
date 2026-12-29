@@ -1,5 +1,6 @@
 package com.rubeacon.api.routes
 
+import com.rubeacon.api.auth.AuthConfig
 import com.rubeacon.api.auth.DiscordOAuthService
 import com.rubeacon.api.auth.requireTenantAccess
 import com.rubeacon.api.auth.resolveUserSession
@@ -7,6 +8,8 @@ import com.rubeacon.api.db.Tenants
 import com.rubeacon.api.db.WorkflowVersions
 import com.rubeacon.api.db.Workflows
 import com.rubeacon.api.redis.RedisEventPublisher
+import com.rubeacon.api.service.ChannelCheckResult
+import com.rubeacon.api.service.DiscordBotRestService
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.call
@@ -125,6 +128,57 @@ data class WorkflowActionResponse(
 )
 
 private val logger = LoggerFactory.getLogger("WorkflowRoute")
+private val WORKFLOW_SNOWFLAKE_REGEX = Regex("^\\d{17,20}$")
+private val DISCORD_CHANNEL_NODE_TYPES = setOf("DISCORD_SEND_MESSAGE", "DISCORD_SEND_EMBED")
+
+internal fun extractDiscordChannelIds(obj: JsonObject): List<String> {
+    val nodes = obj["nodes"]?.jsonArray ?: return emptyList()
+    return nodes.mapNotNull { el ->
+        val nodeObj = el as? JsonObject ?: return@mapNotNull null
+        val nodeType = (nodeObj["node_type"] as? JsonPrimitive)?.content ?: return@mapNotNull null
+        if (nodeType !in DISCORD_CHANNEL_NODE_TYPES) return@mapNotNull null
+        val inputs = nodeObj["inputs"] as? JsonObject ?: return@mapNotNull null
+        val channelId = (inputs["channel_id"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()
+        channelId?.takeIf { it.isNotEmpty() }
+    }.distinct()
+}
+
+private suspend fun ApplicationCall.validateWorkflowChannels(
+    tenantId: String,
+    definitionJson: String,
+    botRestService: DiscordBotRestService?
+): Boolean {
+    val obj = parseWorkflowJson(definitionJson) ?: return true
+    val channelIds = extractDiscordChannelIds(obj)
+    if (channelIds.isEmpty()) return true
+    for (chId in channelIds) {
+        if (!WORKFLOW_SNOWFLAKE_REGEX.matches(chId)) {
+            respond(HttpStatusCode.BadRequest, mapOf("error" to "INVALID_CHANNEL_ID", "message" to "유효하지 않은 Discord channel_id입니다."))
+            return false
+        }
+    }
+    if (botRestService == null) return true
+    val guildId = transaction {
+        Tenants.selectAll().where { Tenants.id eq tenantId }.singleOrNull()?.get(Tenants.discordGuildId)
+    } ?: run {
+        respond(HttpStatusCode.NotFound, mapOf("error" to "존재하지 않는 테넌트입니다."))
+        return false
+    }
+    for (chId in channelIds) {
+        when (botRestService.isChannelInGuild(guildId, chId, allowWhenBotUnconfigured = AuthConfig.isDevMockAuth)) {
+            ChannelCheckResult.NOT_IN_GUILD -> {
+                respond(HttpStatusCode.Forbidden, mapOf("error" to "CHANNEL_NOT_IN_GUILD", "message" to "지정한 채널이 현재 Discord 서버에 속하지 않습니다."))
+                return false
+            }
+            ChannelCheckResult.BOT_UNAVAILABLE -> {
+                respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "BOT_UNAVAILABLE", "message" to "Discord 채널 소유권을 확인할 수 없습니다."))
+                return false
+            }
+            ChannelCheckResult.VALID -> Unit
+        }
+    }
+    return true
+}
 
 /**
  * 워크플로우 정의 JSON의 문법과 SSOT 필수 스키마를 검증하고 JsonObject를 파싱함.
@@ -344,7 +398,8 @@ private suspend fun ApplicationCall.activateWorkflowVersion(
 fun Route.workflowRoutes(
     oauthService: DiscordOAuthService,
     redisPublisher: RedisEventPublisher? = null,
-    maxActiveWorkflowsPerTenant: Int = 10
+    maxActiveWorkflowsPerTenant: Int = 10,
+    botRestService: DiscordBotRestService? = null
 ) {
     route("/api/v1/workflows") {
         get {
@@ -408,7 +463,7 @@ fun Route.workflowRoutes(
         post {
             val session = call.resolveUserSession()
                 ?: return@post call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "인증 세션이 필요합니다."))
-            val req = call.receive<CreateWorkflowRequest>()
+            val req = call.receiveJsonBounded<CreateWorkflowRequest>(131_072) ?: return@post
             if (req.name.isBlank() || req.name.length > 100) {
                 call.respond(HttpStatusCode.BadRequest, mapOf("error" to "워크플로우 이름은 1자 이상 100자 이하여야 합니다."))
                 return@post
@@ -418,6 +473,7 @@ fun Route.workflowRoutes(
                 call.respond(HttpStatusCode.BadRequest, mapOf("error" to "MALFORMED_JSON", "message" to "Workflow definition is empty or invalid JSON"))
                 return@post
             }
+            if (!call.validateWorkflowChannels(req.tenantId, req.definition, botRestService)) return@post
 
             val workflowId = "wf_" + UUID.randomUUID().toString().replace("-", "").take(16)
             val versionId = "wfv_" + UUID.randomUUID().toString().replace("-", "").take(16)
@@ -451,11 +507,12 @@ fun Route.workflowRoutes(
             val workflowId = call.parameters["id"] ?: return@post call.respond(HttpStatusCode.BadRequest)
             val (tenantId, _) = call.authorizeWorkflow(workflowId, oauthService) ?: return@post
             val actorId = call.resolveUserSession()?.discordUserId ?: "system"
-            val req = call.receive<CreateVersionRequest>()
+            val req = call.receiveJsonBounded<CreateVersionRequest>(131_072) ?: return@post
             if (parseWorkflowJson(req.definition) == null) {
                 call.respond(HttpStatusCode.BadRequest, mapOf("error" to "MALFORMED_JSON", "message" to "Workflow definition is empty or invalid JSON"))
                 return@post
             }
+            if (!call.validateWorkflowChannels(tenantId, req.definition, botRestService)) return@post
 
             val now = OffsetDateTime.now()
             val newVersion = transaction {
@@ -493,6 +550,19 @@ fun Route.workflowRoutes(
             val (tenantId, _) = call.authorizeWorkflow(workflowId, oauthService) ?: return@post
             val actorId = call.resolveUserSession()?.discordUserId ?: "system"
             val req = try { call.receive<DeployWorkflowRequest>() } catch (_: Exception) { DeployWorkflowRequest() }
+            val deployDef = transaction {
+                val targetVer = req.version ?: WorkflowVersions.selectAll()
+                    .where { WorkflowVersions.workflowId eq workflowId }
+                    .orderBy(WorkflowVersions.version, SortOrder.DESC)
+                    .limit(1)
+                    .singleOrNull()?.get(WorkflowVersions.version)
+                if (targetVer != null) {
+                    WorkflowVersions.selectAll()
+                        .where { (WorkflowVersions.workflowId eq workflowId) and (WorkflowVersions.version eq targetVer) }
+                        .singleOrNull()?.get(WorkflowVersions.definition)
+                } else null
+            }
+            if (deployDef != null && !call.validateWorkflowChannels(tenantId, deployDef, botRestService)) return@post
             call.activateWorkflowVersion(workflowId, tenantId, actorId, req.version, "WORKFLOW_DEPLOY", redisPublisher, maxActiveWorkflowsPerTenant)
         }
 
@@ -500,7 +570,7 @@ fun Route.workflowRoutes(
             val workflowId = call.parameters["id"] ?: return@put call.respond(HttpStatusCode.BadRequest)
             val (tenantId, _) = call.authorizeWorkflow(workflowId, oauthService) ?: return@put
             val actorId = call.resolveUserSession()?.discordUserId ?: "system"
-            val req = call.receive<UpdateWorkflowRequest>()
+            val req = call.receiveJsonBounded<UpdateWorkflowRequest>(131_072) ?: return@put
             if (req.name != null && (req.name.isBlank() || req.name.length > 100)) {
                 call.respond(HttpStatusCode.BadRequest, mapOf("error" to "워크플로우 이름은 1자 이상 100자 이하여야 합니다."))
                 return@put
@@ -510,6 +580,7 @@ fun Route.workflowRoutes(
                     call.respond(HttpStatusCode.BadRequest, mapOf("error" to "MALFORMED_JSON", "message" to "Workflow definition is empty or invalid JSON"))
                     return@put
                 }
+                if (!call.validateWorkflowChannels(tenantId, req.definition, botRestService)) return@put
                 if (req.activate) {
                     val cycle = detectCycle(req.definition)
                     if (cycle != null) {

@@ -54,13 +54,11 @@ fun Route.eventSimulationRoutes(
     route("/api/v1/events") {
         post("/simulate") {
             val rawBody = try {
-                val text = call.receiveText()
-                if (text.toByteArray(Charsets.UTF_8).size > 65_536) {
-                    call.respond(HttpStatusCode.PayloadTooLarge, mapOf("error" to "PAYLOAD_TOO_LARGE"))
-                    return@post
-                }
-                text
-            } catch (e: Exception) {
+                call.readUtf8BoundedOrThrow(65_536)
+            } catch (_: PayloadTooLargeException) {
+                call.respond(HttpStatusCode.PayloadTooLarge, mapOf("error" to "PAYLOAD_TOO_LARGE"))
+                return@post
+            } catch (_: Exception) {
                 call.respond(HttpStatusCode.BadRequest, mapOf("error" to "MALFORMED_REQUEST_BODY"))
                 return@post
             }

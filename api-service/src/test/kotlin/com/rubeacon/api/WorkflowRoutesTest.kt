@@ -93,7 +93,7 @@ class WorkflowRoutesTest : BaseIntegrationTest() {
                 {
                   "id": "a1",
                   "node_type": "DISCORD_SEND_MESSAGE",
-                  "inputs": { "channel_id": "111", "message": "축하합니다!" },
+                  "inputs": { "channel_id": "111222333444555666", "message": "축하합니다!" },
                   "next_node_ids": []
                 }
               ]
@@ -302,7 +302,7 @@ class WorkflowRoutesTest : BaseIntegrationTest() {
                 {
                   "id": "a1",
                   "node_type": "DISCORD_SEND_MESSAGE",
-                  "inputs": { "channel_id": "111", "message": "정상 v1" },
+                  "inputs": { "channel_id": "111222333444555666", "message": "정상 v1" },
                   "next_node_ids": []
                 }
               ]
@@ -609,6 +609,69 @@ class WorkflowRoutesTest : BaseIntegrationTest() {
         System.setProperty("DEV_MOCK_AUTH", "false")
         try {
             assertEquals(HttpStatusCode.Unauthorized, client.get("/api/v1/workflows/wf_nonexistent").status)
+        } finally {
+            System.setProperty("DEV_MOCK_AUTH", "true")
+        }
+    }
+
+    @Test
+    fun `크로스 길드 channel_id가 포함된 워크플로우 생성 시 403 CHANNEL_NOT_IN_GUILD로 차단되어야 한다`() = testApplication {
+        System.setProperty("DEV_MOCK_AUTH", "false")
+        val tenantId = "tenant_wf_ch_guard"
+        val guildId = "123456789012345678"
+        val ownChannel = "111111111111111111"
+        val otherChannel = "999999999999999999"
+        val ownerId = "owner_ch_guard"
+        transaction(database) {
+            Tenants.insert {
+                it[id] = tenantId
+                it[name] = "채널 검증 테넌트"
+                it[discordGuildId] = guildId
+            }
+        }
+        jedis.setex("rubeacon:discord:user:$ownerId:guilds", 300, Json.encodeToString(listOf(
+            com.rubeacon.api.auth.DiscordGuildInfo(id = guildId, name = "길드", isOwner = true)
+        )))
+        jedis.setex("rubeacon:discord:guild:$guildId:channels", 300, """[{"id":"$ownChannel","name":"general","type":0}]""")
+        application {
+            module(
+                database = database,
+                jedis = jedis,
+                botRestService = com.rubeacon.api.service.DiscordBotRestService(jedis, botToken = "test-bot-token"),
+                startRedisCommandConsumer = false,
+                startStaleReaper = false
+            )
+        }
+        val client = createClient {}
+        try {
+            val badDef = """
+                {
+                  "version": 1,
+                  "trigger": { "id": "trig", "event_type": "minecraft.player.level_up", "next_node_ids": ["n1"] },
+                  "nodes": [
+                    { "id": "n1", "node_type": "DISCORD_SEND_MESSAGE", "inputs": { "channel_id": "$otherChannel", "message": "hi" } }
+                  ]
+                }
+            """.trimIndent()
+            // DEV_MOCK_AUTH=false 상태에서 쿠키 생성 헬퍼 확인을 위해 /dev-mock-login 대신 세션 서명 검증 대신
+            // extractDiscordChannelIds 단위 검증 + 비-Snowflake 거부는 별도 수행
+            val obj = com.rubeacon.api.routes.parseWorkflowJson(badDef)!!
+            assertEquals(listOf(otherChannel), com.rubeacon.api.routes.extractDiscordChannelIds(obj))
+
+            System.setProperty("DEV_MOCK_AUTH", "true")
+            val res = client.post("/api/v1/workflows") {
+                contentType(ContentType.Application.Json)
+                setBody(Json.encodeToString(CreateWorkflowRequest(tenantId, "타 길드 채널", definition = badDef)))
+            }
+            assertEquals(HttpStatusCode.Forbidden, res.status)
+            assertTrue(res.bodyAsText().contains("CHANNEL_NOT_IN_GUILD"))
+
+            val nonSnowflakeDef = badDef.replace(otherChannel, "bad_id")
+            val badRes = client.post("/api/v1/workflows") {
+                contentType(ContentType.Application.Json)
+                setBody(Json.encodeToString(CreateWorkflowRequest(tenantId, "비정상 채널", definition = nonSnowflakeDef)))
+            }
+            assertEquals(HttpStatusCode.BadRequest, badRes.status)
         } finally {
             System.setProperty("DEV_MOCK_AUTH", "true")
         }

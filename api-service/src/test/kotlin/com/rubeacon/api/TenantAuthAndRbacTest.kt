@@ -411,6 +411,14 @@ class TenantAuthAndRbacTest : BaseIntegrationTest() {
             )))
         }
         assertEquals(HttpStatusCode.BadRequest, badModeRes.status)
+
+        // 미인증 요청은 잘못된 본문보다 먼저 401을 반환해야 함 (H-02)
+        val unauthClient = createClient {}
+        val unauthRes = unauthClient.post("/api/v1/tenants/onboarding") {
+            contentType(ContentType.Application.Json)
+            setBody("""{"tenantId":"x"}""")
+        }
+        assertEquals(HttpStatusCode.Unauthorized, unauthRes.status)
     }
 
     @Test

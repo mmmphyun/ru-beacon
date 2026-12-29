@@ -785,7 +785,7 @@ class WebSocketIngressAndRedisIntegrationTest : BaseIntegrationTest() {
     }
 
     @Test
-    fun `WSS PING 프레임도 20pps 레이트리밋에 적용되어 rubeacon_rate_limit_rejected_total ws 카운터가 증가해야 한다`() = testApplication {
+    fun `WSS 데이터 버킷 소진 중에도 PING은 별도 제어 버킷으로 PONG 응답하고 제어 버킷 초과 시 차단되어야 한다`() = testApplication {
         val tenantId = "tenant_ws_ping_rl"
         val networkId = "net_ws_ping_rl"
         val instanceId = "inst_ws_ping_rl"
@@ -812,6 +812,7 @@ class WebSocketIngressAndRedisIntegrationTest : BaseIntegrationTest() {
             }
         }
         jedis.del("ratelimit:ws:$tenantId")
+        jedis.del(com.rubeacon.common.redis.RedisNamespaces.wsControlRateLimitKey(tenantId, instanceId))
         val registry = io.micrometer.prometheus.PrometheusMeterRegistry(io.micrometer.prometheus.PrometheusConfig.DEFAULT)
         application {
             module(
@@ -819,7 +820,7 @@ class WebSocketIngressAndRedisIntegrationTest : BaseIntegrationTest() {
                 jedis = jedis,
                 authService = authService,
                 sessionRegistry = sessionRegistry,
-                wsFrameRateLimitCapacity = 2L,
+                wsFrameRateLimitCapacity = 1L,
                 wsFrameRateLimitRefillRate = 0.0,
                 meterRegistry = registry,
                 startRedisCommandConsumer = false,
@@ -832,15 +833,28 @@ class WebSocketIngressAndRedisIntegrationTest : BaseIntegrationTest() {
             header(TransportConstants.HEADER_INSTANCE_ID, instanceId)
             header(TransportConstants.HEADER_INSTANCE_TOKEN, rawToken)
         }) {
-            repeat(5) { i ->
-                send(Frame.Text(RuBeaconJson.default.encodeToString(WebSocketFrame.ping("trc_rl_$i"))))
-            }
-            withTimeout(5000) { incoming.receive() }
-            withTimeout(5000) { incoming.receive() }
-            kotlinx.coroutines.delay(150)
+            // 데이터 버킷(1)을 CHAT_RELAY 2건으로 소진
+            val chatPayload = com.rubeacon.common.transport.ChatRelayPayload(
+                direction = "MC_TO_DISCORD",
+                author = "Steve",
+                message = "hi"
+            )
+            val chat = WebSocketFrame.of(
+                op = Opcode.CHAT_RELAY,
+                traceId = "trc_chat_1",
+                payload = chatPayload
+            )
+            send(Frame.Text(RuBeaconJson.default.encodeToString(chat)))
+            send(Frame.Text(RuBeaconJson.default.encodeToString(chat.copy(traceId = "trc_chat_2"))))
+            // 데이터 버킷이 고갈된 상태에서도 PING은 별도 제어 버킷으로 PONG 응답
+            send(Frame.Text(RuBeaconJson.default.encodeToString(WebSocketFrame.ping("trc_rl_ok"))))
+            val pongFrame = withTimeout(5000) { incoming.receive() } as Frame.Text
+            val decoded = RuBeaconJson.default.decodeFromString<WebSocketFrame>(pongFrame.readText())
+            assertEquals(Opcode.PONG, decoded.op)
+            assertEquals("trc_rl_ok", decoded.traceId)
             close()
         }
         val wsRejected = registry.find("rubeacon_rate_limit_rejected_total").tag("layer", "ws").counter()?.count() ?: 0.0
-        assertTrue(wsRejected >= 1.0, "PING 과다 전송 시 ws 레이트리밋 카운터가 증가해야 합니다 (actual=$wsRejected)")
+        assertTrue(wsRejected >= 1.0, "데이터 버킷 초과 시 ws 레이트리밋 카운터가 증가해야 합니다 (actual=$wsRejected)")
     }
 }

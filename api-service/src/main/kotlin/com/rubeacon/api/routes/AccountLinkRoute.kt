@@ -1,8 +1,13 @@
 package com.rubeacon.api.routes
 
 import com.rubeacon.api.auth.AuthConfig
+import com.rubeacon.api.auth.ClientIpResolver
+import com.rubeacon.api.auth.DiscordOAuthService
 import com.rubeacon.api.auth.resolveUserSession
+import com.rubeacon.api.db.Tenants
 import com.rubeacon.api.service.AccountLinkService
+import org.jetbrains.exposed.sql.selectAll
+import org.jetbrains.exposed.sql.transactions.transaction
 import com.rubeacon.api.service.InstanceAuthService
 import com.rubeacon.api.service.LinkResult
 import com.rubeacon.api.service.TokenBucketRateLimiter
@@ -46,6 +51,8 @@ data class ApiResponse(
     @SerialName("expires_at") val expiresAt: String? = null
 )
 
+private val MC_USERNAME_REGEX = Regex("^[A-Za-z0-9_]{3,16}$")
+
 /**
  * 디스코드 유저와 마인크래프트 플레이어 간 계정 연동 요청 및 6자리 인증코드 검증 REST API.
  */
@@ -53,7 +60,8 @@ fun Route.accountLinkRoutes(
     accountLinkService: AccountLinkService,
     authService: InstanceAuthService = InstanceAuthService(),
     rateLimiter: TokenBucketRateLimiter? = null,
-    onRateLimited: () -> Unit = {}
+    onRateLimited: () -> Unit = {},
+    oauthService: DiscordOAuthService? = null
 ) {
     route("/api/v1/accounts/link") {
         post("/request") {
@@ -63,15 +71,29 @@ fun Route.accountLinkRoutes(
                 return@post
             }
 
-            val req = try {
-                call.receive<LinkRequestDto>()
-            } catch (e: Exception) {
-                call.respond(HttpStatusCode.BadRequest, ApiResponse(success = false, message = "잘못된 요청 형식입니다"))
-                return@post
+            if (rateLimiter != null && session != null) {
+                val userLimit = rateLimiter.check(
+                    key = "ratelimit:account-link-req:user:${session.discordUserId}",
+                    capacity = 5L,
+                    refillRatePerSec = 5.0 / 60.0
+                )
+                if (!userLimit.allowed) {
+                    onRateLimited()
+                    call.response.header("Retry-After", userLimit.retryAfterSeconds.toString())
+                    call.respond(HttpStatusCode.TooManyRequests, ApiResponse(success = false, message = "연동 코드 요청이 너무 많습니다"))
+                    return@post
+                }
             }
+
+            val req = call.receiveJsonBounded<LinkRequestDto>(8_192) ?: return@post
 
             if (session != null && session.discordUserId != req.discordUserId && !AuthConfig.isDevMockAuth) {
                 call.respond(HttpStatusCode.Forbidden, ApiResponse(success = false, message = "본인의 디스코드 계정에 대해서만 연동 코드를 요청할 수 있습니다"))
+                return@post
+            }
+
+            if (!MC_USERNAME_REGEX.matches(req.minecraftUsername)) {
+                call.respond(HttpStatusCode.BadRequest, ApiResponse(success = false, message = "유효하지 않은 마인크래프트 닉네임입니다 (영문·숫자·_ 3-16자)"))
                 return@post
             }
 
@@ -80,6 +102,22 @@ fun Route.accountLinkRoutes(
             } catch (e: Exception) {
                 call.respond(HttpStatusCode.BadRequest, ApiResponse(success = false, message = "유효하지 않은 UUID입니다"))
                 return@post
+            }
+
+            // 크로스 테넌트 플레이어 연동 잠금 DoS 차단 (H-03)
+            if (!AuthConfig.isDevMockAuth && oauthService != null && session != null) {
+                val guildId = transaction {
+                    Tenants.selectAll().where { Tenants.id eq req.tenantId }.singleOrNull()?.get(Tenants.discordGuildId)
+                }
+                if (guildId == null) {
+                    call.respond(HttpStatusCode.NotFound, ApiResponse(success = false, message = "존재하지 않는 테넌트입니다"))
+                    return@post
+                }
+                val isMember = oauthService.getCachedUserGuilds(session.discordUserId).any { it.id == guildId }
+                if (!isMember) {
+                    call.respond(HttpStatusCode.Forbidden, ApiResponse(success = false, message = "해당 서버의 멤버만 계정을 연동할 수 있습니다"))
+                    return@post
+                }
             }
 
             when (val result = accountLinkService.requestLink(req.tenantId, req.discordUserId, uuid, req.minecraftUsername)) {
@@ -119,22 +157,6 @@ fun Route.accountLinkRoutes(
         }
 
         post("/verify") {
-            val req = try {
-                call.receive<VerifyRequestDto>()
-            } catch (e: Exception) {
-                call.respond(HttpStatusCode.BadRequest, ApiResponse(success = false, message = "잘못된 요청 형식입니다"))
-                return@post
-            }
-
-            val uuid = req.minecraftUuid?.takeIf { it.isNotBlank() }?.let { raw ->
-                try {
-                    UUID.fromString(raw)
-                } catch (e: Exception) {
-                    call.respond(HttpStatusCode.BadRequest, ApiResponse(success = false, message = "유효하지 않은 UUID입니다"))
-                    return@post
-                }
-            }
-
             val internalSecretHeader = call.request.headers["X-Internal-Service-Secret"]
             val isInternalService = !internalSecretHeader.isNullOrBlank() &&
                 AuthConfig.internalServiceSecret.isNotBlank() &&
@@ -145,14 +167,23 @@ fun Route.accountLinkRoutes(
 
             // 1. 미인증/비내부 IP 기반 스팸 방어 (단일 Pod bot-service 프록시 공유 버킷 병목 해소)
             if (!isInternalService && rateLimiter != null) {
-                val clientIp = (call.request.headers["CF-Connecting-IP"]
-                    ?: call.request.headers["X-Forwarded-For"]?.split(",")?.firstOrNull()?.trim()
-                    ?: call.request.origin.remoteHost).trim().take(64).ifBlank { "unknown" }
+                val clientIp = ClientIpResolver.resolve(call)
                 val ipLimit = rateLimiter.check("ratelimit:account-verify:ip:$clientIp", capacity = 20L, refillRatePerSec = 20.0 / 60.0)
                 if (!ipLimit.allowed) {
                     onRateLimited()
                     call.response.header("Retry-After", ipLimit.retryAfterSeconds.toString())
                     call.respond(HttpStatusCode.TooManyRequests, ApiResponse(success = false, message = "인증 요청이 너무 많습니다"))
+                    return@post
+                }
+            }
+
+            val req = call.receiveJsonBounded<VerifyRequestDto>(8_192) ?: return@post
+
+            val uuid = req.minecraftUuid?.takeIf { it.isNotBlank() }?.let { raw ->
+                try {
+                    UUID.fromString(raw)
+                } catch (e: Exception) {
+                    call.respond(HttpStatusCode.BadRequest, ApiResponse(success = false, message = "유효하지 않은 UUID입니다"))
                     return@post
                 }
             }

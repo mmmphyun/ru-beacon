@@ -39,6 +39,7 @@ class AccountLinkRoutesTest : BaseIntegrationTest() {
     fun clearData() {
         jedis.del("ratelimit:ip:localhost")
         jedis.del("ratelimit:account-verify:ip:localhost")
+        jedis.del("ratelimit:account-link-req:user:dev_admin_01")
         transaction(database) {
             AccountLinks.deleteAll()
             MinecraftInstances.deleteAll()
@@ -368,6 +369,12 @@ class AccountLinkRoutesTest : BaseIntegrationTest() {
 
             // 2. 다중 PENDING 3건 발급 후 순차 인증 -> 3번째는 409 Conflict 차단
             System.setProperty("DEV_MOCK_AUTH", "true")
+            val invalidNameRes = client.post("/api/v1/accounts/link/request") {
+                contentType(ContentType.Application.Json)
+                setBody(RuBeaconJson.default.encodeToString(LinkRequestDto(tenantId, "discord_bad_name", UUID.randomUUID().toString(), "a".repeat(33))))
+            }
+            assertEquals(HttpStatusCode.BadRequest, invalidNameRes.status)
+
             val uuidsAndCodes = (1..3).map { i ->
                 val u = UUID.randomUUID().toString()
                 val res = client.post("/api/v1/accounts/link/request") {

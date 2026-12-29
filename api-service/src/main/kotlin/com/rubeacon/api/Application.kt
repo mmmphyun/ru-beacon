@@ -301,10 +301,11 @@ fun Application.module(
             accountLinkService = accountLinkService,
             authService = authService,
             rateLimiter = rateLimiter,
-            onRateLimited = { httpRateLimitRejected.increment() }
+            onRateLimited = { httpRateLimitRejected.increment() },
+            oauthService = oauthService
         )
-        workflowRoutes(oauthService, redisPublisher)
-        tenantRoutes(authService, oauthService)
+        workflowRoutes(oauthService, redisPublisher, botRestService = botRestService)
+        tenantRoutes(authService, oauthService, botRestService = botRestService)
         panelAndChatRoutes(oauthService, botRestService, redisPublisher, jedis)
         telemetryAndFeedbackRoutes(
             botRestService = botRestService,

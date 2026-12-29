@@ -9,6 +9,8 @@ import com.rubeacon.api.db.Admin2faPolicies
 import com.rubeacon.api.db.MinecraftInstances
 import com.rubeacon.api.db.MinecraftNetworks
 import com.rubeacon.api.db.Tenants
+import com.rubeacon.api.service.ChannelCheckResult
+import com.rubeacon.api.service.DiscordBotRestService
 import com.rubeacon.api.service.InstanceAuthService
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.call
@@ -76,12 +78,20 @@ private val VALID_INSTANCE_TYPES = setOf("PROXY", "BACKEND")
 fun Route.tenantRoutes(
     authService: InstanceAuthService,
     oauthService: com.rubeacon.api.auth.DiscordOAuthService,
-    maxInstancesPerTenant: Int = 2
+    maxInstancesPerTenant: Int = 2,
+    botRestService: DiscordBotRestService? = null
 ) {
     route("/api/v1/tenants") {
         // 온보딩 (테넌트 초기 생성 및 2FA 정책, 기본 네트워크 설정)
         post("/onboarding") {
-            val req = call.receive<OnboardingRequest>()
+            val session = call.resolveUserSession()
+            if (session == null && !AuthConfig.isDevMockAuth) {
+                call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "온보딩을 진행하려면 먼저 로그인이 필요합니다."))
+                return@post
+            }
+            val actorId = session?.discordUserId ?: "dev_mock"
+
+            val req = call.receiveJsonBounded<OnboardingRequest>(16_384) ?: return@post
             val now = OffsetDateTime.now()
 
             if (!TENANT_ID_REGEX.matches(req.tenantId)) {
@@ -111,13 +121,6 @@ fun Route.tenantRoutes(
             val normalizedAdminRoleId = req.adminRoleId?.takeIf { it.isNotBlank() }
             val normalizedAuthChannelId = req.authChannelId?.takeIf { it.isNotBlank() }
 
-            val session = call.resolveUserSession()
-            if (session == null && !AuthConfig.isDevMockAuth) {
-                call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "온보딩을 진행하려면 먼저 로그인이 필요합니다."))
-                return@post
-            }
-            val actorId = session?.discordUserId ?: "dev_mock"
-
             val cachedGuilds = if (!AuthConfig.isDevMockAuth && session != null) {
                 oauthService.getCachedUserGuilds(session.discordUserId)
             } else {
@@ -128,6 +131,19 @@ fun Route.tenantRoutes(
                 if (targetGuild == null || !targetGuild.isOwner) {
                     call.respond(HttpStatusCode.Forbidden, mapOf("error" to "Discord 서버의 소유자(Owner)만 온보딩을 진행할 수 있습니다."))
                     return@post
+                }
+            }
+            if (normalizedAuthChannelId != null && botRestService != null) {
+                when (botRestService.isChannelInGuild(req.discordGuildId, normalizedAuthChannelId, allowWhenBotUnconfigured = AuthConfig.isDevMockAuth)) {
+                    ChannelCheckResult.NOT_IN_GUILD -> {
+                        call.respond(HttpStatusCode.Forbidden, mapOf("error" to "지정한 인증 채널이 해당 Discord 서버에 속하지 않습니다."))
+                        return@post
+                    }
+                    ChannelCheckResult.BOT_UNAVAILABLE -> {
+                        call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "Discord 채널 소유권을 확인할 수 없습니다."))
+                        return@post
+                    }
+                    ChannelCheckResult.VALID -> Unit
                 }
             }
 
@@ -252,7 +268,12 @@ fun Route.tenantRoutes(
     // 마인크래프트 인스턴스 토큰 발급/등록 (서버장 전용)
     route("/api/v1/instances") {
         post("/token") {
-            val req = call.receive<IssueInstanceTokenRequest>()
+            val session = call.resolveUserSession()
+            if (session == null && !AuthConfig.isDevMockAuth) {
+                call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "인증 세션이 필요합니다."))
+                return@post
+            }
+            val req = call.receiveJsonBounded<IssueInstanceTokenRequest>(8_192) ?: return@post
             if (!INSTANCE_ID_REGEX.matches(req.instanceId)) {
                 call.respond(HttpStatusCode.BadRequest, mapOf("error" to "instanceId는 영문·숫자·_- 조합 3-64자여야 합니다."))
                 return@post
@@ -267,7 +288,7 @@ fun Route.tenantRoutes(
             }
 
             call.requireTenantAccess(req.tenantId, oauthService, requireOwner = true) ?: return@post
-            val actorId = call.resolveUserSession()?.discordUserId ?: "dev_mock"
+            val actorId = session?.discordUserId ?: "dev_mock"
 
             val plainToken = UUID.randomUUID().toString().replace("-", "") + UUID.randomUUID().toString().replace("-", "")
             val tokenHash = authService.hashToken(plainToken)
