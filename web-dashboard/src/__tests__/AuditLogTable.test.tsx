@@ -41,7 +41,8 @@ describe("AuditLogTable Component", () => {
     render(<AuditLogTable tenantId="tenant_default" />);
 
     await waitFor(() => {
-      expect(screen.getByText("WORKFLOW_DEPLOYED")).toBeDefined();
+      expect(screen.getByText("규칙 적용")).toBeDefined();
+      expect(screen.getByTitle("WORKFLOW_DEPLOYED")).toBeDefined();
       expect(screen.getByText("버전 1 배포 완료")).toBeDefined();
       expect(screen.getByText("이전 로그 더 불러오기")).toBeDefined();
     });

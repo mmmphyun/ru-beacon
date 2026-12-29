@@ -119,10 +119,13 @@ export function WorkflowRulesSidebar({
                 >
                   <div className="text-xs font-medium text-foreground truncate">{wf.name}</div>
                   <div className="mt-1 flex items-center justify-between gap-1">
-                    <Badge variant={isActive ? "success" : "secondary"} className="text-[9px] font-mono px-1.5 py-0">
-                      {isActive ? `v${wf.activeVersion} ON` : "OFF"}
+                    <Badge
+                      variant={isActive ? "success" : "secondary"}
+                      title={isActive ? `버전 v${wf.activeVersion}` : undefined}
+                      className="text-[9px] px-1.5 py-0"
+                    >
+                      {isActive ? "실행 중" : "꺼짐"}
                     </Badge>
-                    <span className="text-[9px] font-mono text-muted-foreground truncate">{wf.id}</span>
                   </div>
                 </button>
                 <div className="flex items-center justify-end gap-1 px-2 pb-1.5">

@@ -30,7 +30,7 @@ describe("TenantConsolePage", () => {
 
     render(<TenantConsolePage />);
 
-    expect(screen.getByText("세션 확인 중...")).toBeDefined();
+    expect(screen.getByText("로그인 상태 확인 중...")).toBeDefined();
     expect(screen.getByRole("banner").querySelector('a[href="/"]')).not.toBeNull();
   });
 
@@ -79,7 +79,7 @@ describe("TenantConsolePage", () => {
       expect(banner.firstElementChild?.className).toContain("w-full");
       expect(banner.textContent).toContain("의견 보내기");
       expect(screen.getByRole("button", { name: "로그아웃" })).toBeDefined();
-      expect(screen.getByText("채팅 · 2FA 설정")).toBeDefined();
+      expect(screen.getByText("채팅 · 보안 알림 설정")).toBeDefined();
     });
     fireEvent.click(screen.getByText("서버 연결 설정"));
     expect(screen.getByRole("banner").firstElementChild?.className).toContain("w-full");
@@ -109,13 +109,13 @@ describe("TenantConsolePage", () => {
 
     const switcher = await screen.findByRole("combobox", { name: "서버 선택" });
     expect((switcher as HTMLSelectElement).value).toBe("t_1");
-    expect(screen.getByText("OWNER")).toBeDefined();
+    expect(screen.getByText("서버 소유자")).toBeDefined();
 
     fireEvent.change(switcher, { target: { value: "t_2" } });
 
     await waitFor(() => {
       expect((switcher as HTMLSelectElement).value).toBe("t_2");
-      expect(screen.getByText("ADMIN")).toBeDefined();
+      expect(screen.getByText("관리자")).toBeDefined();
       expect(wfSpy).toHaveBeenCalledWith("t_2");
     });
   });

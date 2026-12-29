@@ -54,7 +54,7 @@ describe("WorkflowList CRUD", () => {
     render(<WorkflowList tenantId="t_1" onCreateNew={vi.fn()} />);
     await waitFor(() => {
       expect(screen.getByText("등록된 연동 규칙이 없습니다.")).toBeDefined();
-      expect(screen.getByText("새 규칙 생성과 그래프 편집은 데스크톱 화면에서 지원합니다.")).toBeDefined();
+      expect(screen.getByText("규칙 만들기와 수정은 PC 화면에서 지원합니다. 모바일에서는 규칙 확인과 켜기/끄기만 가능합니다.")).toBeDefined();
     });
   });
 });

@@ -158,7 +158,7 @@ export function OnboardingView({ tenantId, isOwner = true, ownedGuilds, onComple
     e.preventDefault();
     setErrorMsg(null);
     if (!SNOWFLAKE_REGEX.test(config.discordGuildId.trim())) {
-      setErrorMsg("Discord 서버 ID는 17-20자리 숫자(Snowflake)여야 합니다.");
+      setErrorMsg("디스코드 서버 ID는 17-20자리 숫자여야 합니다. (디스코드 우클릭 → ID 복사)");
       return;
     }
     if (!config.name.trim()) {
@@ -166,11 +166,11 @@ export function OnboardingView({ tenantId, isOwner = true, ownedGuilds, onComple
       return;
     }
     if (config.adminRoleId && !SNOWFLAKE_REGEX.test(config.adminRoleId.trim())) {
-      setErrorMsg("관리자 역할 ID는 17-20자리 숫자(Snowflake)여야 합니다.");
+      setErrorMsg("운영진 역할 ID는 17-20자리 숫자여야 합니다.");
       return;
     }
     if (config.authChannelId && !SNOWFLAKE_REGEX.test(config.authChannelId.trim())) {
-      setErrorMsg("알림 채널 ID는 17-20자리 숫자(Snowflake)여야 합니다.");
+      setErrorMsg("알림 채널 ID는 17-20자리 숫자여야 합니다.");
       return;
     }
 
@@ -195,7 +195,7 @@ export function OnboardingView({ tenantId, isOwner = true, ownedGuilds, onComple
   const handleIssueToken = async () => {
     setErrorMsg(null);
     if (!newInstanceId.trim() || !newInstanceName.trim()) {
-      setErrorMsg("인스턴스 식별자와 이름을 모두 입력해 주세요.");
+      setErrorMsg("서버 영문 코드와 표시 이름을 모두 입력해 주세요.");
       return;
     }
     setLoading(true);
@@ -208,7 +208,7 @@ export function OnboardingView({ tenantId, isOwner = true, ownedGuilds, onComple
       });
       setIssuedToken({ instanceId: res.instanceId, token: res.token });
     } catch (err) {
-      setErrorMsg(getErrorMessage(err, "인스턴스 토큰 발급에 실패했습니다."));
+      setErrorMsg(getErrorMessage(err, "서버 연결 키 발급에 실패했습니다."));
     } finally {
       setLoading(false);
     }
@@ -236,7 +236,7 @@ export function OnboardingView({ tenantId, isOwner = true, ownedGuilds, onComple
     <div className="max-w-4xl mx-auto space-y-6">
       <div className="border-b border-border pb-4 space-y-1">
         <h2 className="text-xl font-bold tracking-tight text-foreground">
-          Ru-Beacon 서버 관리 콘솔 온보딩
+          Ru-Beacon 서버 처음 연결하기
         </h2>
         <p className="text-xs text-muted-foreground">
           마인크래프트 서버와 디스코드 서버를 연결하는 3단계 설정입니다.
@@ -245,9 +245,9 @@ export function OnboardingView({ tenantId, isOwner = true, ownedGuilds, onComple
 
       <nav aria-label="온보딩 진행 단계" className="grid grid-cols-1 sm:grid-cols-3 gap-2">
         {[
-          { step: 1 as const, label: "Step 1. 디스코드 서버 연결", Icon: Bot },
-          { step: 2 as const, label: "Step 2. 인스턴스 토큰 발급", Icon: Key },
-          { step: 3 as const, label: "Step 3. 연결 상태 확인", Icon: Radio },
+          { step: 1 as const, label: "1단계. 디스코드 서버 연결", Icon: Bot },
+          { step: 2 as const, label: "2단계. 서버 연결 키 발급", Icon: Key },
+          { step: 3 as const, label: "3단계. 연결 상태 확인", Icon: Radio },
         ].map(({ step, label, Icon }) => (
           <div
             key={step}
@@ -351,7 +351,7 @@ export function OnboardingView({ tenantId, isOwner = true, ownedGuilds, onComple
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
                 <div className="space-y-1.5">
                   <label htmlFor="onb-guild-id" className="text-xs font-semibold text-foreground">
-                    서버 고유 식별자(길드 ID)
+                    디스코드 서버 ID (숫자)
                   </label>
                   <Input
                     id="onb-guild-id"
@@ -379,7 +379,7 @@ export function OnboardingView({ tenantId, isOwner = true, ownedGuilds, onComple
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
                 <div className="space-y-1.5">
                   <label htmlFor="onb-admin-role" className="text-xs font-semibold text-foreground">
-                    관리자 역할 선택 (2FA Monitor 알림 대상)
+                    운영진 역할 선택 (접속 알림 대상)
                   </label>
                   {roles.length > 0 ? (
                     <Select
@@ -408,7 +408,7 @@ export function OnboardingView({ tenantId, isOwner = true, ownedGuilds, onComple
 
                 <div className="space-y-1.5">
                   <label htmlFor="onb-auth-channel" className="text-xs font-semibold text-foreground">
-                    2FA Monitor 알림 채널 (선택)
+                    운영진 접속 알림 채널 (선택)
                   </label>
                   {channels.length > 0 ? (
                     <Select
@@ -438,20 +438,20 @@ export function OnboardingView({ tenantId, isOwner = true, ownedGuilds, onComple
 
               <div className="space-y-1.5">
                 <label htmlFor="onb-policy-mode" className="text-xs font-semibold text-foreground">
-                  2FA 보안 정책 모드 (v0.2.0)
+                  운영진 접속 알림 설정
                 </label>
                 <Select
                   id="onb-policy-mode"
-                  aria-label="2FA 보안 정책 모드"
+                  aria-label="운영진 접속 알림 설정"
                   containerClassName="md:w-1/2"
                   value={config.policyMode}
                   onChange={(e) => setConfig({ ...config, policyMode: e.target.value as PolicyMode })}
                 >
-                  <option value="MONITOR">MONITOR (알림·감사 로그 전용)</option>
-                  <option value="DISABLED">DISABLED (비활성화)</option>
+                  <option value="MONITOR">알림 켜기 (운영진 접속 시 알림·기록)</option>
+                  <option value="DISABLED">끄기 (알림 사용 안 함)</option>
                 </Select>
                 <p className="text-[11px] text-muted-foreground">
-                  접속 차단(Enforce) 모드는 Discord 장애 시 서버장 Lockout 방지를 위해 v0.3으로 이연되었습니다.
+                  운영진이 접속할 때 디스코드로 알림과 기록만 남깁니다. 디스코드 장애 시에도 서버 접속이 막히지 않도록 안전하게 동작합니다.
                 </p>
               </div>
             </CardContent>
@@ -462,7 +462,7 @@ export function OnboardingView({ tenantId, isOwner = true, ownedGuilds, onComple
                 disabled={loading || !isOwner}
                 className="h-8 text-xs bg-primary hover:bg-primary/90 text-primary-foreground font-semibold gap-1.5"
               >
-                다음: 인스턴스 토큰 발급
+                다음: 서버 연결 키 발급
                 <ArrowRight className="w-3.5 h-3.5" />
               </Button>
             </CardFooter>
@@ -475,17 +475,17 @@ export function OnboardingView({ tenantId, isOwner = true, ownedGuilds, onComple
           <CardHeader>
             <div className="flex items-center gap-2">
               <Key className="w-4 h-4 text-primary" />
-              <CardTitle>Step 2. 인스턴스 토큰 발급 및 플러그인 설정</CardTitle>
+              <CardTitle>2단계. 서버 연결 키 발급 및 설정 복사</CardTitle>
             </div>
             <CardDescription>
-              마인크래프트 서버를 안전하게 인증할 전용 토큰을 발급합니다. 토큰 원문은 지금 한 번만 표시됩니다.
+              마인크래프트 서버를 안전하게 연결할 비밀 키를 발급합니다. 비밀 키는 지금 한 번만 보입니다.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-1.5">
                 <label htmlFor="onb-inst-id" className="text-xs font-semibold text-foreground">
-                  인스턴스 식별자
+                  서버 영문 코드 (예: survival-1)
                 </label>
                 <Input
                   id="onb-inst-id"
@@ -496,7 +496,7 @@ export function OnboardingView({ tenantId, isOwner = true, ownedGuilds, onComple
               </div>
               <div className="space-y-1.5">
                 <label htmlFor="onb-inst-name" className="text-xs font-semibold text-foreground">
-                  인스턴스 이름
+                  서버 표시 이름
                 </label>
                 <Input
                   id="onb-inst-name"
@@ -516,14 +516,14 @@ export function OnboardingView({ tenantId, isOwner = true, ownedGuilds, onComple
                 className="h-8 text-xs bg-primary hover:bg-primary/90 text-primary-foreground font-semibold gap-1.5"
               >
                 <Zap className="w-3.5 h-3.5" />
-                토큰 발급 및 config.yml 생성
+                연결 키 발급 및 설정 파일 생성
               </Button>
             </div>
 
             <div className="rounded border border-border bg-surface overflow-hidden">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3.5 py-2 border-b border-border bg-card text-xs">
                 <span className="font-mono text-[11px] text-muted-foreground">
-                  plugins/RuBeaconPlugin/config.yml 파일에 아래 평탄 설정을 그대로 붙여넣으십시오.
+                  서버 폴더의 plugins/RuBeaconPlugin/config.yml 파일을 열고 아래 내용을 그대로 덮어써 주세요.
                 </span>
                 <Button
                   type="button"
@@ -542,7 +542,7 @@ export function OnboardingView({ tenantId, isOwner = true, ownedGuilds, onComple
             </div>
             <p className="text-[11px] text-muted-foreground">
               설정 저장 후 서버를 재시작하거나 인게임에서{" "}
-              <code className="text-foreground font-mono font-semibold">/rubeacon reload</code>를 실행하십시오.
+              <code className="text-foreground font-mono font-semibold">/rubeacon reload</code>를 실행해 주세요.
             </p>
           </CardContent>
           <CardFooter className="flex justify-between border-t border-border pt-4">
@@ -574,10 +574,10 @@ export function OnboardingView({ tenantId, isOwner = true, ownedGuilds, onComple
           <CardHeader>
             <div className="flex items-center gap-2">
               <Radio className="w-4 h-4 text-primary" />
-              <CardTitle>Step 3. 연결 상태 확인 및 스타터 팩 설치</CardTitle>
+              <CardTitle>3단계. 연결 상태 확인</CardTitle>
             </div>
             <CardDescription>
-              마인크래프트 서버 구동 후 발생하는 첫 번째 웹소켓 하트비트를 실시간으로 감지합니다.
+              마인크래프트 서버를 켜면 플러그인 연결 신호를 자동으로 확인합니다.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-6">
@@ -594,10 +594,10 @@ export function OnboardingView({ tenantId, isOwner = true, ownedGuilds, onComple
                 <div className="space-y-3">
                   <div className="space-y-1">
                     <div className="font-semibold text-sm text-foreground">
-                      플러그인의 첫 웹소켓 하트비트를 기다리고 있습니다.
+                      마인크래프트 서버의 연결 신호를 기다리고 있습니다.
                     </div>
-                    <p className="text-xs text-muted-foreground font-mono">
-                      대상 테넌트: {activeTenantId}
+                    <p className="text-xs text-muted-foreground">
+                      연결 대기 중인 서버: {config.name || activeTenantId}
                     </p>
                   </div>
 
@@ -608,20 +608,20 @@ export function OnboardingView({ tenantId, isOwner = true, ownedGuilds, onComple
                     </div>
                     <ul className="list-disc list-inside text-muted-foreground space-y-1 text-[11px] leading-relaxed">
                       <li>서버의 <code className="text-foreground font-mono font-semibold">plugins/</code> 폴더에 JAR 파일이 있는지 확인하세요.</li>
-                      <li><code className="text-foreground font-mono font-semibold">plugins/RuBeaconPlugin/config.yml</code>의 토큰·테넌트 ID를 확인하세요.</li>
+                      <li><code className="text-foreground font-mono font-semibold">plugins/RuBeaconPlugin/config.yml</code>에 복사한 설정 내용이 빠짐없이 들어갔는지 확인하세요.</li>
                       <li>콘솔에서 <code className="text-foreground font-mono font-semibold">/rubeacon reload</code>를 실행하거나 서버를 재시작하세요.</li>
                     </ul>
                   </div>
                 </div>
               ) : (
                 <div className="space-y-2" role="status">
-                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded bg-success/10 border border-success/30 text-success text-xs font-semibold font-mono">
+                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded bg-success/10 border border-success/30 text-success text-xs font-semibold">
                     <Check className="w-3.5 h-3.5" />
-                    연결되었습니다. 이제 원클릭 스타터 팩으로 첫 규칙을 켜 보세요.
+                    연결되었습니다. 이제 스타터 팩으로 첫 규칙을 켜 보세요.
                   </div>
-                  <div className="font-mono text-xs text-muted-foreground">
-                    상태: ONLINE | 프로토콜: WSS v1
-                    {lastPingTime && ` | 최근 신호: ${lastPingTime}`}
+                  <div className="text-xs text-muted-foreground">
+                    연결 상태: 온라인
+                    {lastPingTime && ` · 최근 신호: ${lastPingTime}`}
                   </div>
                 </div>
               )}
@@ -645,7 +645,7 @@ export function OnboardingView({ tenantId, isOwner = true, ownedGuilds, onComple
                 onClick={onComplete}
                 className="h-8 text-xs bg-primary hover:bg-primary/90 text-primary-foreground font-semibold gap-1.5"
               >
-                노드 그래프 스튜디오로 이동
+                연동 규칙 만들러 가기
                 <ArrowRight className="w-3.5 h-3.5" />
               </Button>
             ) : (

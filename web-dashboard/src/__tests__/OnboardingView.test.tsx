@@ -104,10 +104,10 @@ describe("OnboardingView 3-Step Wizard", () => {
     expect(inviteLink.getAttribute("href")).not.toContain("permissions=8");
     expect(inviteLink.getAttribute("rel")).toContain("noopener");
 
-    const policySelect = screen.getByLabelText("2FA 보안 정책 모드");
-    expect(policySelect.textContent).toContain("MONITOR");
-    expect(policySelect.textContent).toContain("DISABLED");
-    expect(policySelect.textContent).not.toContain("ENFORCE (");
+    const policySelect = screen.getByLabelText("운영진 접속 알림 설정");
+    expect(policySelect.textContent).toContain("알림 켜기");
+    expect(policySelect.textContent).toContain("끄기");
+    expect(policySelect.textContent).not.toContain("ENFORCE");
     const stepNav = screen.getByRole("navigation", { name: "온보딩 진행 단계" });
     expect(stepNav.className).toContain("grid-cols-1");
     expect(stepNav.className).toContain("sm:grid-cols-3");
@@ -132,13 +132,13 @@ describe("OnboardingView 3-Step Wizard", () => {
     );
 
     fireEvent.change(screen.getByLabelText("소유한 Discord 서버 선택"), { target: { value: "987654321098765432" } });
-    fireEvent.click(screen.getByRole("button", { name: /다음: 인스턴스 토큰 발급/ }));
+    fireEvent.click(screen.getByRole("button", { name: /다음: 서버 연결 키 발급/ }));
 
     await waitFor(() => {
-      expect(screen.getByText(/plugins\/RuBeaconPlugin\/config\.yml 파일에 아래 평탄 설정을 그대로 붙여넣으십시오/)).toBeDefined();
+      expect(screen.getByText(/서버 폴더의 plugins\/RuBeaconPlugin\/config\.yml 파일을 열고 아래 내용을 그대로 덮어써 주세요/)).toBeDefined();
     });
 
-    fireEvent.click(screen.getByRole("button", { name: /토큰 발급 및 config\.yml 생성/ }));
+    fireEvent.click(screen.getByRole("button", { name: /연결 키 발급 및 설정 파일 생성/ }));
     await waitFor(() => {
       expect(api.issueInstanceToken).toHaveBeenCalledWith(expect.objectContaining({ tenantId: "tenant_321098765432" }));
     });
@@ -153,7 +153,7 @@ describe("OnboardingView 3-Step Wizard", () => {
 
     expect(api.fetchTenantDetail).toHaveBeenLastCalledWith("tenant_321098765432");
     expect(screen.getByText(/연결되었습니다\./)).toBeDefined();
-    expect(screen.getByRole("button", { name: /노드 그래프 스튜디오로 이동/ })).toBeDefined();
+    expect(screen.getByRole("button", { name: /연동 규칙 만들러 가기/ })).toBeDefined();
   });
 
   it("기존 테넌트가 로드된 상태에서 길드를 변경해도 기존 tenantId를 보존해야 한다", async () => {
@@ -167,7 +167,7 @@ describe("OnboardingView 3-Step Wizard", () => {
       expect(screen.getByDisplayValue("987654321098765432")).toBeDefined();
     });
     fireEvent.change(screen.getByLabelText("소유한 Discord 서버 선택"), { target: { value: "987654321098765432" } });
-    fireEvent.click(screen.getByRole("button", { name: /다음: 인스턴스 토큰 발급/ }));
+    fireEvent.click(screen.getByRole("button", { name: /다음: 서버 연결 키 발급/ }));
     await waitFor(() => {
       expect(api.saveOnboarding).toHaveBeenCalledWith(expect.objectContaining({ tenantId: "test_tenant" }));
     });
@@ -177,9 +177,9 @@ describe("OnboardingView 3-Step Wizard", () => {
     vi.mocked(api.fetchTenantDetail).mockRejectedValueOnce(new api.ApiError(500, "DB error"));
     render(<OnboardingView tenantId="test_tenant" />);
     await waitFor(() => {
-      expect(screen.getByLabelText("서버 고유 식별자(길드 ID)")).toBeDefined();
+      expect(screen.getByLabelText("디스코드 서버 ID (숫자)")).toBeDefined();
     });
-    expect((screen.getByLabelText("서버 고유 식별자(길드 ID)") as HTMLInputElement).value).toBe("");
+    expect((screen.getByLabelText("디스코드 서버 ID (숫자)") as HTMLInputElement).value).toBe("");
   });
 
   it("온보딩 API 실패 시 가짜 진행 없이 오류 알림을 노출해야 한다", async () => {
@@ -190,7 +190,7 @@ describe("OnboardingView 3-Step Wizard", () => {
       expect(screen.getByDisplayValue("987654321098765432")).toBeDefined();
     });
 
-    fireEvent.click(screen.getByRole("button", { name: /다음: 인스턴스 토큰 발급/ }));
+    fireEvent.click(screen.getByRole("button", { name: /다음: 서버 연결 키 발급/ }));
 
     await waitFor(() => {
       expect(screen.getByRole("alert").textContent).toContain("이미 등록된 서버입니다.");

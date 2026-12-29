@@ -75,7 +75,7 @@ export function WorkflowList({ tenantId, refreshTrigger, onCreateNew, onEdit }: 
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <CardTitle className="text-base font-semibold text-foreground flex items-center gap-2">
-              <span>등록된 워크플로우 목록</span>
+              <span>등록된 연동 규칙 목록</span>
               <Badge variant="outline" className="score text-[10px]">
                 활성 {activeCount} / {MAX_ACTIVE_WORKFLOWS}
               </Badge>
@@ -109,7 +109,7 @@ export function WorkflowList({ tenantId, refreshTrigger, onCreateNew, onEdit }: 
               </Button>
             )}
             <p className="lg:hidden text-[11px] text-muted-foreground pt-1">
-              새 규칙 생성과 그래프 편집은 데스크톱 화면에서 지원합니다.
+              규칙 만들기와 수정은 PC 화면에서 지원합니다. 모바일에서는 규칙 확인과 켜기/끄기만 가능합니다.
             </p>
           </div>
         ) : (
@@ -125,8 +125,12 @@ export function WorkflowList({ tenantId, refreshTrigger, onCreateNew, onEdit }: 
                   <div className="space-y-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-semibold text-sm text-foreground">{wf.name}</span>
-                      <Badge variant={isActive ? "success" : "secondary"} className="text-[10px] font-mono">
-                        {isActive ? `v${wf.activeVersion} ON` : "OFF"}
+                      <Badge
+                        variant={isActive ? "success" : "secondary"}
+                        title={isActive ? `버전 v${wf.activeVersion}` : undefined}
+                        className="text-[10px]"
+                      >
+                        {isActive ? "실행 중" : "꺼짐"}
                       </Badge>
                     </div>
                     {wf.description && <p className="text-xs text-muted-foreground">{wf.description}</p>}

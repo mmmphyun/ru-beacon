@@ -53,7 +53,7 @@ export default function TenantConsolePage() {
         setSelectedTenantId(null);
       }
     } catch (err) {
-      setSessionError(err instanceof ApiError ? err.message : "세션 확인 중 오류가 발생했습니다.");
+      setSessionError(err instanceof ApiError ? err.message : "로그인 정보를 확인하는 중 오류가 발생했습니다.");
       setUser(null);
     } finally {
       setLoadingUser(false);
@@ -78,7 +78,7 @@ export default function TenantConsolePage() {
       <div className="min-h-screen flex flex-col bg-background text-foreground">
         <AppHeader maxWidth="7xl" />
         <main className="flex-1 flex items-center justify-center text-muted-foreground text-xs font-mono">
-          세션 확인 중...
+          로그인 상태 확인 중...
         </main>
       </div>
     );
@@ -179,7 +179,7 @@ export default function TenantConsolePage() {
                   : "border-border text-muted-foreground"
               }`}
             >
-              {currentTenant.role}
+              {isOwner ? "서버 소유자" : "관리자"}
             </Badge>
           </>
         }
@@ -277,7 +277,7 @@ export default function TenantConsolePage() {
                 : "border-transparent text-muted-foreground hover:text-foreground"
             }`}
           >
-            <Sliders className="w-3.5 h-3.5" /> 채팅 · 2FA 설정
+            <Sliders className="w-3.5 h-3.5" /> 채팅 · 보안 알림 설정
           </button>
           <button
             type="button"
@@ -303,7 +303,7 @@ export default function TenantConsolePage() {
             </div>
             <div className="lg:hidden space-y-3">
               <div className="rounded border border-warning/40 bg-warning/10 p-3 text-xs text-muted-foreground">
-                그래프 편집은 데스크톱 화면에서 지원합니다. 모바일에서는 규칙 조회와 ON/OFF 전환만 가능합니다.
+                규칙 만들기와 수정은 PC 화면에서 지원합니다. 모바일에서는 규칙 확인과 켜기/끄기만 가능합니다.
               </div>
               <WorkflowList key={currentTenant.tenantId} tenantId={currentTenant.tenantId} />
             </div>
@@ -339,7 +339,7 @@ export default function TenantConsolePage() {
         {activeTab === "audit" && (
           <AuditLogTable
             tenantId={currentTenant.tenantId}
-            title={`${currentTenant.guildName} 활동 감사 이력`}
+            title={`${currentTenant.guildName} 활동 기록`}
             description="서버에서 수행된 규칙 적용, 연결 키 발급, 인게임 명령어 실행 등 모든 활동 이력입니다."
           />
         )}

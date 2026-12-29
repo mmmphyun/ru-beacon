@@ -146,10 +146,10 @@ export function ServerSettingsPanel({ tenantId, isOwner }: ServerSettingsPanelPr
         <CardHeader>
           <CardTitle className="text-sm font-semibold flex items-center gap-2">
             <MessageSquare className="w-4 h-4 text-primary" />
-            양방향 채팅 릴레이
+            마인크래프트 ↔ 디스코드 채팅 연동
           </CardTitle>
           <CardDescription className="text-xs">
-            지정 Discord 채널과 인게임 채팅을 연결합니다. 봇 에코 루프와 @everyone 멘션은 자동 차단됩니다.
+            지정한 디스코드 채널과 게임 안 채팅을 서로 보여줍니다. 봇 메시지 반복 전송과 전체 멘션은 자동 차단합니다.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -161,18 +161,18 @@ export function ServerSettingsPanel({ tenantId, isOwner }: ServerSettingsPanelPr
                 onChange={(e) => setRelayEnabled(e.target.checked)}
                 className="rounded border-border"
               />
-              채팅 릴레이 활성화
+              채팅 연동 켜기
             </label>
             <div className="space-y-1">
-              <label htmlFor="relay-channel" className="text-[11px] font-semibold text-foreground">연결 Discord 채널</label>
+              <label htmlFor="relay-channel" className="text-[11px] font-semibold text-foreground">연결할 디스코드 채널</label>
               {renderChannelField("relay-channel", relayChannelId, setRelayChannelId)}
             </div>
             <div className="space-y-1">
-              <label htmlFor="relay-mc-fmt" className="text-[11px] font-semibold text-foreground">MC 출력 형식 (최대 128자)</label>
+              <label htmlFor="relay-mc-fmt" className="text-[11px] font-semibold text-foreground">게임 안 채팅 표시 형식 (최대 128자)</label>
               <Input id="relay-mc-fmt" maxLength={128} value={mcFormat} onChange={(e) => setMcFormat(e.target.value)} />
             </div>
             <div className="space-y-1">
-              <label htmlFor="relay-dc-fmt" className="text-[11px] font-semibold text-foreground">Discord 출력 형식 (최대 128자)</label>
+              <label htmlFor="relay-dc-fmt" className="text-[11px] font-semibold text-foreground">디스코드 채팅 표시 형식 (최대 128자)</label>
               <Input id="relay-dc-fmt" maxLength={128} value={discordFormat} onChange={(e) => setDiscordFormat(e.target.value)} />
             </div>
             {relayStatus && (
@@ -182,7 +182,7 @@ export function ServerSettingsPanel({ tenantId, isOwner }: ServerSettingsPanelPr
               </div>
             )}
             <Button type="submit" size="sm" disabled={savingRelay} className="h-8 text-xs">
-              채팅 릴레이 저장
+              채팅 연동 설정 저장
             </Button>
           </form>
         </CardContent>
@@ -192,28 +192,28 @@ export function ServerSettingsPanel({ tenantId, isOwner }: ServerSettingsPanelPr
         <CardHeader>
           <CardTitle className="text-sm font-semibold flex items-center gap-2">
             <Shield className="w-4 h-4 text-primary" />
-            관리자 2FA Monitor 모드
+            운영진 접속 알림
           </CardTitle>
           <CardDescription className="text-xs">
-            지정 관리자 역할 보유자가 접속하면 알림과 감사 로그만 남깁니다. 접속 차단(Enforce)은 v0.3 이연입니다.
+            지정한 운영진 역할 보유자가 접속하면 디스코드로 알림과 기록만 남깁니다. 접속을 막지 않습니다.
           </CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={handleSavePolicy} className="space-y-3">
             <div className="space-y-1">
-              <label htmlFor="sec-policy-mode" className="text-[11px] font-semibold text-foreground">보안 정책 모드</label>
+              <label htmlFor="sec-policy-mode" className="text-[11px] font-semibold text-foreground">알림 동작 방식</label>
               <Select
                 id="sec-policy-mode"
                 value={policyMode}
                 disabled={!isOwner}
                 onChange={(e) => setPolicyMode(e.target.value as PolicyMode)}
               >
-                <option value="MONITOR">MONITOR (알림·감사 로그 전용)</option>
-                <option value="DISABLED">DISABLED (비활성화)</option>
+                <option value="MONITOR">알림 켜기 (접속 시 알림·기록)</option>
+                <option value="DISABLED">끄기 (사용 안 함)</option>
               </Select>
             </div>
             <div className="space-y-1">
-              <label htmlFor="sec-admin-role" className="text-[11px] font-semibold text-foreground">관리자 역할</label>
+              <label htmlFor="sec-admin-role" className="text-[11px] font-semibold text-foreground">운영진 역할</label>
               {roles.length > 0 ? (
                 <Select
                   id="sec-admin-role"
@@ -241,7 +241,7 @@ export function ServerSettingsPanel({ tenantId, isOwner }: ServerSettingsPanelPr
               </div>
             )}
             <Button type="submit" size="sm" disabled={savingPolicy || !isOwner} className="h-8 text-xs">
-              2FA 정책 저장
+              보안 알림 설정 저장
             </Button>
           </form>
         </CardContent>

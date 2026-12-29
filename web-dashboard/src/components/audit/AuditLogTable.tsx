@@ -16,11 +16,39 @@ interface AuditLogTableProps {
   description?: string;
 }
 
+const ACTION_LABELS: Record<string, string> = {
+  TENANT_ONBOARDING: "서버 초기 연결",
+  INSTANCE_TOKEN_ISSUE: "연결 키 발급",
+  INSTANCE_TOKEN_ISSUED: "연결 키 발급",
+  WORKFLOW_CREATE: "규칙 생성",
+  WORKFLOW_UPDATE: "규칙 수정",
+  WORKFLOW_UPDATE_DEPLOY: "규칙 수정·적용",
+  WORKFLOW_DEPLOY: "규칙 적용",
+  WORKFLOW_DEPLOYED: "규칙 적용",
+  WORKFLOW_VERSION_CREATE: "규칙 버전 저장",
+  WORKFLOW_ENABLE: "규칙 켜기",
+  WORKFLOW_DISABLE: "규칙 끄기",
+  WORKFLOW_DELETE: "규칙 삭제",
+  WORKFLOW_ROLLBACK: "규칙 되돌리기",
+  WORKFLOW_EXECUTE: "규칙 자동 실행",
+  CHAT_RELAY_UPDATE: "채팅 연동 설정",
+  PANEL_PUBLISH: "버튼 메시지 게시",
+  PANEL_PUBLISH_ROLLBACK: "버튼 게시 취소",
+};
+
+const TARGET_LABELS: Record<string, string> = {
+  TENANT: "서버",
+  INSTANCE: "연결 서버",
+  WORKFLOW: "연동 규칙",
+  CHAT_RELAY: "채팅 연동",
+  DISCORD_PANEL: "버튼 메시지",
+};
+
 export function AuditLogTable({
   tenantId,
   adminSecret,
   onAuthError,
-  title = "활동 감사 기록 (Audit Trail)",
+  title = "활동 기록",
   description = "서버 설정 변경, 규칙 적용, 관리자 작업 등 시스템에서 발생한 주요 작업 이력입니다.",
 }: AuditLogTableProps) {
   const [logs, setLogs] = useState<AuditLogItem[]>([]);
@@ -118,11 +146,11 @@ export function AuditLogTable({
                 <thead className="bg-muted/40 text-muted-foreground border-b border-border/40 font-mono text-[11px] uppercase tracking-wider">
                   <tr>
                     <th className="py-2.5 px-3">발생 일시</th>
-                    <th className="py-2.5 px-3">행위자</th>
-                    <th className="py-2.5 px-3">액션</th>
+                    <th className="py-2.5 px-3">실행한 사람</th>
+                    <th className="py-2.5 px-3">작업 종류</th>
                     <th className="py-2.5 px-3">대상</th>
                     <th className="py-2.5 px-3">상태</th>
-                    <th className="py-2.5 px-3">IP (비식별화)</th>
+                    <th className="py-2.5 px-3">접속 IP (일부 가림)</th>
                     <th className="py-2.5 px-3">상세 내용</th>
                   </tr>
                 </thead>
@@ -139,17 +167,23 @@ export function AuditLogTable({
                         })}
                       </td>
                       <td className="py-2.5 px-3 whitespace-nowrap">
-                        <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-muted text-foreground border border-border/30">
-                          {log.actorType === "DISCORD_USER" ? "Discord" : log.actorType}: {log.actorId}
+                        <span
+                          title={`${log.actorType}: ${log.actorId}`}
+                          className="text-[11px] px-1.5 py-0.5 rounded bg-muted text-foreground border border-border/30"
+                        >
+                          {log.actorType === "DISCORD_USER" ? "디스코드" : log.actorType === "SYSTEM" ? "시스템" : log.actorType}
                         </span>
                       </td>
                       <td className="py-2.5 px-3 whitespace-nowrap">
-                        <Badge variant="outline" className="font-mono text-[10px] uppercase font-medium">
-                          {log.action}
+                        <Badge variant="outline" title={log.action} className="text-[10px] font-medium">
+                          {ACTION_LABELS[log.action] || log.action}
                         </Badge>
                       </td>
-                      <td className="py-2.5 px-3 whitespace-nowrap text-muted-foreground font-mono text-[11px]">
-                        {log.targetType ? `${log.targetType}:${log.targetId || "-"}` : "-"}
+                      <td
+                        title={log.targetType ? `${log.targetType}:${log.targetId || "-"}` : undefined}
+                        className="py-2.5 px-3 whitespace-nowrap text-muted-foreground text-[11px]"
+                      >
+                        {log.targetType ? (TARGET_LABELS[log.targetType] || log.targetType) : "-"}
                       </td>
                       <td className="py-2.5 px-3 whitespace-nowrap">
                         {log.status === "SUCCESS" ? (
