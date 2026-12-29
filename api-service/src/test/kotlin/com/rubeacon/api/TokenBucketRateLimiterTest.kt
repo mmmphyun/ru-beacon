@@ -1,6 +1,7 @@
 package com.rubeacon.api
 
 import com.rubeacon.api.service.TokenBucketRateLimiter
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -19,7 +20,7 @@ class TokenBucketRateLimiterTest : BaseIntegrationTest() {
     }
 
     @Test
-    fun `초기 용량 이내 요청은 허용되고 한도 초과 시 429 차단된다`() {
+    fun `초기 용량 이내 요청은 허용되고 한도 초과 시 429 차단된다`() = runBlocking {
         val key = "ratelimit:test:${UUID.randomUUID()}"
         val capacity = 3L
         val refillRate = 1.0 // 초당 1개 충전
@@ -46,7 +47,7 @@ class TokenBucketRateLimiterTest : BaseIntegrationTest() {
     }
 
     @Test
-    fun `시간 경과 시 토큰이 점진적으로 보충된다`() {
+    fun `시간 경과 시 토큰이 점진적으로 보충된다`() = runBlocking {
         val key = "ratelimit:test:${UUID.randomUUID()}"
         val capacity = 5L
         val refillRate = 2.0 // 초당 2개 충전
@@ -79,7 +80,7 @@ class TokenBucketRateLimiterTest : BaseIntegrationTest() {
     }
 
     @Test
-    fun `Redis 장애 시 Fail-Open 정책(DEC-079)에 따라 통과(allowed true)가 반환되어야 한다`() {
+    fun `Redis 장애 시 Fail-Open 정책(DEC-079)에 따라 통과(allowed true)가 반환되어야 한다`() = runBlocking {
         val deadJedis = JedisPooled("127.0.0.1", 59999)
         val fallbackLimiter = TokenBucketRateLimiter(deadJedis)
 

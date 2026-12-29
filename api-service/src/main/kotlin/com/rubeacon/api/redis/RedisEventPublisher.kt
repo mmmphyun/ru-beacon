@@ -22,19 +22,6 @@ import java.time.ZoneOffset
 class RedisEventPublisher(private val jedis: JedisPooled) {
     private val log = LoggerFactory.getLogger(RedisEventPublisher::class.java)
 
-    companion object {
-        private val LUA_DAILY_QUOTA = """
-            local current = redis.call('INCR', KEYS[1])
-            if current == 1 then
-                redis.call('EXPIRE', KEYS[1], ARGV[2])
-            end
-            if current > tonumber(ARGV[1]) then
-                return 0
-            end
-            return 1
-        """.trimIndent()
-    }
-
     /**
      * 공유 이벤트 스트림(`stream:events:all`)에 직렬화된 이벤트를 발행함.
      * EventEnvelope.tenant_id 및 스트림 필드 tenant_id로 논리 격리함.
@@ -63,7 +50,7 @@ class RedisEventPublisher(private val jedis: JedisPooled) {
         val key = RedisNamespaces.dailyEventQuotaKey(tenantId, LocalDate.now(ZoneOffset.UTC).toString())
         try {
             val allowed = jedis.eval(
-                LUA_DAILY_QUOTA,
+                RedisNamespaces.LUA_DAILY_QUOTA,
                 listOf(key),
                 listOf(dailyLimit.toString(), RedisNamespaces.DAILY_EVENT_QUOTA_TTL_SECONDS.toString())
             ) as Long

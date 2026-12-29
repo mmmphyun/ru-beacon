@@ -1,5 +1,7 @@
 package com.rubeacon.api.service
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.slf4j.LoggerFactory
 import redis.clients.jedis.JedisPooled
 
@@ -82,14 +84,14 @@ class TokenBucketRateLimiter(private val jedis: JedisPooled) {
      * 식별자 키에 대해 토큰을 차감하고 허용 여부를 반환함.
      * Redis 일시 장애 시 가용성 보장을 위해 Fail-Open(통과) 처리함.
      */
-    fun check(
+    suspend fun check(
         key: String,
         capacity: Long = 50,
         refillRatePerSec: Double = 20.0,
         cost: Long = 1,
         nowMs: Long = System.currentTimeMillis()
-    ): RateLimitResult {
-        return try {
+    ): RateLimitResult = withContext(Dispatchers.IO) {
+        try {
             val res = jedis.eval(
                 LUA_TOKEN_BUCKET,
                 listOf(key),

@@ -24,7 +24,7 @@ class EventSimulationRoutesTest : BaseIntegrationTest() {
     @Test
     fun `선착순 정원 이내의 신규 요청은 200 OK와 함께 COMMITTED를 반환해야 한다`() = testApplication {
         application {
-            module(database, jedis)
+            module(database, jedis, enableSimulation = true)
         }
 
         val tenantId = "tenant_test_sim"
@@ -63,7 +63,7 @@ class EventSimulationRoutesTest : BaseIntegrationTest() {
     @Test
     fun `동일 플레이어의 중복 요청은 409 Conflict와 ALREADY_RESERVED를 반환해야 한다`() = testApplication {
         application {
-            module(database, jedis)
+            module(database, jedis, enableSimulation = true)
         }
 
         val tenantId = "tenant_test_sim"
@@ -106,7 +106,7 @@ class EventSimulationRoutesTest : BaseIntegrationTest() {
     @Test
     fun `정원을 초과한 요청은 429 Too Many Requests와 QUOTA_EXCEEDED를 초고속 반환해야 한다`() = testApplication {
         application {
-            module(database, jedis)
+            module(database, jedis, enableSimulation = true)
         }
 
         val tenantId = "tenant_test_sim"
@@ -174,7 +174,7 @@ class EventSimulationRoutesTest : BaseIntegrationTest() {
     @Test
     fun `일반 비즈니스 이벤트는 202 Accepted를 반환해야 한다`() = testApplication {
         application {
-            module(database, jedis)
+            module(database, jedis, enableSimulation = true)
         }
 
         val tenantId = "tenant_test_sim"
@@ -208,7 +208,7 @@ class EventSimulationRoutesTest : BaseIntegrationTest() {
     @Test
     fun `잘못된 JSON 또는 빈 요청 바디는 400 Bad Request를 반환해야 한다`() = testApplication {
         application {
-            module(database, jedis)
+            module(database, jedis, enableSimulation = true)
         }
 
         val emptyRes = client.post("/api/v1/events/simulate") {

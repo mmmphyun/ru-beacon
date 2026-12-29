@@ -1,5 +1,6 @@
 package com.rubeacon.api
 
+import com.rubeacon.api.auth.ClientIpResolver
 import com.rubeacon.api.auth.DiscordOAuthService
 import com.rubeacon.api.auth.UserSession
 import com.rubeacon.api.redis.RedisCommandConsumer
@@ -62,10 +63,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
+import org.apache.commons.pool2.impl.GenericObjectPoolConfig
 import org.flywaydb.core.Flyway
 import org.jetbrains.exposed.sql.Database
 import org.slf4j.LoggerFactory
+import redis.clients.jedis.Connection
+import redis.clients.jedis.DefaultJedisClientConfig
+import redis.clients.jedis.HostAndPort
 import redis.clients.jedis.JedisPooled
+import java.net.InetSocketAddress
 import javax.sql.DataSource
 
 /**
@@ -75,20 +81,40 @@ fun createDataSource(
     jdbcUrl: String,
     user: String,
     pass: String,
-    meterRegistry: MeterRegistry? = null
+    meterRegistry: MeterRegistry? = null,
+    maxPoolSize: Int = System.getenv("DB_POOL_MAX_SIZE")?.toIntOrNull() ?: 6
 ): DataSource {
     val config = HikariConfig().apply {
         this.jdbcUrl = jdbcUrl
         this.username = user
         this.password = pass
-        this.maximumPoolSize = 10
-        this.minimumIdle = 2
+        this.maximumPoolSize = maxPoolSize.coerceAtLeast(1)
+        this.minimumIdle = 1
+        this.connectionTimeout = 5_000L
         this.driverClassName = "org.postgresql.Driver"
+        this.addDataSourceProperty("reWriteBatchedInserts", "true")
         if (meterRegistry != null) {
             this.metricRegistry = meterRegistry
         }
     }
     return HikariDataSource(config)
+}
+
+fun createApiJedisPooled(
+    host: String,
+    port: Int,
+    password: String = System.getenv("REDIS_PASSWORD") ?: "",
+    maxTotal: Int = 24
+): JedisPooled {
+    val poolConfig = GenericObjectPoolConfig<Connection>().apply {
+        this.maxTotal = maxTotal
+    }
+    val clientConfig = DefaultJedisClientConfig.builder().apply {
+        if (password.isNotBlank()) {
+            password(password)
+        }
+    }.build()
+    return JedisPooled(HostAndPort(host, port), clientConfig, poolConfig)
 }
 
 /**
@@ -139,13 +165,16 @@ fun Application.module(
     wsFrameRateLimitRefillRate: Double = 20.0,
     dailyEventQuotaLimit: Long = 5_000L,
     meterRegistry: PrometheusMeterRegistry = createPrometheusRegistry(),
-    enableSimulation: Boolean = System.getenv("ENABLE_SIMULATION")?.toBooleanStrictOrNull()
-        ?: (!System.getenv("ENVIRONMENT").equals("production", ignoreCase = true)),
+    enableSimulation: Boolean = System.getenv("ENABLE_SIMULATION")?.toBooleanStrictOrNull() ?: false,
+    exposeMetricsOnMainPort: Boolean = !System.getenv("ENVIRONMENT").equals("production", ignoreCase = true) &&
+        System.getenv("METRICS_PORT").isNullOrBlank(),
     startRedisCommandConsumer: Boolean = true,
     startStaleReaper: Boolean = true
 ) {
     val moduleLog = LoggerFactory.getLogger("com.rubeacon.api.Application")
     val isProduction = System.getenv("ENVIRONMENT").equals("production", ignoreCase = true)
+    // 프로덕션 환경에서는 환경변수 오설정이 있어도 무인증 시뮬레이션 라우트를 강제 차단함 (L-03)
+    val effectiveSimulation = if (isProduction) false else enableSimulation
     val effectiveSessionSecret = when {
         sessionSecret.isNotBlank() -> sessionSecret
         isProduction -> throw IllegalStateException("프로덕션 환경에서는 SESSION_SECRET 환경변수가 필수입니다.")
@@ -203,15 +232,26 @@ fun Application.module(
 
     intercept(ApplicationCallPipeline.Plugins) {
         val path = call.request.path()
-        if (path == "/healthz" || path == "/metrics") {
+        if (path == "/healthz" || (exposeMetricsOnMainPort && path == "/metrics")) {
+            return@intercept
+        }
+
+        // 전역 Content-Length 바이트 상한 검사 (H-02: 피드백 멀티파트만 2.3MB 예외)
+        val contentLength = call.request.headers["Content-Length"]?.toLongOrNull()
+        val isFeedbackMultipart = path == "/api/v1/feedback" &&
+            call.request.headers["Content-Type"]?.startsWith("multipart/form-data", ignoreCase = true) == true
+        val maxContentBytes = if (isFeedbackMultipart) 2_300_000L else 131_072L
+        if (contentLength != null && contentLength > maxContentBytes) {
+            call.respondText(
+                text = "Payload Too Large",
+                status = HttpStatusCode.PayloadTooLarge
+            )
+            finish()
             return@intercept
         }
 
         val userId = call.sessions.get<UserSession>()?.discordUserId
-        val rawClientIp = call.request.headers["CF-Connecting-IP"]
-            ?: call.request.headers["X-Forwarded-For"]?.split(",")?.firstOrNull()?.trim()
-            ?: call.request.origin.remoteHost
-        val clientIp = rawClientIp.trim().take(64).ifBlank { "unknown" }
+        val clientIp = ClientIpResolver.resolve(call)
 
         // 미인증 X-Tenant-Id 헤더 스푸핑으로 인한 레이트리밋 우회 및 Redis 키 폭주 차단
         val (key, capacity, refillRate) = if (!userId.isNullOrBlank()) {
@@ -239,8 +279,10 @@ fun Application.module(
         get("/healthz") {
             call.respondText("OK")
         }
-        get("/metrics") {
-            call.respond(meterRegistry.scrape())
+        if (exposeMetricsOnMainPort) {
+            get("/metrics") {
+                call.respond(meterRegistry.scrape())
+            }
         }
         authRoutes(oauthService)
         auditLogRoutes(oauthService)
@@ -271,7 +313,7 @@ fun Application.module(
             oauthService = oauthService,
             onRateLimited = { httpRateLimitRejected.increment() }
         )
-        if (enableSimulation) {
+        if (effectiveSimulation) {
             eventSimulationRoutes(jedis, redisPublisher)
         }
     }
@@ -322,7 +364,33 @@ fun main() {
     val dataSource = createDataSource(jdbcUrl, dbUser, dbPass, meterRegistry)
     runFlyway(dataSource)
     val database = Database.connect(dataSource)
-    val jedis = JedisPooled(redisHost, redisPort)
+    val jedis = createApiJedisPooled(redisHost, redisPort)
+    val metricsPort = System.getenv("METRICS_PORT")?.toIntOrNull()
+    val metricsServer = if (metricsPort != null && metricsPort > 0) {
+        com.sun.net.httpserver.HttpServer.create(InetSocketAddress("0.0.0.0", metricsPort), 0).apply {
+            createContext("/metrics") { exchange ->
+                val payload = meterRegistry.scrape().toByteArray(Charsets.UTF_8)
+                exchange.responseHeaders.add("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+                exchange.sendResponseHeaders(200, payload.size.toLong())
+                exchange.responseBody.use { it.write(payload) }
+            }
+            createContext("/healthz") { exchange ->
+                val payload = "OK".toByteArray(Charsets.UTF_8)
+                exchange.sendResponseHeaders(200, payload.size.toLong())
+                exchange.responseBody.use { it.write(payload) }
+            }
+            start()
+            log.info("내부 전용 Metrics 서버 기동 완료 (Port: {})", metricsPort)
+        }
+    } else {
+        null
+    }
+
+    Runtime.getRuntime().addShutdownHook(Thread {
+        metricsServer?.stop(1)
+        runCatching { jedis.close() }
+        runCatching { (dataSource as? AutoCloseable)?.close() }
+    })
 
     embeddedServer(Netty, port = port, host = "0.0.0.0") {
         module(database = database, jedis = jedis, meterRegistry = meterRegistry)

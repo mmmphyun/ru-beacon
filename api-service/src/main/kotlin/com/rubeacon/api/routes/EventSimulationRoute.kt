@@ -8,6 +8,8 @@ import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
@@ -16,6 +18,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.slf4j.LoggerFactory
 import redis.clients.jedis.JedisPooled
 import java.time.LocalDate
+import java.time.ZoneOffset
 
 private val log = LoggerFactory.getLogger("com.rubeacon.api.routes.EventSimulationRoute")
 
@@ -51,7 +54,12 @@ fun Route.eventSimulationRoutes(
     route("/api/v1/events") {
         post("/simulate") {
             val rawBody = try {
-                call.receiveText()
+                val text = call.receiveText()
+                if (text.toByteArray(Charsets.UTF_8).size > 65_536) {
+                    call.respond(HttpStatusCode.PayloadTooLarge, mapOf("error" to "PAYLOAD_TOO_LARGE"))
+                    return@post
+                }
+                text
             } catch (e: Exception) {
                 call.respond(HttpStatusCode.BadRequest, mapOf("error" to "MALFORMED_REQUEST_BODY"))
                 return@post
@@ -83,11 +91,13 @@ fun Route.eventSimulationRoutes(
                 val playerUuid = payload?.get("player_uuid")?.jsonPrimitive?.contentOrNull
                     ?: java.util.UUID.randomUUID().toString()
                 val totalLimit = payload?.get("total_limit")?.jsonPrimitive?.intOrNull ?: 10
-                val rewardDate = LocalDate.now().toString()
+                val rewardDate = LocalDate.now(ZoneOffset.UTC).toString()
                 val quotaKey = "quota:$tenantId:$rewardDate:players"
 
                 val result = try {
-                    jedis.eval(ADMISSION_LUA, listOf(quotaKey), listOf(totalLimit.toString(), playerUuid, "172800")) as String
+                    withContext(Dispatchers.IO) {
+                        jedis.eval(ADMISSION_LUA, listOf(quotaKey), listOf(totalLimit.toString(), playerUuid, "172800")) as String
+                    }
                 } catch (e: Exception) {
                     log.error("Redis 2-Tier Admission Control 처리 실패: {}", e.message)
                     // Redis 장애 시 서비스 지속성을 위해 무중단 통과

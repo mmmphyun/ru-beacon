@@ -58,6 +58,38 @@ class MetricsAndHealthRoutesTest : BaseIntegrationTest() {
     }
 
     @Test
+    fun `exposeMetricsOnMainPort가 false이면 공개 포트 metrics는 404를 반환해야 한다`() = testApplication {
+        application {
+            module(
+                database = database,
+                jedis = jedis,
+                exposeMetricsOnMainPort = false,
+                startRedisCommandConsumer = false,
+                startStaleReaper = false
+            )
+        }
+        val response = client.get("/metrics")
+        assertEquals(HttpStatusCode.NotFound, response.status)
+    }
+
+    @Test
+    fun `Content-Length 128KB 초과 일반 요청은 전역 인터셉터에서 413으로 차단되어야 한다`() = testApplication {
+        application {
+            module(
+                database = database,
+                jedis = jedis,
+                startRedisCommandConsumer = false,
+                startStaleReaper = false
+            )
+        }
+        val response = client.post("/api/v1/telemetry/funnel") {
+            header("Content-Type", "application/json")
+            setBody("a".repeat(200_000))
+        }
+        assertEquals(HttpStatusCode.PayloadTooLarge, response.status)
+    }
+
+    @Test
     fun `HikariCP 풀 메트릭 및 커스텀 카운터·게이지가 metrics 엔드포인트에 노출되어야 한다`() = testApplication {
         val registry = PrometheusMeterRegistry(PrometheusConfig.DEFAULT)
         val meteredDs = createDataSource(postgres.jdbcUrl, postgres.username, postgres.password, registry)
