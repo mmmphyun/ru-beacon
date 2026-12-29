@@ -268,6 +268,7 @@ fun Application.module(
             botRestService = botRestService,
             rateLimiter = rateLimiter,
             jedis = jedis,
+            oauthService = oauthService,
             onRateLimited = { httpRateLimitRejected.increment() }
         )
         if (enableSimulation) {

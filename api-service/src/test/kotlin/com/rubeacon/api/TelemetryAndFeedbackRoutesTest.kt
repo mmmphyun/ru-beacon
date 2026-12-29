@@ -22,6 +22,7 @@ import io.ktor.server.testing.testApplication
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.jetbrains.exposed.sql.deleteAll
+import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.transactions.transaction
 import org.junit.jupiter.api.BeforeEach
@@ -289,12 +290,39 @@ class TelemetryAndFeedbackRoutesTest : BaseIntegrationTest() {
             assertNull(row[BetaFeedback.tenantId])
             assertNull(row[BetaFeedback.pageUrl])
 
-            // 10분 이내 동일 의견 중복 차단(409)
+            // 10분 이내 동일 의견 중복 차단(409) 및 일일 한도 미소진 확인
             val dupRes = client.post("/api/v1/feedback") {
                 contentType(ContentType.Application.Json)
                 setBody(Json.encodeToString(FeedbackRequest("BUG", "@everyone [긴급확인](https://evil.com) 버그 제보합니다")))
             }
             assertEquals(HttpStatusCode.Conflict, dupRes.status)
+            val utcDay = LocalDate.now(ZoneOffset.UTC)
+            assertEquals("1", jedis.get("ratelimit:feedback:daily:fb_bot_01:$utcDay"))
+
+            // 타인 소유 테넌트 ID 스푸핑 시 null로 저장
+            transaction(database) {
+                com.rubeacon.api.db.Tenants.deleteAll()
+                com.rubeacon.api.db.Tenants.insert {
+                    it[id] = "victim_tenant"
+                    it[name] = "Victim"
+                    it[discordGuildId] = "999999999999999999"
+                    it[createdAt] = java.time.OffsetDateTime.now()
+                    it[updatedAt] = java.time.OffsetDateTime.now()
+                }
+            }
+            val spoofRes = client.post("/api/v1/feedback") {
+                contentType(ContentType.Application.Json)
+                setBody(Json.encodeToString(FeedbackRequest("UX", "타 테넌트 귀속 스푸핑 차단 테스트", tenantId = "victim_tenant")))
+            }
+            assertEquals(HttpStatusCode.Accepted, spoofRes.status)
+            val spoofRow = transaction(database) {
+                BetaFeedback.selectAll().where { BetaFeedback.message eq "타 테넌트 귀속 스푸핑 차단 테스트" }.single()
+            }
+            assertNull(spoofRow[BetaFeedback.tenantId])
+            transaction(database) {
+                BetaFeedback.deleteAll()
+                com.rubeacon.api.db.Tenants.deleteAll()
+            }
         } finally {
             System.setProperty("DEV_MOCK_AUTH", "true")
             mockServer.stop(0)

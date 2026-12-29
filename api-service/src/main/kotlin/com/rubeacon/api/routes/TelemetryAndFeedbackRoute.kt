@@ -1,25 +1,28 @@
 package com.rubeacon.api.routes
 
+import com.rubeacon.api.auth.AuthConfig
+import com.rubeacon.api.auth.DiscordOAuthService
 import com.rubeacon.api.auth.resolveUserSession
 import com.rubeacon.api.auth.withPlatformSuperAdminAuth
 import com.rubeacon.api.db.BetaFeedback
 import com.rubeacon.api.db.FunnelEvents
 import com.rubeacon.api.db.Tenants
 import com.rubeacon.api.service.DiscordBotRestService
-import com.rubeacon.api.service.FeedbackDeliveryResult
 import com.rubeacon.api.service.FeedbackDeliveryStatus
 import com.rubeacon.api.service.TokenBucketRateLimiter
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.call
 import io.ktor.server.plugins.origin
+import io.ktor.server.request.contentLength
 import io.ktor.server.request.receive
-import io.ktor.server.request.receiveText
+import io.ktor.server.request.receiveChannel
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
+import io.ktor.utils.io.readAvailable
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import org.jetbrains.exposed.sql.count
@@ -30,7 +33,6 @@ import org.jetbrains.exposed.sql.transactions.transaction
 import org.jetbrains.exposed.sql.update
 import org.slf4j.LoggerFactory
 import redis.clients.jedis.JedisPooled
-import redis.clients.jedis.params.SetParams
 import java.security.MessageDigest
 import java.time.LocalDate
 import java.time.OffsetDateTime
@@ -56,6 +58,56 @@ private const val DAILY_FEEDBACK_LIMIT = 15L
 private const val FEEDBACK_DEDUPE_TTL_SEC = 600L
 private val feedbackLogger = LoggerFactory.getLogger("TelemetryAndFeedbackRoute")
 private val feedbackJson = Json { ignoreUnknownKeys = true }
+
+// KEYS[1]: dedupe key, KEYS[2]: daily counter key
+// ARGV[1]: dedupe TTL(sec), ARGV[2]: daily limit, ARGV[3]: daily TTL(sec)
+private val FEEDBACK_GUARD_LUA = """
+    if redis.call('EXISTS', KEYS[1]) == 1 then
+        return 'DUPLICATE'
+    end
+    local current = tonumber(redis.call('GET', KEYS[2]) or '0')
+    if current >= tonumber(ARGV[2]) then
+        return 'DAILY_LIMIT'
+    end
+    redis.call('SET', KEYS[1], '1', 'EX', ARGV[1])
+    local nextVal = redis.call('INCR', KEYS[2])
+    if nextVal == 1 or redis.call('TTL', KEYS[2]) < 0 then
+        redis.call('EXPIRE', KEYS[2], ARGV[3])
+    end
+    return 'OK'
+""".trimIndent()
+
+private suspend fun io.ktor.server.application.ApplicationCall.readUtf8Bounded(maxBytes: Int): String? {
+    val declared = request.contentLength()
+    if (declared != null && declared > maxBytes) return null
+    val channel = receiveChannel()
+    val out = java.io.ByteArrayOutputStream()
+    val buf = ByteArray(1024)
+    while (true) {
+        val read = channel.readAvailable(buf, 0, buf.size)
+        if (read < 0) break
+        if (out.size() + read > maxBytes) return null
+        out.write(buf, 0, read)
+    }
+    return out.toString(Charsets.UTF_8.name())
+}
+
+private suspend fun verifyAccessibleTenantId(
+    candidateTenantId: String?,
+    session: com.rubeacon.api.auth.UserSession?,
+    oauthService: DiscordOAuthService?
+): String? {
+    if (session == null || candidateTenantId == null) return null
+    val guildId = transaction {
+        Tenants.selectAll().where { Tenants.id eq candidateTenantId }.singleOrNull()?.get(Tenants.discordGuildId)
+    } ?: return null
+    if (AuthConfig.isDevMockAuth || AuthConfig.superAdminUserIds.contains(session.discordUserId)) {
+        return candidateTenantId
+    }
+    if (oauthService == null) return null
+    val guilds = oauthService.getCachedUserGuilds(session.discordUserId)
+    return if (guilds.any { it.id == guildId }) candidateTenantId else null
+}
 
 private fun sha256Hex(input: String): String =
     MessageDigest.getInstance("SHA-256")
@@ -103,6 +155,7 @@ fun Route.telemetryAndFeedbackRoutes(
     botRestService: DiscordBotRestService,
     rateLimiter: TokenBucketRateLimiter,
     jedis: JedisPooled? = null,
+    oauthService: DiscordOAuthService? = null,
     onRateLimited: () -> Unit = {}
 ) {
     route("/api/v1/telemetry") {
@@ -144,16 +197,10 @@ fun Route.telemetryAndFeedbackRoutes(
             }
 
             val session = call.resolveUserSession()
-            val candidateTenantId = req.tenantId?.takeIf { it.isNotBlank() }
+            val candidateTenantId = req.tenantId?.trim()?.takeIf { FEEDBACK_TENANT_ID_REGEX.matches(it) }
+            val verifiedTenantId = verifyAccessibleTenantId(candidateTenantId, session, oauthService)
 
             transaction {
-                // 미인증/미존재 테넌트는 null로 저장하여 FK 500 기반 열거 오라클 차단
-                val verifiedTenantId = if (session != null && candidateTenantId != null) {
-                    val exists = Tenants.selectAll().where { Tenants.id eq candidateTenantId }.count() > 0
-                    if (exists) candidateTenantId else null
-                } else {
-                    null
-                }
                 FunnelEvents.insert {
                     it[id] = "fnl_" + UUID.randomUUID().toString().replace("-", "").take(20)
                     it[sessionId] = req.sessionId.trim()
@@ -209,9 +256,8 @@ fun Route.telemetryAndFeedbackRoutes(
                 return@post
             }
 
-            // 입력 크기·형식 검증을 버킷 차감 전에 수행하여 메모리 압박 및 오입력 쿼터 소진 방지
-            val rawBody = call.receiveText()
-            if (rawBody.toByteArray(Charsets.UTF_8).size > MAX_FEEDBACK_BODY_BYTES) {
+            // 입력 크기·형식 검증을 스트림 상한 읽기로 선행하여 OOM 및 오입력 쿼터 소진 방지
+            val rawBody = call.readUtf8Bounded(MAX_FEEDBACK_BODY_BYTES) ?: run {
                 call.respond(HttpStatusCode.PayloadTooLarge, mapOf("error" to "요청 본문이 허용 크기(8KB)를 초과했습니다."))
                 return@post
             }
@@ -260,23 +306,20 @@ fun Route.telemetryAndFeedbackRoutes(
             }
 
             val contentHash = sha256Hex("${session.discordUserId}:${msg.lowercase().replace(Regex("\\s+"), " ")}")
-            var redisHealthy = true
+            val dailyKey = "ratelimit:feedback:daily:${session.discordUserId}:${LocalDate.now(ZoneOffset.UTC)}"
+            val dedupeKey = "dedupe:feedback:${session.discordUserId}:$contentHash"
+            var guardAcquired = false
             if (jedis != null) {
-                val dailyKey = "ratelimit:feedback:daily:${session.discordUserId}:${LocalDate.now(ZoneOffset.UTC)}"
-                val dedupeKey = "dedupe:feedback:${session.discordUserId}:$contentHash"
                 val guardState = try {
-                    val dailyCount = jedis.incr(dailyKey)
-                    if (dailyCount == 1L) jedis.expire(dailyKey, 86_400L)
-                    if (dailyCount > DAILY_FEEDBACK_LIMIT) {
-                        "DAILY_LIMIT"
-                    } else {
-                        val setRes = jedis.set(dedupeKey, "1", SetParams.setParams().nx().ex(FEEDBACK_DEDUPE_TTL_SEC))
-                        if (setRes == null) "DUPLICATE" else "OK"
-                    }
+                    jedis.eval(
+                        FEEDBACK_GUARD_LUA,
+                        listOf(dedupeKey, dailyKey),
+                        listOf(FEEDBACK_DEDUPE_TTL_SEC.toString(), DAILY_FEEDBACK_LIMIT.toString(), "86400")
+                    ) as? String ?: "ERROR"
                 } catch (e: Exception) {
-                    feedbackLogger.warn("피드백 Redis 가드 장애(외부 발송 보류): userId={}, error={}", session.discordUserId, e.message)
-                    redisHealthy = false
-                    "REDIS_DOWN"
+                    feedbackLogger.warn("피드백 Redis 가드 장애(503 Fail-Closed): userId={}, error={}", session.discordUserId, e.message)
+                    call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "일시적으로 피드백을 접수할 수 없습니다. 잠시 후 다시 시도해 주세요."))
+                    return@post
                 }
                 when (guardState) {
                     "DAILY_LIMIT" -> {
@@ -288,51 +331,57 @@ fun Route.telemetryAndFeedbackRoutes(
                         call.respond(HttpStatusCode.Conflict, mapOf("error" to "10분 이내에 동일한 의견을 이미 보냈습니다."))
                         return@post
                     }
+                    "OK" -> guardAcquired = true
+                    else -> {
+                        call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "일시적으로 피드백을 접수할 수 없습니다."))
+                        return@post
+                    }
                 }
             }
 
             val safePageUrl = req.pageUrl?.trim()?.takeIf { FEEDBACK_PAGE_URL_REGEX.matches(it) }
             val candidateTenantId = req.tenantId?.trim()?.takeIf { FEEDBACK_TENANT_ID_REGEX.matches(it) }
+            // 외부 길드 소속 확인을 트랜잭션 밖에서 수행하여 트랜잭션 순도 유지
+            val verifiedTenantId = verifyAccessibleTenantId(candidateTenantId, session, oauthService)
             val feedbackId = "fb_" + UUID.randomUUID().toString().replace("-", "").take(20)
             val safeUsername = session.username.trim().take(64).ifBlank { "알 수 없음" }
 
-            // Tx 1: DB 영속화(PENDING) 완료 후 커넥션 반환 (트랜잭션 순도 유지)
-            val verifiedTenantId = transaction {
-                val validTenant = if (candidateTenantId != null) {
-                    val exists = Tenants.selectAll().where { Tenants.id eq candidateTenantId }.count() > 0
-                    if (exists) candidateTenantId else null
-                } else {
-                    null
+            // Tx 1: DB 영속화(PENDING) 완료 후 커넥션 반환 (실패 시 Redis 선점 보상 롤백)
+            try {
+                transaction {
+                    BetaFeedback.insert {
+                        it[id] = feedbackId
+                        it[discordUserId] = session.discordUserId
+                        it[username] = safeUsername
+                        it[tenantId] = verifiedTenantId
+                        it[BetaFeedback.category] = category
+                        it[message] = msg
+                        it[pageUrl] = safePageUrl
+                        it[BetaFeedback.contentHash] = contentHash
+                        it[deliveryStatus] = "PENDING"
+                        it[createdAt] = OffsetDateTime.now()
+                    }
                 }
-                BetaFeedback.insert {
-                    it[id] = feedbackId
-                    it[discordUserId] = session.discordUserId
-                    it[username] = safeUsername
-                    it[tenantId] = validTenant
-                    it[BetaFeedback.category] = category
-                    it[message] = msg
-                    it[pageUrl] = safePageUrl
-                    it[BetaFeedback.contentHash] = contentHash
-                    it[deliveryStatus] = "PENDING"
-                    it[createdAt] = OffsetDateTime.now()
+            } catch (e: Exception) {
+                if (guardAcquired && jedis != null) {
+                    runCatching {
+                        jedis.del(dedupeKey)
+                        jedis.decr(dailyKey)
+                    }
                 }
-                validTenant
+                throw e
             }
 
-            // 외부 Discord HTTP 호출은 트랜잭션 밖에서 실행 (Redis 장애 시 발송 보류)
-            val delivery = if (redisHealthy) {
-                botRestService.sendFeedback(
-                    feedbackId = feedbackId,
-                    category = category,
-                    message = msg,
-                    discordUserId = session.discordUserId,
-                    username = safeUsername,
-                    tenantId = verifiedTenantId,
-                    pageUrl = safePageUrl
-                )
-            } else {
-                FeedbackDeliveryResult(FeedbackDeliveryStatus.LOGGED_ONLY)
-            }
+            // 외부 Discord HTTP 호출은 트랜잭션 밖에서 실행
+            val delivery = botRestService.sendFeedback(
+                feedbackId = feedbackId,
+                category = category,
+                message = msg,
+                discordUserId = session.discordUserId,
+                username = safeUsername,
+                tenantId = verifiedTenantId,
+                pageUrl = safePageUrl
+            )
 
             // Tx 2: 전송 상태 및 Discord 메시지 ID 기록
             runCatching {
