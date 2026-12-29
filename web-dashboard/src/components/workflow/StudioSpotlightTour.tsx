@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useLayoutEffect, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { X } from "lucide-react";
@@ -79,6 +79,8 @@ export function StudioSpotlightTour({
 }: StudioSpotlightTourProps) {
   const [stepIdx, setStepIdx] = useState(0);
   const [rect, setRect] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const primaryBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const finishTour = useCallback(
     (persist: boolean) => {
@@ -111,10 +113,28 @@ export function StudioSpotlightTour({
 
   useEffect(() => {
     if (!open) return;
+    primaryBtnRef.current?.focus();
     const onKeyDown = (e: KeyboardEvent) => {
+      if (document.querySelector("dialog[open]")) return;
       if (e.key === "Escape") {
         e.stopPropagation();
         finishTour(true);
+        return;
+      }
+      if (e.key === "Tab" && dialogRef.current) {
+        const focusables = Array.from(
+          dialogRef.current.querySelectorAll<HTMLElement>('button:not([disabled]), [tabindex]:not([tabindex="-1"])')
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     };
     document.addEventListener("keydown", onKeyDown, true);
@@ -148,22 +168,25 @@ export function StudioSpotlightTour({
     if (currentStep.target === "rules-sidebar") {
       onEnsureSidebarOpen?.();
     }
-    const raf = requestAnimationFrame(measure);
+    let rafId = requestAnimationFrame(measure);
+    const scheduleMeasure = () => {
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(measure);
+    };
     let ro: ResizeObserver | null = null;
     if (typeof ResizeObserver !== "undefined") {
-      ro = new ResizeObserver(() => requestAnimationFrame(measure));
+      ro = new ResizeObserver(scheduleMeasure);
       const el = document.querySelector(`[data-tour="${currentStep.target}"]`);
       if (el) ro.observe(el);
       ro.observe(document.documentElement);
     }
-    const onMove = () => requestAnimationFrame(measure);
-    window.addEventListener("resize", onMove, { passive: true });
-    window.addEventListener("scroll", onMove, { capture: true, passive: true });
+    window.addEventListener("resize", scheduleMeasure, { passive: true });
+    window.addEventListener("scroll", scheduleMeasure, { capture: true, passive: true });
     return () => {
-      cancelAnimationFrame(raf);
+      cancelAnimationFrame(rafId);
       ro?.disconnect();
-      window.removeEventListener("resize", onMove);
-      window.removeEventListener("scroll", onMove, { capture: true });
+      window.removeEventListener("resize", scheduleMeasure);
+      window.removeEventListener("scroll", scheduleMeasure, { capture: true });
     };
   }, [open, currentStep, measure, onEnsureSidebarOpen]);
 
@@ -201,10 +224,11 @@ export function StudioSpotlightTour({
           />
         </>
       ) : (
-        <div className="fixed inset-0 bg-black/68" onClick={() => finishTour(true)} />
+        <div className="fixed inset-0 bg-black/70" onClick={() => finishTour(true)} />
       )}
 
       <div
+        ref={dialogRef}
         style={{ left: tooltipLeft, top: tooltipTop, width: Math.min(TOOLTIP_W, vw - 24) }}
         className="fixed rounded border border-border bg-card p-4 shadow-elevation-3 space-y-3"
       >
@@ -242,6 +266,7 @@ export function StudioSpotlightTour({
               </Button>
             )}
             <Button
+              ref={primaryBtnRef}
               type="button"
               size="sm"
               onClick={() => (isLast ? finishTour(true) : setStepIdx((i) => i + 1))}

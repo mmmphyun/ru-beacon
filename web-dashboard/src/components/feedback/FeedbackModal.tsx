@@ -26,6 +26,13 @@ export function FeedbackModal({ tenantId, variant = "floating" }: FeedbackModalP
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const pressedOutsideRef = useRef(false);
+  const toastTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   const [category, setCategory] = useState<FeedbackCategory>("BUG");
   const [message, setMessage] = useState("");
@@ -112,7 +119,8 @@ export function FeedbackModal({ tenantId, variant = "floating" }: FeedbackModalP
           ? "의견을 서버에 기록했습니다. (디스코드 채널 미연동)"
           : "의견이 #베타-피드백 채널로 전달되었습니다."
       );
-      setTimeout(() => setToast(null), 4000);
+      if (toastTimerRef.current !== null) clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = window.setTimeout(() => setToast(null), 4000);
     } catch (err) {
       // 429/502 등 실패 시 작성 중인 내용을 보존함
       setErrorMsg(

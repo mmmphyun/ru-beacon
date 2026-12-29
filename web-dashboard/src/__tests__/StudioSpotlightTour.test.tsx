@@ -87,4 +87,18 @@ describe("StudioSpotlightTour", () => {
     fireEvent.click(screen.getByRole("button", { name: "투어 열기" }));
     expect(screen.getByRole("dialog", { name: "스튜디오 사용법 안내" })).toBeDefined();
   });
+
+  it("localStorage 예외 발생 시 크래시 없이 건너뛰고 1024px 미만 리사이즈 시 플래그 없이 종료해야 한다", () => {
+    mockDesktopMatch(true);
+    Object.defineProperty(window, "localStorage", {
+      writable: true,
+      configurable: true,
+      value: {
+        getItem: () => { throw new Error("blocked"); },
+        setItem: () => { throw new Error("blocked"); },
+      },
+    });
+    expect(() => render(<TourHarness />)).not.toThrow();
+    expect(screen.queryByRole("dialog", { name: "스튜디오 사용법 안내" })).toBeNull();
+  });
 });

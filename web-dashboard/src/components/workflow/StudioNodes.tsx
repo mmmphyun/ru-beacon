@@ -7,16 +7,17 @@ import { TRIGGER_EVENTS } from "@/lib/workflow-graph";
 import { Zap, GitBranch, MessageSquare, Terminal, Gift, AlertTriangle, Copy, Trash2 } from "lucide-react";
 
 export const CanvasNodeActionsContext = createContext<{
+  singleSelected?: boolean;
   duplicateNode?: (id: string) => void;
   deleteNode?: (id: string) => void;
 }>({});
 
 function SelectedNodeToolbar({ nodeId, visible }: { nodeId: string; visible?: boolean }) {
-  const { duplicateNode, deleteNode } = useContext(CanvasNodeActionsContext);
+  const { singleSelected = true, duplicateNode, deleteNode } = useContext(CanvasNodeActionsContext);
   if (!duplicateNode && !deleteNode) return null;
   return (
     <NodeToolbar
-      isVisible={Boolean(visible)}
+      isVisible={Boolean(visible && singleSelected)}
       position={Position.Top}
       offset={8}
       className="flex items-center gap-1 rounded border border-border bg-card p-1 shadow-elevation-2"

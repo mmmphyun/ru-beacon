@@ -69,9 +69,13 @@ describe("WorkflowCanvas", () => {
     paneWrap!.dispatchEvent(ctxEv);
     expect(ctxEv.defaultPrevented).toBe(true);
 
-    // MC 명령 노드 추가 후 Ctrl+C -> Ctrl+V 복제
+    // 마인크래프트 명령어 노드 추가 후 Ctrl+Shift+C 무시, Ctrl+C -> Ctrl+V 복제
     fireEvent.click(screen.getByRole("button", { name: /마인크래프트 명령어/ }));
     const countAfterAdd = latest.length;
+    fireEvent.pointerEnter(paneWrap!);
+    fireEvent.keyDown(document, { key: "c", ctrlKey: true, shiftKey: true });
+    fireEvent.keyDown(document, { key: "v", ctrlKey: true });
+    expect(latest.length).toBe(countAfterAdd);
     fireEvent.keyDown(document, { key: "c", ctrlKey: true });
     fireEvent.keyDown(document, { key: "v", ctrlKey: true });
     expect(latest.length).toBe(countAfterAdd + 1);

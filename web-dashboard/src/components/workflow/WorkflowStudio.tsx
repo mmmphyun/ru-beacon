@@ -294,6 +294,8 @@ export function WorkflowStudio({
     setStatusMsg({ ok: true, text: `스타터 팩 '${pack.name}'을 불러왔습니다.` });
   };
 
+  const handleEnsureSidebarOpen = useCallback(() => setSidebarOpen(true), []);
+
   const handleSave = async (activate: boolean) => {
     setStatusMsg(null);
     if (hasErrors) {
@@ -573,7 +575,7 @@ export function WorkflowStudio({
       <StudioSpotlightTour
         open={tourOpen}
         onOpenChange={setTourOpen}
-        onEnsureSidebarOpen={() => setSidebarOpen(true)}
+        onEnsureSidebarOpen={handleEnsureSidebarOpen}
       />
     </div>
   );

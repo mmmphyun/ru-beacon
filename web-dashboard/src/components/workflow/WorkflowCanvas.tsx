@@ -116,11 +116,21 @@ export function WorkflowCanvas({
 }: WorkflowCanvasProps) {
   const rfRef = useRef<ReactFlowInstance<StudioNode, StudioEdge> | null>(null);
   const canvasWrapRef = useRef<HTMLDivElement | null>(null);
+  const canvasActiveRef = useRef(false);
+  const pendingTimerRef = useRef<number | null>(null);
+  const pendingRafRef = useRef<number | null>(null);
   const nodesRef = useRef(nodes);
   const edgesRef = useRef(edges);
   const clipboardRef = useRef<{ nodes: StudioNode[]; edges: StudioEdge[] } | null>(null);
   nodesRef.current = nodes;
   edgesRef.current = edges;
+
+  useEffect(() => {
+    return () => {
+      if (pendingTimerRef.current !== null) clearTimeout(pendingTimerRef.current);
+      if (pendingRafRef.current !== null) cancelAnimationFrame(pendingRafRef.current);
+    };
+  }, []);
 
   const errorCount = issues.filter((i) => i.level === "error").length;
   const warningCount = issues.filter((i) => i.level === "warning").length;
@@ -208,7 +218,8 @@ export function WorkflowCanvas({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || !(e.ctrlKey || e.metaKey)) return;
+      if (e.isComposing || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
+      if (document.querySelector("dialog[open]")) return;
       if (isEditableTarget(e.target) || isEditableTarget(document.activeElement)) return;
       const key = e.key.toLowerCase();
       if (key === "c") {
@@ -221,6 +232,7 @@ export function WorkflowCanvas({
           edges: edgesRef.current.filter((ed) => ids.has(ed.source) && ids.has(ed.target)),
         };
       } else if (key === "v") {
+        if (!canvasActiveRef.current && !canvasWrapRef.current?.contains(document.activeElement)) return;
         const clip = clipboardRef.current;
         if (!clip || clip.nodes.length === 0) return;
         e.preventDefault();
@@ -231,9 +243,11 @@ export function WorkflowCanvas({
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [selectedNodeId, duplicateNodesByIds]);
 
+  const selectedCount = nodes.filter((n) => n.selected).length;
+  const singleSelected = selectedCount <= 1;
   const nodeActions = useMemo(
-    () => ({ duplicateNode: duplicateSingleNode, deleteNode: deleteSingleNode }),
-    [duplicateSingleNode, deleteSingleNode]
+    () => ({ singleSelected, duplicateNode: duplicateSingleNode, deleteNode: deleteSingleNode }),
+    [singleSelected, duplicateSingleNode, deleteSingleNode]
   );
 
   const errorNodeIds = new Set(issues.filter((i) => i.level === "error" && i.nodeId).map((i) => i.nodeId!));
@@ -290,7 +304,8 @@ export function WorkflowCanvas({
     const laid = applyDagreLayout(nodes, edges);
     nodesRef.current = laid;
     onNodesChange(laid);
-    setTimeout(() => anchorTriggerViewport(200), 0);
+    if (pendingTimerRef.current !== null) clearTimeout(pendingTimerRef.current);
+    pendingTimerRef.current = window.setTimeout(() => anchorTriggerViewport(200), 0);
   };
 
   const handleDeleteSelected = () => {
@@ -369,6 +384,8 @@ export function WorkflowCanvas({
       <div
         ref={canvasWrapRef}
         onContextMenu={(e) => e.preventDefault()}
+        onPointerEnter={() => { canvasActiveRef.current = true; }}
+        onPointerLeave={() => { canvasActiveRef.current = false; }}
         className="flex-1 min-h-0 bg-background relative"
       >
         <CanvasNodeActionsContext.Provider value={nodeActions}>
@@ -378,7 +395,8 @@ export function WorkflowCanvas({
             nodeTypes={STUDIO_NODE_TYPES}
             onInit={(inst) => {
               rfRef.current = inst;
-              requestAnimationFrame(() => anchorTriggerViewport(0));
+              if (pendingRafRef.current !== null) cancelAnimationFrame(pendingRafRef.current);
+              pendingRafRef.current = requestAnimationFrame(() => anchorTriggerViewport(0));
             }}
             onNodesChange={handleNodesChange}
             onEdgesChange={handleEdgesChange}
