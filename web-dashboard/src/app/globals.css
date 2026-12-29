@@ -252,3 +252,23 @@ kbd {
   font-variant-numeric: proportional-nums;
 }
 
+/* SVG 신호 패킷 흐름 애니메이션 (감소 모션 설정 존중) */
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes beacon-flow {
+    from {
+      stroke-dashoffset: 28;
+    }
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+
+  .beacon-trace {
+    animation: beacon-flow 1.4s linear infinite;
+  }
+
+  .beacon-trace-slow {
+    animation: beacon-flow 2.8s linear infinite;
+  }
+}
+
