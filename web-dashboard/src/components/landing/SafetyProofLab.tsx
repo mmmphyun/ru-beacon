@@ -6,6 +6,8 @@ import { Button } from "@/components/ui/button";
 import { SafetyBeaconCanvas, type SafetySceneId } from "@/components/landing/SafetyBeaconCanvas";
 import { Check, ShieldAlert, ShieldCheck, Zap, RotateCcw } from "lucide-react";
 
+const BURST_COUNT = 3;
+
 const PROOF_TABS: Array<{ id: SafetySceneId; label: string; principle: string; prompt: string }> = [
   {
     id: "command",
@@ -80,11 +82,10 @@ export function SafetyProofLab() {
   const [activeTab, setActiveTab] = useState<SafetySceneId>("command");
   const [protectedMode, setProtectedMode] = useState(true);
   const [cmd, setCmd] = useState<"op" | "stop">("op");
-  const [burstCount, setBurstCount] = useState(3);
   const [actionSeq, setActionSeq] = useState(0);
 
   const tabMeta = PROOF_TABS.find((t) => t.id === activeTab) || PROOF_TABS[0];
-  const stage = buildStageMeta(activeTab, protectedMode, cmd, burstCount);
+  const stage = buildStageMeta(activeTab, protectedMode, cmd, BURST_COUNT);
 
   const replay = () => setActionSeq((s) => s + 1);
 
@@ -100,10 +101,14 @@ export function SafetyProofLab() {
   };
 
   const handleTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, currentIdx: number) => {
-    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    let nextIdx: number | null = null;
+    if (e.key === "ArrowRight") nextIdx = (currentIdx + 1) % PROOF_TABS.length;
+    else if (e.key === "ArrowLeft") nextIdx = (currentIdx - 1 + PROOF_TABS.length) % PROOF_TABS.length;
+    else if (e.key === "Home") nextIdx = 0;
+    else if (e.key === "End") nextIdx = PROOF_TABS.length - 1;
+    if (nextIdx === null) return;
     e.preventDefault();
-    const delta = e.key === "ArrowRight" ? 1 : -1;
-    const next = PROOF_TABS[(currentIdx + delta + PROOF_TABS.length) % PROOF_TABS.length];
+    const next = PROOF_TABS[nextIdx];
     handleSelectTab(next.id);
     document.getElementById(`safety-tab-${next.id}`)?.focus();
   };
@@ -160,7 +165,9 @@ export function SafetyProofLab() {
                 aria-pressed={!protectedMode}
                 onClick={() => handleToggleMode(false)}
                 className={`px-3 py-1.5 rounded text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-                  !protectedMode ? "bg-destructive text-destructive-foreground" : "text-muted-foreground hover:text-foreground"
+                  !protectedMode
+                    ? "border border-destructive bg-background text-destructive"
+                    : "border border-transparent text-muted-foreground hover:text-foreground"
                 }`}
               >
                 기존 방식 (위험)
@@ -197,10 +204,7 @@ export function SafetyProofLab() {
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => {
-                  setBurstCount(3);
-                  replay();
-                }}
+                onClick={replay}
                 className="h-8 text-xs gap-1.5"
               >
                 <Zap className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
@@ -244,14 +248,16 @@ export function SafetyProofLab() {
 
             <div className="font-mono text-xs border-t border-border/70 pt-3 flex flex-wrap items-center justify-between gap-2">
               <span className={protectedMode ? "text-foreground" : "text-destructive"}>{stage.consoleLine}</span>
-              <span className="text-[11px] text-muted-foreground shrink-0">드래그하여 각도 조절</span>
+              <span className="text-[11px] text-muted-foreground shrink-0">동작 원리 시연 · 실측 수치 아님 · 드래그 회전</span>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-3 pt-1" role="status" aria-live="polite">
             <span
               className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-bold shrink-0 ${
-                protectedMode ? "bg-success text-success-foreground" : "bg-destructive text-destructive-foreground"
+                protectedMode
+                  ? "bg-success text-success-foreground"
+                  : "border border-destructive bg-background text-destructive"
               }`}
             >
               {protectedMode ? <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" /> : <ShieldAlert className="w-3.5 h-3.5" aria-hidden="true" />}

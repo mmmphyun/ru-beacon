@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 
 export type SafetySceneId = "command" | "duplicate" | "lag";
 
@@ -48,7 +48,6 @@ float sdBoxFrame(vec3 p, vec3 b, float e) {
 float sdOct(vec3 p, float s) { p = abs(p); return (p.x + p.y + p.z - s) * 0.57735027; }
 vec2 minM(vec2 a, vec2 b) { return (a.x < b.x) ? a : b; }
 
-// 공통 비콘 조립체: 외곽 프레임(1), 받침 슬랩(2), 부유 루비 옥타헤드론(3 또는 과부하 7)
 vec2 mapBeacon(vec3 p, float frameSize, float coreSize, float coreMat, float spinTime) {
   vec2 res = vec2(sdBoxFrame(p, vec3(frameSize), 0.058), 1.0);
   res = minM(res, vec2(sdBox(p - vec3(0.0, -frameSize, 0.0), vec3(frameSize * 0.64, 0.054, frameSize * 0.64)) - 0.015, 2.0));
@@ -64,7 +63,6 @@ vec2 mapScene(vec3 p) {
   bool isProt = u_protected > 0.5;
 
   if (u_scene < 0.5) {
-    // Scene 0: 위험 명령 차단
     vec3 bp = p - vec3(0.62, 0.0, 0.0);
     if (!isProt && phase > 0.52) {
       float imp = sin((phase - 0.52) * 34.0) * exp(-(phase - 0.52) * 7.0);
@@ -93,7 +91,6 @@ vec2 mapScene(vec3 p) {
       res = minM(res, vec2(sdBox(qp, vec3(0.22)), 5.0));
     }
   } else if (u_scene < 1.5) {
-    // Scene 1: 출석 연타 방어
     float bloat = (!isProt && phase > 0.46) ? min(0.24, (phase - 0.46) * 0.9) : 0.0;
     res = mapBeacon(p - vec3(0.68, 0.0, 0.0), 0.84, 0.60 + bloat, (!isProt && phase > 0.52) ? 7.0 : 3.0, u_time);
     if (isProt && phase > 0.38) {
@@ -123,7 +120,6 @@ vec2 mapScene(vec3 p) {
       res = minM(res, vec2(sdBox(qp, vec3(0.165)), matC));
     }
   } else {
-    // Scene 2: 서버 렉 격리 (외곽 분리 링 vs 붕괴·끊김)
     float lagTime = isProt ? u_time : (floor(u_time * 3.6) / 3.6);
     vec3 bp = p - (isProt ? vec3(0.0) : vec3(sin(lagTime * 19.0) * 0.065, sin(lagTime * 19.0) * 0.032, 0.0));
     if (!isProt) bp.xy *= rot(sin(lagTime * 13.0) * 0.14);
@@ -154,22 +150,22 @@ void main() {
   ro.yz *= rot(-u_pitch);
   ro.xz *= rot(u_yaw);
   vec3 fwd = normalize(vec3(0.0, 0.06, 0.0) - ro);
-  // 오른손 좌표계: -X(Discord 입력)가 왼쪽, +X(내 서버 비콘)가 오른쪽으로 앵커 라벨과 일치하도록 외적 순서를 고정한다.
+  // 오른손 좌표계: -X(Discord 입력)가 왼쪽, +X(내 서버 비콘)가 오른쪽으로 앵커 라벨과 일치한다.
   vec3 right = normalize(cross(fwd, vec3(0.0, 1.0, 0.0)));
   vec3 rd = normalize(fwd * 1.68 + uv.x * right + uv.y * cross(right, fwd));
 
+  // 광선-수직축 최단거리 해석식으로 루프 없이 샘플링하고 상한(1.60)을 낮춰 캔버스 상단 절단을 차단한다.
   float beamX = (u_scene < 0.5) ? 0.62 : ((u_scene < 1.5) ? 0.68 : 0.0);
   bool beamAlive = !((u_scene < 0.5 && !isProt && phase > 0.52) || (u_scene > 1.5 && !isProt && sin(u_time * 17.0) > 0.15));
   float beamHit = 0.0;
   if (beamAlive) {
-    for (int i = 0; i < 18; i++) {
-      vec3 bp = ro + rd * (3.5 + float(i) * 0.28);
-      if (bp.y > 0.25 && bp.y < 2.35) {
-        float radial = length(bp.xz - vec2(beamX, 0.0));
-        if (radial < 0.13) {
-          beamHit = max(beamHit, (1.0 - radial / 0.13) * smoothstep(2.35, 0.45, bp.y) * (0.48 + 0.36 * (0.55 + 0.45 * sin(bp.y * 8.0 - u_time * 5.0))));
-        }
-      }
+    vec2 o2 = ro.xz - vec2(beamX, 0.0);
+    vec2 d2 = rd.xz;
+    float tBeam = clamp(-dot(o2, d2) / max(dot(d2, d2), 1e-5), 0.0, 12.0);
+    vec3 bp = ro + rd * tBeam;
+    float radial = length(bp.xz - vec2(beamX, 0.0));
+    if (radial < 0.12 && bp.y > 0.30 && bp.y < 1.60) {
+      beamHit = (1.0 - radial / 0.12) * smoothstep(1.60, 0.45, bp.y) * (0.50 + 0.35 * (0.55 + 0.45 * sin(bp.y * 8.0 - u_time * 5.0)));
     }
   }
 
@@ -217,30 +213,51 @@ void main() {
 
 const UNIFORM_NAMES = ["u_res", "u_time", "u_phase", "u_yaw", "u_pitch", "u_scene", "u_protected", "u_light"] as const;
 type UniformMap = Record<(typeof UNIFORM_NAMES)[number], WebGLUniformLocation | null>;
+type InitResult =
+  | { status: "ok"; gl: WebGL2RenderingContext; prog: WebGLProgram; uniforms: UniformMap }
+  | { status: "no-webgl" }
+  | { status: "compile-failed" };
 
-function initWebGL2(canvas: HTMLCanvasElement): { gl: WebGL2RenderingContext; uniforms: UniformMap } | null {
+function initWebGL2(canvas: HTMLCanvasElement): InitResult {
   try {
     const gl = canvas.getContext("webgl2", { alpha: true, antialias: false, premultipliedAlpha: false });
-    if (!gl) return null;
+    if (!gl) return { status: "no-webgl" };
     const vs = gl.createShader(gl.VERTEX_SHADER);
     const fs = gl.createShader(gl.FRAGMENT_SHADER);
-    if (!vs || !fs) return null;
+    if (!vs || !fs) {
+      if (vs) gl.deleteShader(vs);
+      if (fs) gl.deleteShader(fs);
+      return { status: "compile-failed" };
+    }
     gl.shaderSource(vs, VERT_SRC);
     gl.compileShader(vs);
     gl.shaderSource(fs, FRAG_SRC);
     gl.compileShader(fs);
-    if (!gl.getShaderParameter(vs, gl.COMPILE_STATUS) || !gl.getShaderParameter(fs, gl.COMPILE_STATUS)) return null;
+    if (!gl.getShaderParameter(vs, gl.COMPILE_STATUS) || !gl.getShaderParameter(fs, gl.COMPILE_STATUS)) {
+      gl.deleteShader(vs);
+      gl.deleteShader(fs);
+      return { status: "compile-failed" };
+    }
     const prog = gl.createProgram();
-    if (!prog) return null;
+    if (!prog) {
+      gl.deleteShader(vs);
+      gl.deleteShader(fs);
+      return { status: "compile-failed" };
+    }
     gl.attachShader(prog, vs);
     gl.attachShader(prog, fs);
     gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return null;
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      gl.deleteProgram(prog);
+      return { status: "compile-failed" };
+    }
     gl.useProgram(prog);
     const uniforms = Object.fromEntries(UNIFORM_NAMES.map((n) => [n, gl.getUniformLocation(prog, n)])) as UniformMap;
-    return { gl, uniforms };
+    return { status: "ok", gl, prog, uniforms };
   } catch {
-    return null;
+    return { status: "no-webgl" };
   }
 }
 
@@ -248,7 +265,8 @@ function drawFallback2D(ctx: CanvasRenderingContext2D, w: number, h: number, sce
   ctx.clearRect(0, 0, w, h);
   const cx = scene === "lag" ? w * 0.5 : w * 0.68;
   const cy = h * 0.54;
-  const coreCol = prot ? (isDark ? "#f54266" : "#be0e49") : "#f42e24";
+  const dangerCol = isDark ? "#f36c62" : "#be271d";
+  const coreCol = prot ? (isDark ? "#f54266" : "#be0e49") : dangerCol;
   const shieldCol = isDark ? "#22c55e" : "#15803d";
   ctx.strokeStyle = isDark ? "#d2bea0" : "#6e5a46";
   ctx.lineWidth = 4;
@@ -261,26 +279,27 @@ function drawFallback2D(ctx: CanvasRenderingContext2D, w: number, h: number, sce
   if (scene === "command") {
     if (prot) { ctx.fillStyle = shieldCol; ctx.fillRect(w * 0.42, cy - 42, 8, 84); }
     const qx = prot ? (phase < 0.48 ? w * (0.1 + phase * 0.6) : w * (0.39 - (phase - 0.48) * 0.5)) : w * (0.1 + Math.min(phase, 0.58) * 0.95);
-    ctx.fillStyle = "#f42e24"; ctx.fillRect(qx - 9, cy - 9, 18, 18);
+    ctx.fillStyle = dangerCol; ctx.fillRect(qx - 9, cy - 9, 18, 18);
   } else if (scene === "duplicate") {
     if (prot && phase > 0.38) { ctx.fillStyle = shieldCol; ctx.fillRect(w * 0.42, cy - 42, 8, 84); }
     [-20, 0, 20].forEach((dy, idx) => {
       const lp = Math.max(0, phase - idx * 0.14);
       const qx = prot && idx > 0 && lp > 0.34 ? w * 0.34 : w * (0.12 + Math.min(lp, 0.55) * 0.9);
-      ctx.fillStyle = prot && idx === 0 && lp > 0.34 ? shieldCol : "#f42e24";
+      ctx.fillStyle = prot && idx === 0 && lp > 0.34 ? shieldCol : dangerCol;
       ctx.fillRect(qx - 7, cy + dy - 7, 14, 14);
     });
   } else {
     const r = prot ? 74 : 44;
     for (let i = 0; i < 8; i++) {
       const a = phase * Math.PI * 2 + (i * Math.PI) / 4;
-      ctx.fillStyle = prot ? coreCol : "#f42e24";
+      ctx.fillStyle = prot ? coreCol : dangerCol;
       ctx.fillRect(cx + Math.cos(a) * r - 4, cy + Math.sin(a) * r * 0.45 - 4, 8, 8);
     }
   }
 }
 
 export function SafetyBeaconCanvas({ scene, protectedMode, actionSeq, commandLabel }: SafetyBeaconCanvasProps) {
+  const [fallback2d, setFallback2d] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const sceneRef = useRef(scene);
   const protRef = useRef(protectedMode);
@@ -299,8 +318,23 @@ export function SafetyBeaconCanvas({ scene, protectedMode, actionSeq, commandLab
     const canvas = canvasRef.current;
     if (!canvas) return;
     let isDark = document.documentElement.classList.contains("dark");
-    const webgl = initWebGL2(canvas);
-    const ctx2d = webgl ? null : canvas.getContext("2d");
+    let inView = true;
+    let contextLost = false;
+    let glHandle: Extract<InitResult, { status: "ok" }> | null = null;
+    let ctx2d: CanvasRenderingContext2D | null = null;
+
+    if (!fallback2d) {
+      const init = initWebGL2(canvas);
+      if (init.status === "compile-failed") {
+        setFallback2d(true);
+        return;
+      }
+      if (init.status === "ok") glHandle = init;
+    }
+    if (!glHandle) {
+      ctx2d = canvas.getContext("2d");
+    }
+
     let elapsed = 0;
     let rafId: number | null = null;
     let lastTs = performance.now();
@@ -308,8 +342,8 @@ export function SafetyBeaconCanvas({ scene, protectedMode, actionSeq, commandLab
     const reduced = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
     const renderFrame = (timeVal: number, phaseVal: number) => {
-      if (webgl) {
-        const { gl, uniforms: u } = webgl;
+      if (glHandle && !contextLost) {
+        const { gl, uniforms: u } = glHandle;
         gl.viewport(0, 0, canvas.width, canvas.height);
         gl.clearColor(0, 0, 0, 0);
         gl.clear(gl.COLOR_BUFFER_BIT);
@@ -327,19 +361,9 @@ export function SafetyBeaconCanvas({ scene, protectedMode, actionSeq, commandLab
       }
     };
 
-    drawSingleRef.current = reduced ? () => renderFrame(1.4, 0.68) : () => renderFrame(elapsed, phaseRef.current);
-    const observer = new MutationObserver(() => {
-      isDark = document.documentElement.classList.contains("dark");
-      drawSingleRef.current?.();
-    });
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
-
-    if (reduced) {
-      drawSingleRef.current();
-      return () => { observer.disconnect(); drawSingleRef.current = null; };
-    }
-    // 저사양 GPU와 UI 버튼 전환 응답성을 보호하기 위해 레이마칭 주기를 20 FPS(50ms)로 제한한다.
     const tick = (now: number) => {
+      rafId = null;
+      if (!inView || contextLost) return;
       const dt = Math.min(0.05, Math.max(0, (now - lastTs) / 1000));
       lastTs = now;
       elapsed += dt;
@@ -351,13 +375,80 @@ export function SafetyBeaconCanvas({ scene, protectedMode, actionSeq, commandLab
       }
       rafId = requestAnimationFrame(tick);
     };
-    rafId = requestAnimationFrame(tick);
+
+    const startLoop = () => {
+      if (reduced || !inView || contextLost || rafId !== null) return;
+      lastTs = performance.now();
+      rafId = requestAnimationFrame(tick);
+    };
+    const stopLoop = () => {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+    };
+
+    drawSingleRef.current = reduced ? () => renderFrame(1.4, 0.68) : () => renderFrame(elapsed, phaseRef.current);
+
+    const handleContextLost = (e: Event) => {
+      e.preventDefault();
+      contextLost = true;
+      stopLoop();
+    };
+    const handleContextRestored = () => {
+      contextLost = false;
+      const restored = initWebGL2(canvas);
+      if (restored.status === "ok") {
+        glHandle = restored;
+        drawSingleRef.current?.();
+        startLoop();
+      } else {
+        glHandle = null;
+        setFallback2d(true);
+      }
+    };
+    canvas.addEventListener("webglcontextlost", handleContextLost);
+    canvas.addEventListener("webglcontextrestored", handleContextRestored);
+
+    const observer = new MutationObserver(() => {
+      isDark = document.documentElement.classList.contains("dark");
+      drawSingleRef.current?.();
+    });
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+
+    // 화면 밖으로 스크롤되면 rAF 루프를 중지해 상단 Hero 캔버스와 GPU 경합을 차단한다.
+    const io =
+      typeof IntersectionObserver !== "undefined"
+        ? new IntersectionObserver(
+            (entries) => {
+              inView = entries[0]?.isIntersecting ?? true;
+              if (inView) {
+                drawSingleRef.current?.();
+                startLoop();
+              } else {
+                stopLoop();
+              }
+            },
+            { threshold: 0.05 },
+          )
+        : null;
+    io?.observe(canvas);
+
+    drawSingleRef.current();
+    startLoop();
+
     return () => {
-      if (rafId !== null) cancelAnimationFrame(rafId);
+      stopLoop();
+      canvas.removeEventListener("webglcontextlost", handleContextLost);
+      canvas.removeEventListener("webglcontextrestored", handleContextRestored);
       observer.disconnect();
+      io?.disconnect();
+      if (glHandle && !glHandle.gl.isContextLost()) {
+        glHandle.gl.deleteProgram(glHandle.prog);
+      }
       drawSingleRef.current = null;
     };
-  }, []);
+  }, [fallback2d]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     dragRef.current = { ...dragRef.current, active: true, lastX: e.clientX, lastY: e.clientY };
@@ -396,6 +487,7 @@ export function SafetyBeaconCanvas({ scene, protectedMode, actionSeq, commandLab
 
   return (
     <canvas
+      key={fallback2d ? "2d" : "gl"}
       ref={canvasRef}
       width={320}
       height={192}

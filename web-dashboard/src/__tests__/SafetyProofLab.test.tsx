@@ -18,14 +18,21 @@ describe("SafetyProofLab 2-state visual proof", () => {
     const tablist = screen.getByRole("tablist", { name: "안전성 시연 항목" });
     expect(tablist.className).toContain("overflow-y-hidden");
 
+    expect(screen.getByText(/동작 원리 시연 · 실측 수치 아님/)).toBeDefined();
+
     // 기본: 위험 명령 차단 + 보호 모드
     expect(screen.getByText("원천 차단 · 서버 정상 가동")).toBeDefined();
     expect(screen.getByText("Discord 입력: /op")).toBeDefined();
     expect(screen.getByText("플러그인 방벽 · 잠김")).toBeDefined();
     expect(screen.getByText(/\[RuBeacon\] 차단됨 — 위험 명령\(\/op\)/)).toBeDefined();
 
-    fireEvent.click(screen.getByRole("button", { name: "기존 방식 (위험)" }));
-    expect(screen.getByText("콘솔 장악 · 서버 종료 위험")).toBeDefined();
+    const riskBtn = screen.getByRole("button", { name: "기존 방식 (위험)" });
+    fireEvent.click(riskBtn);
+    expect(riskBtn.className).toContain("border-destructive");
+    expect(riskBtn.className).not.toContain("bg-destructive");
+    const riskStamp = screen.getByText("콘솔 장악 · 서버 종료 위험");
+    expect(riskStamp.className).toContain("border-destructive");
+    expect(riskStamp.className).not.toContain("bg-destructive");
     expect(screen.getByText("방벽 없음 · 열림")).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "/stop 명령 보내기" }));
     expect(screen.getByText(/\/stop 명령이 서버 콘솔로/)).toBeDefined();
@@ -47,12 +54,19 @@ describe("SafetyProofLab 2-state visual proof", () => {
     expect(screen.getByText("1인 1회 잠금 링")).toBeDefined();
     expect(screen.getByText(/\[RuBeacon\] 1회만 지급/)).toBeDefined();
 
-    // 클릭 -> 서버 렉 격리
-    fireEvent.click(screen.getByRole("tab", { name: "서버 렉 격리" }));
+    // Home/End 키보드 탭 이동 -> 서버 렉 격리 / 위험 명령 차단
+    fireEvent.keyDown(dupTab, { key: "End" });
+    const lagTab = screen.getByRole("tab", { name: "서버 렉 격리" });
+    expect(lagTab.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(lagTab);
     expect(screen.getByText("게임 화면 쾌적 유지")).toBeDefined();
     expect(screen.getByText("외곽 통신 링 분리")).toBeDefined();
     expect(screen.getByText("내 서버 · 20.0 TPS")).toBeDefined();
     expect(screen.getByText(/\[RuBeacon\] 20\.0 TPS 유지/)).toBeDefined();
+
+    fireEvent.keyDown(lagTab, { key: "Home" });
+    expect(screen.getByRole("tab", { name: "위험 명령 차단" }).getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(lagTab);
 
     fireEvent.click(screen.getByRole("button", { name: "기존 방식 (위험)" }));
     expect(screen.getByText("서버 렉 · 블록 씹힘 발생")).toBeDefined();
