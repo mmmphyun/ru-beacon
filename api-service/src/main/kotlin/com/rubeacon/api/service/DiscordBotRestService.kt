@@ -7,6 +7,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -19,6 +20,7 @@ import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
+import java.time.OffsetDateTime
 
 @Serializable
 data class DiscordChannelDto(
@@ -42,6 +44,11 @@ enum class FeedbackDeliveryStatus {
     FAILED
 }
 
+data class FeedbackDeliveryResult(
+    val status: FeedbackDeliveryStatus,
+    val discordMessageId: String? = null
+)
+
 enum class ChannelCheckResult {
     VALID,
     NOT_IN_GUILD,
@@ -58,6 +65,9 @@ class DiscordBotRestService(
     private val feedbackWebhookUrl: String = System.getenv("FEEDBACK_WEBHOOK_URL")
         ?: System.getProperty("FEEDBACK_WEBHOOK_URL")
         ?: "",
+    private val feedbackChannelId: String = System.getenv("FEEDBACK_CHANNEL_ID")
+        ?: System.getProperty("FEEDBACK_CHANNEL_ID")
+        ?: "",
     private val httpClient: HttpClient = HttpClient.newBuilder()
         .connectTimeout(Duration.ofSeconds(5))
         .build(),
@@ -68,6 +78,19 @@ class DiscordBotRestService(
     companion object {
         private const val CACHE_TTL_SECONDS = 300L
         private val TEXT_CHANNEL_TYPES = setOf(0, 5) // GUILD_TEXT, GUILD_ANNOUNCEMENT
+        private val SNOWFLAKE_REGEX = Regex("^\\d{17,20}$")
+        private val MASKED_LINK_REGEX = Regex("\\[([^\\]]+)]\\(([^)]+)\\)")
+        private val URL_SCHEME_REGEX = Regex("(?i)(https?://|discord\\.gg/)")
+
+        /**
+         * Discord Embed 내 멘션·마스크 링크·외부 URL 주입을 무력화함.
+         */
+        fun sanitizeDiscordEmbedText(text: String): String = text
+            .replace("@everyone", "@\u200Beveryone")
+            .replace("@here", "@\u200Bhere")
+            .replace("<@", "<\u200B@")
+            .replace(MASKED_LINK_REGEX) { "${it.groupValues[1]} (${it.groupValues[2]})" }
+            .replace(URL_SCHEME_REGEX) { "${it.groupValues[1].take(4)}\u200B${it.groupValues[1].drop(4)}" }
     }
 
     private suspend fun fetchGuildChannelsOrNull(guildId: String): List<DiscordChannelDto>? = withContext(Dispatchers.IO) {
@@ -189,19 +212,25 @@ class DiscordBotRestService(
     }
 
     /**
-     * 베타 피드백 모달 내용을 Discord #베타-피드백 웹후크로 전송함.
+     * 베타 피드백 Embed를 #베타-피드백 채널(Bot REST 우선, Webhook 폴백)로 전송함.
      */
-    suspend fun sendFeedbackWebhook(
+    suspend fun sendFeedback(
+        feedbackId: String,
         category: String,
         message: String,
         discordUserId: String,
         username: String,
         tenantId: String?,
         pageUrl: String?
-    ): FeedbackDeliveryStatus = withContext(Dispatchers.IO) {
-        if (feedbackWebhookUrl.isBlank()) {
-            log.info("[Feedback] 웹후크 미설정(LOGGED_ONLY): category={}, userId={}, tenantId={}", category, discordUserId, tenantId)
-            return@withContext FeedbackDeliveryStatus.LOGGED_ONLY
+    ): FeedbackDeliveryResult = withContext(Dispatchers.IO) {
+        val useBotChannel = SNOWFLAKE_REGEX.matches(feedbackChannelId.trim()) && botToken.isNotBlank()
+        val targetUrl = when {
+            useBotChannel -> "$discordApiBaseUrl/channels/${feedbackChannelId.trim()}/messages"
+            feedbackWebhookUrl.isNotBlank() -> feedbackWebhookUrl.trim()
+            else -> {
+                log.info("[Feedback] 전송 채널 미설정(LOGGED_ONLY): id={}, category={}, userId={}", feedbackId, category, discordUserId)
+                return@withContext FeedbackDeliveryResult(FeedbackDeliveryStatus.LOGGED_ONLY)
+            }
         }
 
         val color = when (category) {
@@ -210,7 +239,9 @@ class DiscordBotRestService(
             "UX" -> 0xFEE75C
             else -> 0x57F287
         }
+        val safeUsername = sanitizeDiscordEmbedText(username.trim().take(64).ifBlank { "알 수 없음" })
         val safeTenantId = tenantId?.trim()?.take(64)?.ifBlank { null } ?: "미지정"
+        val safeMessage = sanitizeDiscordEmbedText(message.take(2000))
         val payload = buildJsonObject {
             put("allowed_mentions", buildJsonObject {
                 put("parse", buildJsonArray {})
@@ -218,36 +249,62 @@ class DiscordBotRestService(
             put("embeds", buildJsonArray {
                 add(buildJsonObject {
                     put("title", "[$category] 공개 베타 피드백")
-                    put("description", message.take(2000))
+                    put("description", safeMessage)
                     put("color", color)
+                    put("timestamp", OffsetDateTime.now().toString())
+                    put("footer", buildJsonObject { put("text", "ID: $feedbackId") })
                     put("fields", buildJsonArray {
-                        add(buildJsonObject { put("name", "작성자"); put("value", "$username ($discordUserId)"); put("inline", true) })
+                        add(buildJsonObject { put("name", "작성자"); put("value", "$safeUsername ($discordUserId)"); put("inline", true) })
                         add(buildJsonObject { put("name", "테넌트"); put("value", safeTenantId); put("inline", true) })
                         if (!pageUrl.isNullOrBlank()) {
-                            add(buildJsonObject { put("name", "페이지"); put("value", pageUrl.take(256)); put("inline", false) })
+                            add(buildJsonObject { put("name", "페이지"); put("value", pageUrl.take(129)); put("inline", false) })
                         }
                     })
                 })
             })
         }
-        val request = HttpRequest.newBuilder()
-            .uri(URI.create(feedbackWebhookUrl))
-            .header("Content-Type", "application/json")
-            .POST(HttpRequest.BodyPublishers.ofString(payload.toString()))
-            .timeout(Duration.ofSeconds(8))
-            .build()
 
         try {
-            val response = httpClient.send(request, HttpResponse.BodyHandlers.ofString())
+            val builder = HttpRequest.newBuilder()
+                .uri(URI.create(targetUrl))
+                .header("Content-Type", "application/json")
+                .timeout(Duration.ofSeconds(8))
+                .POST(HttpRequest.BodyPublishers.ofString(payload.toString()))
+            if (useBotChannel) {
+                builder.header("Authorization", "Bot $botToken")
+            }
+            val response = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString())
             if (response.statusCode() in 200..299) {
-                FeedbackDeliveryStatus.DELIVERED
+                val msgId = runCatching {
+                    val body = response.body()
+                    if (body.isNullOrBlank()) null
+                    else json.parseToJsonElement(body).jsonObject["id"]?.jsonPrimitive?.contentOrNull
+                }.getOrNull()
+                FeedbackDeliveryResult(FeedbackDeliveryStatus.DELIVERED, msgId)
             } else {
-                log.warn("피드백 웹후크 전송 실패: status={}", response.statusCode())
-                FeedbackDeliveryStatus.FAILED
+                log.warn("피드백 Discord 전송 실패: id={}, via={}, status={}, body={}", feedbackId, if (useBotChannel) "BOT" else "WEBHOOK", response.statusCode(), response.body()?.take(200))
+                FeedbackDeliveryResult(FeedbackDeliveryStatus.FAILED)
             }
         } catch (e: Exception) {
-            log.warn("피드백 웹후크 전송 예외: {}", e.message)
-            FeedbackDeliveryStatus.FAILED
+            log.warn("피드백 Discord 전송 예외: id={}, via={}, error={}", feedbackId, if (useBotChannel) "BOT" else "WEBHOOK", e.message)
+            FeedbackDeliveryResult(FeedbackDeliveryStatus.FAILED)
         }
     }
+
+    suspend fun sendFeedbackWebhook(
+        category: String,
+        message: String,
+        discordUserId: String,
+        username: String,
+        tenantId: String?,
+        pageUrl: String?
+    ): FeedbackDeliveryStatus = sendFeedback(
+        feedbackId = "legacy",
+        category = category,
+        message = message,
+        discordUserId = discordUserId,
+        username = username,
+        tenantId = tenantId,
+        pageUrl = pageUrl
+    ).status
 }

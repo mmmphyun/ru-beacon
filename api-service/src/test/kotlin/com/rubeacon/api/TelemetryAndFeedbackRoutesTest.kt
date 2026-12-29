@@ -1,6 +1,7 @@
 package com.rubeacon.api
 
 import com.rubeacon.api.auth.DevMockLoginRequest
+import com.rubeacon.api.db.BetaFeedback
 import com.rubeacon.api.db.FunnelEvents
 import com.rubeacon.api.routes.FUNNEL_STAGES
 import com.rubeacon.api.routes.FeedbackRequest
@@ -26,8 +27,11 @@ import org.jetbrains.exposed.sql.transactions.transaction
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import java.net.InetSocketAddress
+import java.time.LocalDate
+import java.time.ZoneOffset
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -40,12 +44,23 @@ class TelemetryAndFeedbackRoutesTest : BaseIntegrationTest() {
     fun setup() {
         transaction(database) {
             FunnelEvents.deleteAll()
+            BetaFeedback.deleteAll()
         }
         System.setProperty("PLATFORM_SUPER_ADMIN_IDS", superAdminId)
         System.setProperty("PLATFORM_ADMIN_SECRET", adminSecret)
-        jedis.del("ratelimit:feedback:fb_user_01")
-        jedis.del("ratelimit:funnel:ip:localhost")
-        jedis.del("ratelimit:ip:localhost")
+        val utcDay = LocalDate.now(ZoneOffset.UTC)
+        jedis.del(
+            "ratelimit:feedback:fb_user_01",
+            "ratelimit:feedback:fb_bot_01",
+            "ratelimit:feedback:fb_sec_01",
+            "ratelimit:feedback:ip:localhost",
+            "ratelimit:feedback:daily:fb_user_01:$utcDay",
+            "ratelimit:feedback:daily:fb_bot_01:$utcDay",
+            "ratelimit:feedback:daily:fb_sec_01:$utcDay",
+            "ratelimit:funnel:ip:localhost",
+            "ratelimit:ip:localhost"
+        )
+        jedis.keys("dedupe:feedback:*").forEach { jedis.del(it) }
     }
 
     @Test
@@ -202,6 +217,117 @@ class TelemetryAndFeedbackRoutesTest : BaseIntegrationTest() {
         } finally {
             System.setProperty("DEV_MOCK_AUTH", "true")
             mockServer.stop(0)
+        }
+    }
+
+    @Test
+    fun `Bot 채널 전송, DB 영속화, 피싱 URL·멘션·중복·8KB 초과·잘못된 URI 방어를 강제해야 한다`() = testApplication {
+        val capturedBody = AtomicReference("")
+        val capturedAuth = AtomicReference("")
+        val mockServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val port = mockServer.address.port
+        mockServer.createContext("/channels/1587472557681016874/messages") { ex ->
+            capturedAuth.set(ex.requestHeaders.getFirst("Authorization") ?: "")
+            capturedBody.set(ex.requestBody.bufferedReader(Charsets.UTF_8).readText())
+            val resp = """{"id":"1999999999999999999"}""".toByteArray(Charsets.UTF_8)
+            ex.sendResponseHeaders(200, resp.size.toLong())
+            ex.responseBody.use { it.write(resp) }
+        }
+        mockServer.start()
+
+        try {
+            val botRest = DiscordBotRestService(
+                jedis = jedis,
+                botToken = "test-bot-token",
+                discordApiBaseUrl = "http://127.0.0.1:$port",
+                feedbackChannelId = "1587472557681016874"
+            )
+            application {
+                module(database = database, jedis = jedis, botRestService = botRest)
+            }
+            val client = createClient { install(HttpCookies) }
+            client.post("/api/v1/auth/dev-mock-login") {
+                contentType(ContentType.Application.Json)
+                setBody(Json.encodeToString(DevMockLoginRequest(discordUserId = "fb_bot_01", username = "Owner@everyone")))
+            }
+            System.setProperty("DEV_MOCK_AUTH", "false")
+
+            // 8KB 초과 차단(413)
+            val bigBody = """{"category":"BUG","message":"${"a".repeat(8500)}"}"""
+            val tooLargeRes = client.post("/api/v1/feedback") {
+                contentType(ContentType.Application.Json)
+                setBody(bigBody)
+            }
+            assertEquals(HttpStatusCode.PayloadTooLarge, tooLargeRes.status)
+
+            // 정상 전송 + 멘션·피싱 링크·미존재 tenantId 무력화 + DB 영속화
+            val res = client.post("/api/v1/feedback") {
+                contentType(ContentType.Application.Json)
+                setBody(
+                    Json.encodeToString(
+                        FeedbackRequest(
+                            category = "BUG",
+                            message = "@everyone [긴급확인](https://evil.com) 버그 제보합니다",
+                            tenantId = "nonexistent_tenant",
+                            pageUrl = "[피싱](https://evil.com)"
+                        )
+                    )
+                )
+            }
+            assertEquals(HttpStatusCode.Accepted, res.status)
+            assertTrue(res.bodyAsText().contains("DELIVERED"))
+            assertEquals("Bot test-bot-token", capturedAuth.get())
+            assertFalse(capturedBody.get().contains("@everyone"))
+            assertFalse(capturedBody.get().contains("[긴급확인](https://evil.com)"))
+            assertFalse(capturedBody.get().contains("evil.com/"))
+            assertFalse(capturedBody.get().contains("[피싱]"))
+            assertTrue(capturedBody.get().contains("\"footer\""))
+
+            val row = transaction(database) { BetaFeedback.selectAll().single() }
+            assertEquals("DELIVERED", row[BetaFeedback.deliveryStatus])
+            assertEquals("1999999999999999999", row[BetaFeedback.discordMessageId])
+            assertNull(row[BetaFeedback.tenantId])
+            assertNull(row[BetaFeedback.pageUrl])
+
+            // 10분 이내 동일 의견 중복 차단(409)
+            val dupRes = client.post("/api/v1/feedback") {
+                contentType(ContentType.Application.Json)
+                setBody(Json.encodeToString(FeedbackRequest("BUG", "@everyone [긴급확인](https://evil.com) 버그 제보합니다")))
+            }
+            assertEquals(HttpStatusCode.Conflict, dupRes.status)
+        } finally {
+            System.setProperty("DEV_MOCK_AUTH", "true")
+            mockServer.stop(0)
+        }
+    }
+
+    @Test
+    fun `잘못된 Webhook URI 설정 시 500 대신 502 FAILED로 안전 처리해야 한다`() = testApplication {
+        val badBotRest = DiscordBotRestService(
+            jedis = jedis,
+            botToken = "",
+            feedbackChannelId = "",
+            feedbackWebhookUrl = "http://[::1]:invalid-uri"
+        )
+        application {
+            module(database = database, jedis = jedis, botRestService = badBotRest)
+        }
+        val client = createClient { install(HttpCookies) }
+        client.post("/api/v1/auth/dev-mock-login") {
+            contentType(ContentType.Application.Json)
+            setBody(Json.encodeToString(DevMockLoginRequest(discordUserId = "fb_sec_01", username = "SecTester")))
+        }
+        System.setProperty("DEV_MOCK_AUTH", "false")
+        try {
+            val res = client.post("/api/v1/feedback") {
+                contentType(ContentType.Application.Json)
+                setBody(Json.encodeToString(FeedbackRequest("FEATURE", "잘못된 웹후크 URI 예외 처리 확인")))
+            }
+            assertEquals(HttpStatusCode.BadGateway, res.status)
+            val row = transaction(database) { BetaFeedback.selectAll().single() }
+            assertEquals("FAILED", row[BetaFeedback.deliveryStatus])
+        } finally {
+            System.setProperty("DEV_MOCK_AUTH", "true")
         }
     }
 }

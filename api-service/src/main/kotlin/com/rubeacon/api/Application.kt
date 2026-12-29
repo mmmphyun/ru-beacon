@@ -267,6 +267,7 @@ fun Application.module(
         telemetryAndFeedbackRoutes(
             botRestService = botRestService,
             rateLimiter = rateLimiter,
+            jedis = jedis,
             onRateLimited = { httpRateLimitRejected.increment() }
         )
         if (enableSimulation) {

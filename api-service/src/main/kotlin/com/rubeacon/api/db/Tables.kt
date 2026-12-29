@@ -199,3 +199,24 @@ object DiscordPanels : Table("discord_panels") {
     override val primaryKey = PrimaryKey(id)
 }
 
+/**
+ * 공개 베타 피드백 영속화 및 향후 AI 트리아지 대비 단일 플랫 테이블 (V4).
+ */
+object BetaFeedback : Table("beta_feedback") {
+    val id = varchar("id", 64)
+    val discordUserId = varchar("discord_user_id", 32)
+    val username = varchar("username", 64)
+    val tenantId = reference("tenant_id", Tenants.id, onDelete = ReferenceOption.SET_NULL).nullable()
+    val category = varchar("category", 16)
+    val message = text("message")
+    val pageUrl = varchar("page_url", 256).nullable()
+    val contentHash = varchar("content_hash", 64)
+    val deliveryStatus = varchar("delivery_status", 16).default("PENDING")
+    val discordMessageId = varchar("discord_message_id", 32).nullable()
+    val triageStatus = varchar("triage_status", 16).default("NEW")
+    val triageMetadata = jsonb<String>("triage_metadata", { it }, { it }).nullable()
+    val createdAt = timestampWithTimeZone("created_at").clientDefault { OffsetDateTime.now() }
+
+    override val primaryKey = PrimaryKey(id)
+}
+
