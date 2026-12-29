@@ -163,6 +163,9 @@ class RuBeaconWebSocketClient(
                     session.send(Frame.Text(text))
                 } catch (e: Exception) {
                     logger.warning("[RuBeacon] 프레임 전송 실패: ${e.message}")
+                    runCatching {
+                        session.close(CloseReason(CloseReason.Codes.INTERNAL_ERROR, "send_failed"))
+                    }
                     break
                 }
             }

@@ -124,4 +124,23 @@ class LocalCommandGuardTest {
             assertFalse(guard.evaluate(cmd).allowed, "차단되어야 함: $cmd")
         }
     }
+
+    @Test
+    fun `기본 설정에서 타겟 셀렉터(@a,@e,@p,@r,@s,@n)와 run 체이닝 extra-blocklist를 차단한다`() {
+        val guard = LocalCommandGuard(extraBlocklist = listOf("say"))
+        listOf(
+            "give @a diamond 1",
+            "give @e[type=player] diamond 1",
+            "give @p diamond 1",
+            "give @r diamond 1",
+            "give @s diamond 1",
+            "give @n diamond 1",
+            "custom run say secret"
+        ).forEach { cmd ->
+            assertFalse(guard.evaluate(cmd).allowed, "차단되어야 함: $cmd")
+        }
+
+        val permissive = LocalCommandGuard(blockTargetSelectors = false)
+        assertTrue(permissive.evaluate("tellraw @a hello").allowed)
+    }
 }

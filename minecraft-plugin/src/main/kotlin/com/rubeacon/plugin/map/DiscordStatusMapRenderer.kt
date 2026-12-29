@@ -42,6 +42,49 @@ class DiscordStatusMapRenderer : MapRenderer(false) {
         version.incrementAndGet()
     }
 
+    /**
+     * AWT BufferedImage 렌더링을 Dispatchers.Default로 오프로딩한 뒤 캐시를 원자적으로 스왑함 (M-04).
+     */
+    suspend fun preRenderAndSwap(
+        payload: DiscordDeliveredPayload,
+        wallDimensions: Set<Pair<Int, Int>> = emptySet()
+    ) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+        val nextCard = renderCardImage(payload)
+        val nextWalls = wallDimensions.take(MAX_WALL_CACHE_SIZES).associate { (w, h) ->
+            "${w}x$h" to renderWallImageWithPayload(w, h, payload)
+        }
+        synchronized(this@DiscordStatusMapRenderer) {
+            latestPayload.set(payload)
+            if (feedHistory.size >= MAX_FEED_HISTORY) {
+                feedHistory.removeFirst()
+            }
+            feedHistory.addLast(payload)
+            cachedImage.set(nextCard)
+            cachedWallImages.clear()
+            cachedWallImages.putAll(nextWalls)
+            version.incrementAndGet()
+        }
+    }
+
+    private fun renderWallImageWithPayload(widthTiles: Int, heightTiles: Int, payload: DiscordDeliveredPayload): BufferedImage {
+        val prev = latestPayload.get()
+        return if (prev === payload) {
+            renderWallImage(widthTiles, heightTiles)
+        } else {
+            // 임시 스왑 대신 기존 latestPayload 기준으로 렌더링 후 반환 (preRenderAndSwap 내부에서 최종 스왑)
+            val saved = latestPayload.getAndSet(payload)
+            try {
+                renderWallImage(widthTiles, heightTiles)
+            } finally {
+                latestPayload.set(saved)
+            }
+        }
+    }
+
+    fun evictMap(mapId: Int) {
+        renderedVersions.remove(mapId)
+    }
+
     @Synchronized
     fun getHistorySnapshot(): List<DiscordDeliveredPayload> = feedHistory.toList().reversed()
 
@@ -53,8 +96,11 @@ class DiscordStatusMapRenderer : MapRenderer(false) {
         val currentVersion = version.get()
         if (renderedVersions[map.id] == currentVersion) return
 
-        val image = cachedImage.get() ?: renderCardImage(latestPayload.get()).also { cachedImage.compareAndSet(null, it) }
+        val image = cachedImage.get() ?: return
         canvas.drawImage(0, 0, image)
+        if (renderedVersions.size >= 256) {
+            renderedVersions.clear()
+        }
         renderedVersions[map.id] = currentVersion
     }
 

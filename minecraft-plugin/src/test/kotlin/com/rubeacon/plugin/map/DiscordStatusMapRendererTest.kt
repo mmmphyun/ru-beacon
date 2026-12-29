@@ -114,4 +114,24 @@ class DiscordStatusMapRendererTest {
         val afterEvict = renderer.getOrRenderWallImage(1, 1)
         assertNotSame(first, afterEvict)
     }
+
+    @Test
+    fun `preRenderAndSwap은 백그라운드에서 카드와 월 이미지를 사전 렌더링해 캐시에 적재한다`() = kotlinx.coroutines.runBlocking {
+        val renderer = DiscordStatusMapRenderer()
+        val payload = DiscordDeliveredPayload(
+            eventId = "evt_pre_1",
+            eventType = "minecraft.player.level_up",
+            playerName = "PreRender",
+            messageId = "999888777666555444",
+            channelName = "#알림",
+            occurredAt = "2026-11-10T12:00:00Z",
+            confirmedAt = "2026-11-10T12:00:00.050Z",
+            rttMs = 50L,
+            summary = "비동기 스왑"
+        )
+        renderer.preRenderAndSwap(payload, setOf(2 to 1))
+        assertEquals("PreRender", renderer.getLatestPayload()?.playerName)
+        assertEquals(2L, renderer.currentVersion())
+        renderer.evictMap(1)
+    }
 }

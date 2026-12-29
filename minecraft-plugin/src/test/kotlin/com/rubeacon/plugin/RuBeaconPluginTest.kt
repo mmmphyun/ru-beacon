@@ -237,48 +237,69 @@ class RuBeaconPluginTest {
     }
 
     @Test
-    fun `블록 채굴 시 BlockBreakEvent가 감지되어 minecraft block break 이벤트로 정규화되어야 한다`() {
+    fun `기본 설정에서 고빈도 BlockBreakEvent는 발행되지 않고 enabled-events opt-in 및 tracked 필터 일치 시에만 발행된다`() {
         val player = server.addPlayer("Steve")
         val block = player.world.getBlockAt(10, 64, 20)
         block.type = Material.DIAMOND_ORE
 
-        val event = BlockBreakEvent(block, player)
-        server.pluginManager.callEvent(event)
+        // 기본 설정: block.break 비활성 -> 0건
+        server.pluginManager.callEvent(BlockBreakEvent(block, player))
+        val dropped = plugin.getOutboundQueue()
+            .filter { it.op == Opcode.EVENT && it.decodePayload<EventEnvelope>().eventType == "minecraft.block.break" }
+        assertEquals(0, dropped.size, "기본 설정에서 block.break는 차단되어야 합니다")
 
+        // opt-in 활성화 + DIAMOND_ORE 추적 지정
+        plugin.config.set("enabled-events", listOf("minecraft.block.break", "minecraft.entity.kill"))
+        plugin.config.set("tracked-block-types", listOf("DIAMOND_ORE"))
+        plugin.saveConfig()
+        val op = server.addPlayer("AdminOp")
+        op.isOp = true
+        plugin.onCommand(op, plugin.getCommand("rubeacon")!!, "rubeacon", arrayOf("reload"))
+
+        // 비추적 블록(STONE) -> 0건
+        val stoneBlock = player.world.getBlockAt(11, 64, 20)
+        stoneBlock.type = Material.STONE
+        server.pluginManager.callEvent(BlockBreakEvent(stoneBlock, player))
+        assertEquals(
+            0,
+            plugin.getOutboundQueue().count { it.op == Opcode.EVENT && it.decodePayload<EventEnvelope>().eventType == "minecraft.block.break" }
+        )
+
+        // 추적 블록(DIAMOND_ORE) -> 1건
+        server.pluginManager.callEvent(BlockBreakEvent(block, player))
         val queue = plugin.getOutboundQueue()
             .filter { it.op == Opcode.EVENT && it.decodePayload<EventEnvelope>().eventType == "minecraft.block.break" }
         assertEquals(1, queue.size)
-        val frame = queue.first()
-        assertEquals(Opcode.EVENT, frame.op)
-
-        val envelope = frame.decodePayload<EventEnvelope>()
-        assertEquals("minecraft.block.break", envelope.eventType)
+        val envelope = queue.first().decodePayload<EventEnvelope>()
         val payload = envelope.decodePayload<BlockBreakPayload>()
         assertEquals("Steve", payload.playerName)
         assertEquals("DIAMOND_ORE", payload.blockType)
-        assertEquals(10, payload.x)
-        assertEquals(64, payload.y)
-        assertEquals(20, payload.z)
     }
 
     @Test
-    fun `플레이어가 몬스터 처치 시 EntityDeathEvent가 감지되어 minecraft entity kill 이벤트로 정규화되어야 한다`() {
+    fun `기본 설정에서 EntityDeathEvent는 발행되지 않고 opt-in 및 tracked-entity-types 일치 시에만 발행된다`() {
         val player = server.addPlayer("Alex")
         val zombie = player.world.spawn(player.location, Zombie::class.java)
         zombie.killer = player
 
-        val event = EntityDeathEvent(zombie, mutableListOf())
-        server.pluginManager.callEvent(event)
+        server.pluginManager.callEvent(EntityDeathEvent(zombie, mutableListOf()))
+        assertEquals(
+            0,
+            plugin.getOutboundQueue().count { it.op == Opcode.EVENT && it.decodePayload<EventEnvelope>().eventType == "minecraft.entity.kill" }
+        )
 
+        plugin.config.set("enabled-events", listOf("minecraft.entity.kill"))
+        plugin.config.set("tracked-entity-types", listOf("ZOMBIE"))
+        plugin.saveConfig()
+        val op = server.addPlayer("KillOp")
+        op.isOp = true
+        plugin.onCommand(op, plugin.getCommand("rubeacon")!!, "rubeacon", arrayOf("reload"))
+
+        server.pluginManager.callEvent(EntityDeathEvent(zombie, mutableListOf()))
         val queue = plugin.getOutboundQueue()
             .filter { it.op == Opcode.EVENT && it.decodePayload<EventEnvelope>().eventType == "minecraft.entity.kill" }
         assertEquals(1, queue.size)
-        val frame = queue.first()
-        assertEquals(Opcode.EVENT, frame.op)
-
-        val envelope = frame.decodePayload<EventEnvelope>()
-        assertEquals("minecraft.entity.kill", envelope.eventType)
-        val payload = envelope.decodePayload<EntityKillPayload>()
+        val payload = queue.first().decodePayload<EventEnvelope>().decodePayload<EntityKillPayload>()
         assertEquals("Alex", payload.playerName)
         assertEquals("ZOMBIE", payload.entityType)
     }

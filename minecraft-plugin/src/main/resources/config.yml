@@ -12,4 +12,15 @@ reconnect-max-delay-ms: 60000
 # 1개 이상 지정하면 Strict Allowlist 모드로 전환됨(하드 차단 우회 불가).
 command-allowlist: []
 command-extra-blocklist: []
+# 타겟 셀렉터(@a/@e/@p/@r/@s/@n) 기본 차단 (H-06)
+block-target-selectors: true
+# 대형 서버 자가 DDoS 방지: 고빈도 block.break / entity.kill 기본 비활성 (C-06)
+enabled-events:
+  - "minecraft.player.joined"
+  - "minecraft.player.left"
+  - "minecraft.player.level_up"
+  - "minecraft.player.advancement_done"
+  - "minecraft.player.death"
+tracked-block-types: []
+tracked-entity-types: []
 enabled: false

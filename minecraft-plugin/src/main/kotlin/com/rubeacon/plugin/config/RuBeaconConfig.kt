@@ -19,6 +19,10 @@ data class RuBeaconConfig(
     val reconnectMaxDelayMs: Long = 60_000L,
     val commandAllowlist: List<String> = emptyList(),
     val commandExtraBlocklist: List<String> = emptyList(),
+    val blockTargetSelectors: Boolean = true,
+    val enabledEvents: Set<String> = DEFAULT_ENABLED_EVENTS,
+    val trackedBlockTypes: Set<String> = emptySet(),
+    val trackedEntityTypes: Set<String> = emptySet(),
     val enabled: Boolean = true
 ) {
     /**
@@ -57,5 +61,12 @@ data class RuBeaconConfig(
 
     companion object {
         private val LOOPBACK_HOSTS = setOf("localhost", "127.0.0.1", "::1", "[::1]")
+        val DEFAULT_ENABLED_EVENTS: Set<String> = setOf(
+            "minecraft.player.joined",
+            "minecraft.player.left",
+            "minecraft.player.level_up",
+            "minecraft.player.advancement_done",
+            "minecraft.player.death"
+        )
     }
 }

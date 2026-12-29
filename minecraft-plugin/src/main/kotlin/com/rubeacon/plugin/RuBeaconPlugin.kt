@@ -92,6 +92,7 @@ open class RuBeaconPlugin : JavaPlugin() {
 
     companion object {
         private const val MAX_OUTBOUND_HISTORY = 50
+        private const val MAX_SINGLE_MAP_BINDINGS = 32
         private const val MAX_VERIFY_COOLDOWN_ENTRIES = 10_000
         private const val VERIFY_COOLDOWN_MS = 5_000L
         private const val WALL_SEND_MAP_RADIUS_SQUARED = 64.0 * 64.0
@@ -152,7 +153,8 @@ open class RuBeaconPlugin : JavaPlugin() {
         ruConfig = newConfig
         commandGuard = LocalCommandGuard(
             allowlist = newConfig.commandAllowlist,
-            extraBlocklist = newConfig.commandExtraBlocklist
+            extraBlocklist = newConfig.commandExtraBlocklist,
+            blockTargetSelectors = newConfig.blockTargetSelectors
         )
     }
 
@@ -164,11 +166,16 @@ open class RuBeaconPlugin : JavaPlugin() {
             commandHandler = { payload, _ -> executeCommandOnMainTick(payload) },
             discordDeliveredHandler = { payload ->
                 logger.info("[RuBeacon] DISCORD_DELIVERED 수신: player=${payload.playerName}, event=${payload.eventType}, rtt=${payload.rttMs}ms, msgId=${payload.messageId}")
-                discordMapRenderer.update(payload)
-                if (isEnabled && activeMapBindings.isNotEmpty()) {
-                    server.scheduler.runTask(this, Runnable {
-                        broadcastMapUpdatesToNearbyPlayers()
-                    })
+                val wallDims = synchronized(wallEntries) {
+                    wallEntries.map { it.widthTiles to it.heightTiles }.toSet()
+                }
+                pluginScope.launch(kotlinx.coroutines.Dispatchers.Default) {
+                    discordMapRenderer.preRenderAndSwap(payload, wallDims)
+                    if (isEnabled && activeMapBindings.isNotEmpty()) {
+                        server.scheduler.runTask(this@RuBeaconPlugin, Runnable {
+                            broadcastMapUpdatesToNearbyPlayers()
+                        })
+                    }
                 }
             },
             chatRelayHandler = { payload -> handleInboundChatRelay(payload) }
@@ -325,6 +332,15 @@ open class RuBeaconPlugin : JavaPlugin() {
                     val mapView = server.createMap(player.world)
                     mapView.renderers.forEach { mapView.removeRenderer(it) }
                     mapView.addRenderer(discordMapRenderer)
+                    // 단일 지도 바인딩 상한(32) 초과 시 최선입 제거 및 렌더러 버전 캐시 회수 (M-04)
+                    val singleEntries = activeMapBindings.entries.filter { !it.value.isWall }
+                    if (singleEntries.size >= MAX_SINGLE_MAP_BINDINGS) {
+                        val oldestId = singleEntries.minByOrNull { it.key }?.key
+                        if (oldestId != null) {
+                            activeMapBindings.remove(oldestId)
+                            discordMapRenderer.evictMap(oldestId)
+                        }
+                    }
                     activeMapBindings[mapView.id] = ActiveMapBinding(
                         mapView = mapView,
                         worldName = player.world.name,
@@ -506,13 +522,20 @@ open class RuBeaconPlugin : JavaPlugin() {
             }
         }
         val replacedFull = newTiles.map { "${player.world.name}:${it.x}:${it.y}:${it.z}" }.toSet()
+        val evictedMapIds = mutableListOf<Int>()
         synchronized(wallEntries) {
             wallEntries.replaceAll { entry ->
+                val removed = entry.tiles.filter { "${entry.world}:${it.x}:${it.y}:${it.z}" in replacedFull }
+                evictedMapIds.addAll(removed.map { it.mapId })
                 entry.copy(tiles = entry.tiles.filterNot { "${entry.world}:${it.x}:${it.y}:${it.z}" in replacedFull })
             }
             wallEntries.removeAll { it.tiles.isEmpty() }
             wallEntries.add(WallEntryState(player.world.name, face, widthTiles, heightTiles, newTiles))
             wallStateVersion++
+        }
+        evictedMapIds.forEach { oldId ->
+            activeMapBindings.remove(oldId)
+            discordMapRenderer.evictMap(oldId)
         }
         scheduleWallStateSave()
         player.sendMessage("§b[RuBeacon] §a${widthTiles}x$heightTiles 디스코드 라이브 월이 설치되었습니다.")
@@ -526,13 +549,11 @@ open class RuBeaconPlugin : JavaPlugin() {
         for (binding in activeMapBindings.values) {
             for (player in players) {
                 if (player.world.name != binding.worldName) continue
-                if (binding.isWall) {
-                    val loc = player.location
-                    val dx = loc.x - binding.x
-                    val dy = loc.y - binding.y
-                    val dz = loc.z - binding.z
-                    if (dx * dx + dy * dy + dz * dz > WALL_SEND_MAP_RADIUS_SQUARED) continue
-                }
+                val loc = player.location
+                val dx = loc.x - binding.x
+                val dy = loc.y - binding.y
+                val dz = loc.z - binding.z
+                if (dx * dx + dy * dy + dz * dz > WALL_SEND_MAP_RADIUS_SQUARED) continue
                 sender(player, binding.mapView)
             }
         }
@@ -670,6 +691,11 @@ open class RuBeaconPlugin : JavaPlugin() {
             reconnectMaxDelayMs = reconnectMax,
             commandAllowlist = cfg.getStringList("command-allowlist"),
             commandExtraBlocklist = cfg.getStringList("command-extra-blocklist"),
+            blockTargetSelectors = cfg.getBoolean("block-target-selectors", true),
+            enabledEvents = cfg.getStringList("enabled-events").takeIf { cfg.isSet("enabled-events") }?.toSet()
+                ?: RuBeaconConfig.DEFAULT_ENABLED_EVENTS,
+            trackedBlockTypes = cfg.getStringList("tracked-block-types").map { it.uppercase() }.toSet(),
+            trackedEntityTypes = cfg.getStringList("tracked-entity-types").map { it.uppercase() }.toSet(),
             enabled = cfg.getBoolean("enabled", true)
         )
     }

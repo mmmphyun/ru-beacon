@@ -16,7 +16,8 @@ data class CommandGuardDecision(
  */
 class LocalCommandGuard(
     allowlist: List<String> = emptyList(),
-    extraBlocklist: List<String> = emptyList()
+    extraBlocklist: List<String> = emptyList(),
+    private val blockTargetSelectors: Boolean = true
 ) {
     private val strictAllowlistMode: Boolean = allowlist.isNotEmpty()
     private val normalizedAllowlist: List<String> = allowlist.mapNotNull(::normalizeRule).distinct()
@@ -58,7 +59,12 @@ class LocalCommandGuard(
             return CommandGuardDecision(false, normalizedCommand, "Hard-blocked command: $firstPair")
         }
 
-        // 2. 체이닝 우회 차단 (예: "execute as ... run op", "foo run minecraft:stop")
+        // 2. 타겟 셀렉터(@a/@e/@p/@r/@s/@n) 기본 차단 (H-06)
+        if (blockTargetSelectors && tokens.any { SELECTOR_REGEX.matches(it) }) {
+            return CommandGuardDecision(false, normalizedCommand, "Blocked target selector in command")
+        }
+
+        // 3. 체이닝 우회 차단 (예: "execute as ... run op", "foo run minecraft:stop")
         for (i in 0 until lowerTokens.size - 1) {
             if (stripNamespace(lowerTokens[i]) == "run") {
                 val chainedBase = stripNamespace(lowerTokens[i + 1])
@@ -66,6 +72,12 @@ class LocalCommandGuard(
                 val chainedPair = chainedSecond?.let { "$chainedBase $it" }
                 if (chainedBase in HARD_BLOCKED_COMMANDS || (chainedPair != null && chainedPair in HARD_BLOCKED_PAIRS)) {
                     return CommandGuardDecision(false, normalizedCommand, "Hard-blocked chained command: $chainedBase")
+                }
+                if (matchesRule(chainedBase, chainedPair, normalizedExtraBlocklist)) {
+                    return CommandGuardDecision(false, normalizedCommand, "Blocked chained command by extra-blocklist: $chainedBase")
+                }
+                if (strictAllowlistMode && !matchesRule(chainedBase, chainedPair, normalizedAllowlist)) {
+                    return CommandGuardDecision(false, normalizedCommand, "Chained command not permitted by allowlist: $chainedBase")
                 }
             }
         }
@@ -92,6 +104,7 @@ class LocalCommandGuard(
         const val MAX_COMMAND_LENGTH = 512
 
         private val WHITESPACE_REGEX = Regex("[\\s\\p{Z}]+")
+        private val SELECTOR_REGEX = Regex("^@[aeprsnAEPRSN](?:\\[.*])?$")
 
         val HARD_BLOCKED_COMMANDS = setOf(
             "op",

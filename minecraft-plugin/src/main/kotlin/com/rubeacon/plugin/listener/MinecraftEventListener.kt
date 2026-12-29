@@ -142,6 +142,7 @@ class MinecraftEventListener(
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     fun onPlayerLevelChange(event: PlayerLevelChangeEvent) {
+        if ("minecraft.player.level_up" !in configProvider().enabledEvents) return
         val player = event.player
         val payloadDto = PlayerLevelChangePayload(
             playerUuid = player.uniqueId.toString(),
@@ -160,6 +161,7 @@ class MinecraftEventListener(
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     fun onPlayerAdvancementDone(event: PlayerAdvancementDoneEvent) {
+        if ("minecraft.player.advancement_done" !in configProvider().enabledEvents) return
         // 내부 레시피 언락 등 디스플레이가 없는 백그라운드 advancement는 이벤트 발행 대상에서 제외
         if (event.advancement.display == null) return
         val player = event.player
@@ -179,8 +181,11 @@ class MinecraftEventListener(
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     fun onBlockBreak(event: BlockBreakEvent) {
-        val player = event.player
+        val cfg = configProvider()
+        if ("minecraft.block.break" !in cfg.enabledEvents) return
         val block = event.block
+        if (cfg.trackedBlockTypes.isNotEmpty() && block.type.name !in cfg.trackedBlockTypes) return
+        val player = event.player
         val payloadDto = BlockBreakPayload(
             playerUuid = player.uniqueId.toString(),
             playerName = player.name,
@@ -201,8 +206,11 @@ class MinecraftEventListener(
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     fun onEntityDeath(event: EntityDeathEvent) {
+        val cfg = configProvider()
+        if ("minecraft.entity.kill" !in cfg.enabledEvents) return
         val killer = event.entity.killer ?: return
         val entity = event.entity
+        if (cfg.trackedEntityTypes.isNotEmpty() && entity.type.name !in cfg.trackedEntityTypes) return
         val payloadDto = EntityKillPayload(
             playerUuid = killer.uniqueId.toString(),
             playerName = killer.name,
@@ -221,6 +229,7 @@ class MinecraftEventListener(
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     fun onPlayerJoin(event: PlayerJoinEvent) {
+        if ("minecraft.player.joined" !in configProvider().enabledEvents) return
         val player = event.player
         val payloadDto = PlayerJoinPayload(
             playerUuid = player.uniqueId.toString(),
@@ -241,6 +250,7 @@ class MinecraftEventListener(
     fun onPlayerQuit(event: PlayerQuitEvent) {
         val player = event.player
         onPlayerQuitCallback?.invoke(player.uniqueId)
+        if ("minecraft.player.left" !in configProvider().enabledEvents) return
         val payloadDto = PlayerQuitPayload(
             playerUuid = player.uniqueId.toString(),
             playerName = player.name,
@@ -257,6 +267,7 @@ class MinecraftEventListener(
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     fun onPlayerDeath(event: PlayerDeathEvent) {
+        if ("minecraft.player.death" !in configProvider().enabledEvents) return
         val player = event.entity
         val rawCause = event.deathMessage()
             ?.let { PlainTextComponentSerializer.plainText().serialize(it) }
