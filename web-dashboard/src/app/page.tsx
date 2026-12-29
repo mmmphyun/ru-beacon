@@ -59,13 +59,13 @@ export default function LandingPage() {
       />
 
       <main className="flex-1">
-        {/* 섹션 1: stepsound형 풀폭 커맨딩 Hero + 무테두리 애니메이션 시그널 회로 */}
+        {/* 섹션 1: stepsound형 풀폭 커맨딩 Hero + WebGL2 연동 경로 구조도 */}
         <section className="max-w-6xl mx-auto px-4 sm:px-6 pt-8 sm:pt-12 pb-16 sm:pb-24 space-y-8 sm:space-y-10">
           {/* 단일 HUD 바 1줄 */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
             <div className="flex items-center gap-2 sm:gap-3 text-[11px] font-mono text-muted-foreground min-w-0">
               <span className="inline-flex items-center gap-1.5 text-foreground font-medium whitespace-nowrap">
-                <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-primary animate-pulse shrink-0" />
+                <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-primary motion-safe:animate-pulse shrink-0" />
                 {LANDING_COPY_KO.hud.leftProtocol}
               </span>
               <span aria-hidden="true" className="hidden sm:inline-block h-px w-8 bg-border" />
@@ -89,7 +89,7 @@ export default function LandingPage() {
             {HEADLINE_TAIL}
           </h1>
 
-          {/* 하단 6:6: 반론 차단 세로 체크리스트 + CTA | 무테두리 SVG 시그널 회로 */}
+          {/* 하단 6:6: 반론 차단 세로 체크리스트 + CTA | WebGL2 연동 경로 구조도 */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center pt-1">
             <div className="lg:col-span-6 space-y-6">
               <p className="text-base sm:text-lg text-muted-foreground leading-relaxed max-w-xl">

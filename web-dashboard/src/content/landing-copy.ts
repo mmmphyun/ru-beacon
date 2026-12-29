@@ -12,7 +12,6 @@ export const LANDING_COPY_KO = {
     cta: "Discord로 3분 무료 연결",
   },
   hero: {
-    badge: "Paper 1.20.1 - 26.x 지원 · 공개 베타 무료",
     headline: "디스코드 봇 5개와 ID 복붙 없이, 마인크래프트와 디스코드를 한 번에 연결하세요",
     subhead:
       "레벨업 축하 알림, 역할 자동 부여, 출석 보상 버튼, 화이트리스트 신청서, 양방향 채팅까지 웹 화면에서 조립해 바로 적용합니다.",
@@ -67,7 +66,6 @@ export const LANDING_COPY_KO = {
     leftProtocol: "Paper 1.20.1-26.x",
     bridgeLabel: "실시간 양방향 연결",
     rightTarget: "Discord 봇",
-    statusKey: "BETA",
     statusValue: "무료",
   },
   beforeComparison: [
@@ -136,7 +134,7 @@ export const LANDING_COPY_KO = {
   },
   footer: {
     license: "AGPL-3.0 오픈소스",
-    disclaimer: "Minecraft는 Mojang AB, Discord는 Discord Inc.의 상표이며 본 프로젝트는 공식 제휴 서비스가 아닙니다.",
+    disclaimer: "Minecraft는 Mojang AB, Discord는 Discord Inc.의 상표이며 본 프로젝트는 Mojang 또는 Microsoft의 공식 승인·제휴 제품이 아닙니다.",
     consoleLinkLabel: "대시보드 열기",
   },
 } as const;

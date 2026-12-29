@@ -74,7 +74,9 @@ describe("LandingPage v0.2.0 (stepsound 4-section layout)", () => {
     expect(screen.getByText("Discord 계정 로그인")).toBeDefined();
     const footer = screen.getByRole("contentinfo");
     expect(footer.textContent).toContain("AGPL-3.0");
+    expect(footer.textContent).toContain("Mojang 또는 Microsoft의 공식 승인·제휴 제품이 아닙니다");
     expect(footer.querySelector('a[href="/app"]')?.textContent).toBe("대시보드 열기");
+    expect(container.querySelector(".motion-safe\\:animate-pulse")).not.toBeNull();
     expect(funnel.trackFunnelStage).toHaveBeenCalledWith("LANDING_VIEW");
   });
 
