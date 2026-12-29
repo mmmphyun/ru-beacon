@@ -286,7 +286,7 @@ export function NodeInspector({
       )}
 
       {!selectedNode ? (
-        <p className="text-xs text-muted-foreground">캔버스에서 노드를 선택해 세부 옵션을 편집하세요.</p>
+        <p className="text-xs text-muted-foreground">캔버스에서 블록을 선택해 세부 옵션을 편집하세요.</p>
       ) : (
         <div className="space-y-3">
           <div className="flex items-center justify-between gap-2">
@@ -622,12 +622,12 @@ export function NodeInspector({
                           onChange={(e) => updateField(idx, { customId: e.target.value })}
                         />
                         <Select
-                          selectSize="sm"
+                          selectSize="md"
                           containerClassName="shrink-0 w-32"
                           aria-label={`질문 항목 ${idx + 1} 입력 방식`}
                           value={f.style}
                           onChange={(e) => updateField(idx, { style: e.target.value as "SHORT" | "PARAGRAPH" })}
-                          className="h-9 text-[11px]"
+                          className="text-[11px]"
                         >
                           <option value="SHORT">짧은 한 줄 입력</option>
                           <option value="PARAGRAPH">긴 여러 줄 입력</option>

@@ -12,13 +12,14 @@ const SIZE_CLASSES = {
 } as const;
 
 export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
-  ({ className = "", containerClassName = "", selectSize = "md", ...props }, ref) => {
+  ({ className = "", containerClassName = "", selectSize = "md", style, ...props }, ref) => {
     const widthClass = selectSize === "md" ? "w-full" : "";
     return (
       <div className={`relative inline-flex items-center ${widthClass} ${containerClassName}`}>
         <select
           ref={ref}
-          className={`appearance-none rounded border border-input bg-background py-0 leading-normal text-foreground transition-colors hover:border-muted-foreground/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 ${SIZE_CLASSES[selectSize]} ${className}`}
+          style={{ appearance: "none", WebkitAppearance: "none", MozAppearance: "none", ...style }}
+          className={`rb-select appearance-none rounded border border-input bg-background py-0 leading-normal text-foreground transition-colors hover:border-muted-foreground/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 ${SIZE_CLASSES[selectSize]} ${className}`}
           {...props}
         />
         <ChevronDown

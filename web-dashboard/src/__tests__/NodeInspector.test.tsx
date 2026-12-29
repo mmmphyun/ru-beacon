@@ -185,5 +185,9 @@ describe("NodeInspector & DiscordPreviewCard", () => {
 
     fireEvent.change(picker, { target: { value: "#3ba55c" } });
     expect((screen.getByLabelText("카드 왼쪽 띠 색상") as HTMLInputElement).value).toBe("#3ba55c");
+
+    const chSelect = screen.getByLabelText("채널 선택") as HTMLSelectElement;
+    expect(chSelect.className).toContain("rb-select");
+    expect(chSelect.style.appearance).toBe("none");
   });
 });

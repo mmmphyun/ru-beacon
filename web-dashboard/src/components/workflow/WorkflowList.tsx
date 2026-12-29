@@ -30,7 +30,7 @@ export function WorkflowList({ tenantId, refreshTrigger, onCreateNew, onEdit }: 
     try {
       setWorkflows(await fetchWorkflows(tenantId));
     } catch (err) {
-      setErrorMsg(err instanceof ApiError ? err.message : "워크플로우 목록을 불러오지 못했습니다.");
+      setErrorMsg(err instanceof ApiError ? err.message : "연동 규칙 목록을 불러오지 못했습니다.");
     } finally {
       setLoading(false);
     }
@@ -61,7 +61,7 @@ export function WorkflowList({ tenantId, refreshTrigger, onCreateNew, onEdit }: 
       setConfirmDeleteId(null);
       await loadData();
     } catch (err) {
-      setErrorMsg(err instanceof ApiError ? err.message : "워크플로우 삭제에 실패했습니다.");
+      setErrorMsg(err instanceof ApiError ? err.message : "연동 규칙 삭제에 실패했습니다.");
     } finally {
       setBusyId(null);
     }
@@ -98,7 +98,7 @@ export function WorkflowList({ tenantId, refreshTrigger, onCreateNew, onEdit }: 
         )}
 
         {loading ? (
-          <div className="p-8 text-center text-muted-foreground text-xs">워크플로우 목록을 불러오는 중...</div>
+          <div className="p-8 text-center text-muted-foreground text-xs">연동 규칙 목록을 불러오는 중...</div>
         ) : workflows.length === 0 ? (
           <div className="p-10 text-center border border-dashed border-border rounded bg-surface space-y-3">
             <p className="text-sm font-medium text-foreground">등록된 연동 규칙이 없습니다.</p>

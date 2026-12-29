@@ -255,7 +255,7 @@ export function graphToAst(
   opts: { version?: number; cooldownSeconds?: number; variables?: Record<string, string> } = {}
 ): WorkflowDefinition {
   const trigger = nodes.find((n) => n.type === "trigger");
-  if (!trigger) throw new Error("워크플로우에 시작 트리거 노드가 필요합니다.");
+  if (!trigger) throw new Error("연동 규칙에 시작 블록이 필요합니다.");
   const uiLayout: Record<string, NodePosition> = {};
   for (const n of nodes) {
     uiLayout[n.id] = { x: Math.round(n.position.x), y: Math.round(n.position.y) };

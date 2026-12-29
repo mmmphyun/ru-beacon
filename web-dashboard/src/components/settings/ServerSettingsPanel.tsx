@@ -55,7 +55,7 @@ export function ServerSettingsPanel({ tenantId, isOwner }: ServerSettingsPanelPr
         setDiscordFormat(cfg.discordFormat || "**[{author}]** {message}");
       })
       .catch(() => {
-        setRelayStatus({ ok: false, text: "채팅 릴레이 설정을 불러오지 못했습니다." });
+        setRelayStatus({ ok: false, text: "채팅 연동 설정을 불러오지 못했습니다." });
       });
     fetchTenantDetail(tenantId)
       .then((detail) => {
@@ -67,7 +67,7 @@ export function ServerSettingsPanel({ tenantId, isOwner }: ServerSettingsPanelPr
         setPolicyMode(detail.policyMode === "DISABLED" ? "DISABLED" : "MONITOR");
       })
       .catch(() => {
-        setPolicyStatus({ ok: false, text: "2FA 정책 설정을 불러오지 못했습니다." });
+        setPolicyStatus({ ok: false, text: "운영진 접속 알림 설정을 불러오지 못했습니다." });
       });
   }, [tenantId]);
 
@@ -76,7 +76,7 @@ export function ServerSettingsPanel({ tenantId, isOwner }: ServerSettingsPanelPr
     setRelayStatus(null);
     const trimmedChannel = relayChannelId.trim();
     if (relayEnabled && !SNOWFLAKE_REGEX.test(trimmedChannel)) {
-      setRelayStatus({ ok: false, text: "채팅 릴레이 활성화 시 유효한 Discord 채널 ID(17-20자리)가 필요합니다." });
+      setRelayStatus({ ok: false, text: "채팅 연동을 켜려면 디스코드 채널을 선택해 주세요." });
       return;
     }
     setSavingRelay(true);
@@ -87,9 +87,9 @@ export function ServerSettingsPanel({ tenantId, isOwner }: ServerSettingsPanelPr
         mcFormat: mcFormat.slice(0, 128),
         discordFormat: discordFormat.slice(0, 128),
       });
-      setRelayStatus({ ok: true, text: "양방향 채팅 릴레이 설정을 저장했습니다." });
+      setRelayStatus({ ok: true, text: "채팅 연동 설정을 저장했습니다." });
     } catch (err) {
-      setRelayStatus({ ok: false, text: err instanceof ApiError ? err.message : "채팅 릴레이 저장에 실패했습니다." });
+      setRelayStatus({ ok: false, text: err instanceof ApiError ? err.message : "채팅 연동 저장에 실패했습니다." });
     } finally {
       setSavingRelay(false);
     }
@@ -99,11 +99,11 @@ export function ServerSettingsPanel({ tenantId, isOwner }: ServerSettingsPanelPr
     e.preventDefault();
     setPolicyStatus(null);
     if (!SNOWFLAKE_REGEX.test(discordGuildId.trim())) {
-      setPolicyStatus({ ok: false, text: "테넌트 Discord 서버 ID가 확인되지 않았습니다." });
+      setPolicyStatus({ ok: false, text: "연결된 디스코드 서버 정보를 찾지 못했습니다." });
       return;
     }
     if (adminRoleId.trim() && !SNOWFLAKE_REGEX.test(adminRoleId.trim())) {
-      setPolicyStatus({ ok: false, text: "관리자 역할 ID는 17-20자리 숫자여야 합니다." });
+      setPolicyStatus({ ok: false, text: "운영진 역할 ID는 17-20자리 숫자여야 합니다." });
       return;
     }
     if (authChannelId.trim() && !SNOWFLAKE_REGEX.test(authChannelId.trim())) {
@@ -120,9 +120,9 @@ export function ServerSettingsPanel({ tenantId, isOwner }: ServerSettingsPanelPr
         authChannelId: authChannelId.trim() || null,
         policyMode,
       });
-      setPolicyStatus({ ok: true, text: "관리자 2FA Monitor 정책을 저장했습니다." });
+      setPolicyStatus({ ok: true, text: "운영진 접속 알림 설정을 저장했습니다." });
     } catch (err) {
-      setPolicyStatus({ ok: false, text: err instanceof ApiError ? err.message : "2FA 정책 저장에 실패했습니다." });
+      setPolicyStatus({ ok: false, text: err instanceof ApiError ? err.message : "운영진 접속 알림 저장에 실패했습니다." });
     } finally {
       setSavingPolicy(false);
     }
