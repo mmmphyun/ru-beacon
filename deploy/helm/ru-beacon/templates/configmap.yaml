@@ -13,4 +13,9 @@ data:
   REDIS_HOST: {{ .Values.config.redisHost | quote }}
   REDIS_PORT: {{ .Values.config.redisPort | quote }}
   ENABLE_SIMULATION: {{ .Values.config.enableSimulation | default "false" | quote }}
+  FRONTEND_URL: {{ .Values.config.frontendUrl | default "" | quote }}
+  DISCORD_CLIENT_ID: {{ .Values.config.discordClientId | default "" | quote }}
+  DISCORD_REDIRECT_URI: {{ .Values.config.discordRedirectUri | default "" | quote }}
+  PLATFORM_SUPER_ADMIN_IDS: {{ .Values.config.platformSuperAdminIds | default "" | quote }}
+  API_INTERNAL_URL: {{ .Values.config.apiInternalUrl | default (printf "http://%s-api:%v" .Release.Name .Values.apiService.port) | quote }}
   FEEDBACK_CHANNEL_ID: {{ .Values.config.feedbackChannelId | default "" | quote }}

@@ -39,26 +39,60 @@ spec:
             - name: http
               containerPort: {{ .Values.apiService.port }}
               protocol: TCP
+            - name: metrics
+              containerPort: {{ .Values.apiService.metricsPort | default 9090 }}
+              protocol: TCP
           envFrom:
             - configMapRef:
                 name: {{ .Release.Name }}-config
           env:
+            {{- $secretName := .Values.secrets.existingSecret | default (printf "%s-secrets" .Release.Name) }}
             - name: PORT
               value: {{ .Values.apiService.port | quote }}
+            - name: METRICS_PORT
+              value: {{ .Values.apiService.metricsPort | default 9090 | quote }}
+            - name: DB_POOL_MAX_SIZE
+              value: {{ .Values.apiService.dbPoolMaxSize | default 6 | quote }}
             - name: DATABASE_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Release.Name }}-secrets
+                  name: {{ $secretName }}
                   key: DATABASE_PASSWORD
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: REDIS_PASSWORD
+                  optional: true
             - name: DISCORD_BOT_TOKEN
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Release.Name }}-secrets
+                  name: {{ $secretName }}
                   key: DISCORD_BOT_TOKEN
+            - name: SESSION_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: SESSION_SECRET
+            - name: DISCORD_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: DISCORD_CLIENT_SECRET
+            - name: PLATFORM_ADMIN_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: PLATFORM_ADMIN_SECRET
+            - name: INTERNAL_SERVICE_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: INTERNAL_SERVICE_SECRET
             - name: FEEDBACK_WEBHOOK_URL
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Release.Name }}-secrets
+                  name: {{ $secretName }}
                   key: FEEDBACK_WEBHOOK_URL
                   optional: true
           volumeMounts:

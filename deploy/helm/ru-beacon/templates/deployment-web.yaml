@@ -45,7 +45,9 @@ spec:
             - name: NODE_ENV
               value: "production"
             - name: NEXT_PUBLIC_API_URL
-              value: {{ .Values.webDashboard.apiUrl | quote }}
+              value: {{ .Values.webDashboard.apiUrl | default "" | quote }}
+            - name: INTERNAL_API_URL
+              value: {{ .Values.webDashboard.internalApiUrl | default (printf "http://%s-api:%v" .Release.Name .Values.apiService.port) | quote }}
           volumeMounts:
             - name: tmp
               mountPath: /tmp

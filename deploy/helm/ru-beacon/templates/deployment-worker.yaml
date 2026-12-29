@@ -44,13 +44,22 @@ spec:
             - configMapRef:
                 name: {{ .Release.Name }}-config
           env:
+            {{- $secretName := .Values.secrets.existingSecret | default (printf "%s-secrets" .Release.Name) }}
             - name: METRICS_PORT
               value: {{ .Values.workflowWorker.metricsPort | quote }}
+            - name: DB_POOL_MAX_SIZE
+              value: {{ .Values.workflowWorker.dbPoolMaxSize | default 5 | quote }}
             - name: DATABASE_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Release.Name }}-secrets
+                  name: {{ $secretName }}
                   key: DATABASE_PASSWORD
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: REDIS_PASSWORD
+                  optional: true
           volumeMounts:
             - name: tmp
               mountPath: /tmp

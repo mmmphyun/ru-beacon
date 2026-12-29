@@ -7,11 +7,24 @@ config:
   databaseUser: "rubeacon_app"
   redisHost: "redis-master.database.svc.cluster.local"
   redisPort: "6379"
+  frontendUrl: "https://dashboard.rubeacon.com"
+  discordClientId: ""
+  discordRedirectUri: "https://dashboard.rubeacon.com/api/v1/auth/discord/callback"
+  platformSuperAdminIds: ""
+  apiInternalUrl: ""
   feedbackChannelId: ""
 
 secrets:
-  databasePassword: "change_me_prod_db_secret"
-  discordBotToken: "change_me_prod_bot_token"
+  create: false
+  existingSecret: "ru-beacon-secrets"
+  databasePassword: ""
+  redisPassword: ""
+  discordBotToken: ""
+  sessionSecret: ""
+  discordClientSecret: ""
+  platformAdminSecret: ""
+  internalServiceSecret: ""
+  feedbackWebhookUrl: ""
 
 apiService:
   enabled: true
@@ -22,6 +35,8 @@ apiService:
     tag: v1.0.0-alpha.1
     pullPolicy: IfNotPresent
   port: 8080
+  metricsPort: 9090
+  dbPoolMaxSize: 6
   resources:
     limits:
       cpu: 1000m
@@ -33,12 +48,16 @@ apiService:
     httpGet:
       path: /healthz
       port: 8080
+  metricsPort: 9090
+  dbPoolMaxSize: 6
     initialDelaySeconds: 15
     periodSeconds: 10
   readinessProbe:
     httpGet:
       path: /healthz
       port: 8080
+  metricsPort: 9090
+  dbPoolMaxSize: 6
     initialDelaySeconds: 10
     periodSeconds: 5
 
@@ -47,8 +66,10 @@ botService:
   replicaCount: 1
   image:
     repository: ghcr.io/mmmphyun/ru-beacon-bot
-    tag: v1.0.0-alpha.1
+    tag: v0.2.0
     pullPolicy: IfNotPresent
+  port: 8082
+  dbPoolMaxSize: 2
   resources:
     limits:
       cpu: 500m
@@ -56,6 +77,18 @@ botService:
     requests:
       cpu: 100m
       memory: 256Mi
+  livenessProbe:
+    httpGet:
+      path: /healthz
+      port: 8082
+    initialDelaySeconds: 15
+    periodSeconds: 10
+  readinessProbe:
+    httpGet:
+      path: /healthz
+      port: 8082
+    initialDelaySeconds: 10
+    periodSeconds: 5
 
 workflowWorker:
   enabled: true
@@ -65,6 +98,7 @@ workflowWorker:
     tag: v1.0.0-alpha.1
     pullPolicy: IfNotPresent
   metricsPort: 8081
+  dbPoolMaxSize: 5
   terminationGracePeriodSeconds: 30
   resources:
     limits:
@@ -101,7 +135,8 @@ webDashboard:
     tag: v1.0.0-alpha.1
     pullPolicy: IfNotPresent
   port: 3000
-  apiUrl: "http://api.rubeacon.internal"
+  apiUrl: ""
+  internalApiUrl: ""
   resources:
     limits:
       cpu: 500m

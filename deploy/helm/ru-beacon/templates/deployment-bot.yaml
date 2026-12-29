@@ -35,6 +35,10 @@ spec:
                 - ALL
           image: "{{ .Values.botService.image.repository }}:{{ .Values.botService.image.tag }}"
           imagePullPolicy: {{ .Values.botService.image.pullPolicy }}
+          ports:
+            - name: metrics
+              containerPort: {{ .Values.botService.port | default 8082 }}
+              protocol: TCP
           volumeMounts:
             - name: tmp
               mountPath: /tmp
@@ -42,13 +46,42 @@ spec:
             - configMapRef:
                 name: {{ .Release.Name }}-config
           env:
+            {{- $secretName := .Values.secrets.existingSecret | default (printf "%s-secrets" .Release.Name) }}
+            - name: METRICS_PORT
+              value: {{ .Values.botService.port | default 8082 | quote }}
+            - name: DB_POOL_MAX_SIZE
+              value: {{ .Values.botService.dbPoolMaxSize | default 2 | quote }}
+            - name: DATABASE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: DATABASE_PASSWORD
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: REDIS_PASSWORD
+                  optional: true
             - name: DISCORD_BOT_TOKEN
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Release.Name }}-secrets
+                  name: {{ $secretName }}
                   key: DISCORD_BOT_TOKEN
+            - name: INTERNAL_SERVICE_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: INTERNAL_SERVICE_SECRET
           resources:
             {{- toYaml .Values.botService.resources | nindent 12 }}
+          {{- with .Values.botService.livenessProbe }}
+          livenessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.botService.readinessProbe }}
+          readinessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
       volumes:
         - name: tmp
           emptyDir: {}

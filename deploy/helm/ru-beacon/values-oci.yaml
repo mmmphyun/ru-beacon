@@ -7,36 +7,40 @@ config:
   databaseUser: "rubeacon_app"
   redisHost: "redis-master.database.svc.cluster.local"
   redisPort: "6379"
+  frontendUrl: "https://dashboard.rubeacon.com"
+  discordRedirectUri: "https://dashboard.rubeacon.com/api/v1/auth/discord/callback"
   enableSimulation: "false"
 
 secrets:
-  databasePassword: "change_me_prod_db_secret"
-  discordBotToken: "change_me_prod_bot_token"
+  create: false
+  existingSecret: "ru-beacon-secrets"
 
 apiService:
   enabled: true
-  replicaCount: 1
+  replicaCount: 2
   image:
     repository: ghcr.io/mmmphyun/ru-beacon-api
-    tag: latest
-    pullPolicy: Always
+    tag: v0.2.0
+    pullPolicy: IfNotPresent
   port: 8080
+  metricsPort: 9090
 
 botService:
   enabled: true
   replicaCount: 1
   image:
     repository: ghcr.io/mmmphyun/ru-beacon-bot
-    tag: latest
-    pullPolicy: Always
+    tag: v0.2.0
+    pullPolicy: IfNotPresent
+  port: 8082
 
 workflowWorker:
   enabled: true
   replicaCount: 2
   image:
     repository: ghcr.io/mmmphyun/ru-beacon-worker
-    tag: latest
-    pullPolicy: Always
+    tag: v0.2.0
+    pullPolicy: IfNotPresent
   keda:
     enabled: true
     minReplicaCount: 2
@@ -47,10 +51,10 @@ webDashboard:
   replicaCount: 1
   image:
     repository: ghcr.io/mmmphyun/ru-beacon-web
-    tag: latest
-    pullPolicy: Always
+    tag: v0.2.0
+    pullPolicy: IfNotPresent
   port: 3000
-  apiUrl: "http://api.rubeacon.internal"
+  apiUrl: ""
 
 ingress:
   enabled: true
