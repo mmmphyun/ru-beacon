@@ -10,23 +10,26 @@ export function ThemeToggle() {
 
   useEffect(() => {
     setMounted(true);
-    const saved = localStorage.getItem("theme");
-    // 기본 테마는 다크 모드로 고정하고, 명시적으로 light를 저장한 경우에만 라이트 모드를 적용함
+    let saved: string | null = null;
+    try {
+      saved = localStorage.getItem("theme");
+    } catch {
+      // 스토리지 접근이 차단된 iframe·프라이빗 환경에서는 기본 다크 모드를 유지함
+    }
     const useDark = saved !== "light";
     document.documentElement.classList.toggle("dark", useDark);
     setIsDark(useDark);
   }, []);
 
   const toggleTheme = () => {
-    if (isDark) {
-      document.documentElement.classList.remove("dark");
-      localStorage.setItem("theme", "light");
-      setIsDark(false);
-    } else {
-      document.documentElement.classList.add("dark");
-      localStorage.setItem("theme", "dark");
-      setIsDark(true);
+    const nextDark = !isDark;
+    document.documentElement.classList.toggle("dark", nextDark);
+    try {
+      localStorage.setItem("theme", nextDark ? "dark" : "light");
+    } catch {
+      // 스토리지 쓰기 실패 시 메모리 상태와 DOM 클래스만 전환함
     }
+    setIsDark(nextDark);
   };
 
   if (!mounted) {
@@ -50,7 +53,7 @@ export function ThemeToggle() {
       size="icon"
       onClick={toggleTheme}
       aria-pressed={isDark}
-      aria-label={isDark ? "라이트 모드로 전환" : "다크 모드로 전환"}
+      aria-label="다크 모드"
       className="border-border text-foreground hover:bg-muted/60 transition-colors"
       title={isDark ? "라이트 모드로 전환" : "다크 모드로 전환"}
     >

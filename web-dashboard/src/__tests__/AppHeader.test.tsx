@@ -23,6 +23,6 @@ describe("AppHeader", () => {
     expect(screen.getByTestId("ctx").textContent).toBe("길드명");
     expect(screen.getByRole("link", { name: "전후 비교" })).toBeDefined();
     expect(screen.getByRole("button", { name: "액션" })).toBeDefined();
-    expect(screen.getByRole("button", { name: /모드로 전환/ })).toBeDefined();
+    expect(screen.getByRole("button", { name: "다크 모드" })).toBeDefined();
   });
 });
