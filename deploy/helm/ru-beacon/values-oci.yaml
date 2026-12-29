@@ -61,8 +61,12 @@ ingress:
   className: traefik
   redirectHttps: true
   cloudflareOnly: true
+  # Phase 5 실배포 시 Traefik Service의 externalTrafficPolicy: Local 적용 필수 (SNAT 시 ipAllowList 오차단 방어)
   annotations:
     kubernetes.io/ingress.class: traefik
+    nginx.ingress.kubernetes.io/proxy-read-timeout: null
+    nginx.ingress.kubernetes.io/proxy-send-timeout: null
+    nginx.ingress.kubernetes.io/websocket-services: null
   host: "api.rubeacon.com"
   webHost: "dashboard.rubeacon.com"
   tls:

@@ -31,12 +31,20 @@ spec:
                     - ALL
               env:
                 {{- $secretName := .Values.secrets.existingSecret | default (printf "%s-secrets" .Release.Name) }}
+                {{- $jdbc := trimPrefix "jdbc:postgresql://" .Values.config.databaseUrl }}
+                {{- $jdbcParts := splitList "/" $jdbc }}
+                {{- $hostPort := splitList ":" (index $jdbcParts 0) }}
+                {{- $pgHost := index $hostPort 0 }}
+                {{- $pgPort := "5432" }}
+                {{- if gt (len $hostPort) 1 }}{{- $pgPort = index $hostPort 1 }}{{- end }}
+                {{- $pgDb := "rubeacon" }}
+                {{- if gt (len $jdbcParts) 1 }}{{- $pgDb = index (splitList "?" (index $jdbcParts 1)) 0 }}{{- end }}
                 - name: PGHOST
-                  value: "postgres-postgresql.database.svc.cluster.local"
+                  value: {{ $pgHost | quote }}
                 - name: PGPORT
-                  value: "5432"
+                  value: {{ $pgPort | quote }}
                 - name: PGDATABASE
-                  value: "rubeacon"
+                  value: {{ $pgDb | quote }}
                 - name: PGUSER
                   value: {{ .Values.config.databaseUser | quote }}
                 - name: PGPASSWORD
@@ -44,6 +52,9 @@ spec:
                     secretKeyRef:
                       name: {{ $secretName }}
                       key: DATABASE_PASSWORD
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
               command:
                 - /bin/sh
                 - -ec
@@ -73,3 +84,6 @@ spec:
                   DELETE FROM attendance_quotas WHERE reward_date < (CURRENT_DATE - 30);
                   DELETE FROM admin_2fa_requests WHERE created_at < NOW() - INTERVAL '30 days';
                   SQL
+          volumes:
+            - name: tmp
+              emptyDir: {}
