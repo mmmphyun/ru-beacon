@@ -672,6 +672,23 @@ class WorkflowRoutesTest : BaseIntegrationTest() {
                 setBody(Json.encodeToString(CreateWorkflowRequest(tenantId, "비정상 채널", definition = nonSnowflakeDef)))
             }
             assertEquals(HttpStatusCode.BadRequest, badRes.status)
+
+            val hugeBody = """{"active":false,"pad":"${"a".repeat(9_000)}"}"""
+            val createOk = client.post("/api/v1/workflows") {
+                contentType(ContentType.Application.Json)
+                setBody(Json.encodeToString(CreateWorkflowRequest(tenantId, "크기 테스트", definition = """{"version":1,"trigger":{"id":"t1","event_type":"T"},"nodes":[]}""")))
+            }
+            val createdId = Json.parseToJsonElement(createOk.bodyAsText()).jsonObject["workflowId"]!!.jsonPrimitive.content
+            val toggleTooLarge = client.patch("/api/v1/workflows/$createdId/toggle") {
+                contentType(ContentType.Application.Json)
+                setBody(hugeBody)
+            }
+            assertEquals(HttpStatusCode.PayloadTooLarge, toggleTooLarge.status)
+            val deployTooLarge = client.post("/api/v1/workflows/$createdId/deploy") {
+                contentType(ContentType.Application.Json)
+                setBody(hugeBody)
+            }
+            assertEquals(HttpStatusCode.PayloadTooLarge, deployTooLarge.status)
         } finally {
             System.setProperty("DEV_MOCK_AUTH", "true")
         }

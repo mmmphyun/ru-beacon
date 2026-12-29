@@ -664,8 +664,15 @@ fun Route.telemetryAndFeedbackRoutes(
             } catch (e: Exception) {
                 if (guardAcquired && jedis != null) {
                     runCatching {
-                        jedis.del(dedupeKey)
-                        jedis.decr(dailyKey)
+                        withContext(Dispatchers.IO) {
+                            jedis.del(dedupeKey)
+                            // 만료 경계에서 DECR 호출 시 TTL 없는 -1 영구 키 생성을 방지하기 위해 TTL > 0 확인 후 감소
+                            jedis.eval(
+                                "local t = redis.call('TTL', KEYS[1]); if t > 0 then return redis.call('DECR', KEYS[1]) else return 0 end",
+                                listOf(dailyKey),
+                                emptyList()
+                            )
+                        }
                     }
                 }
                 throw e

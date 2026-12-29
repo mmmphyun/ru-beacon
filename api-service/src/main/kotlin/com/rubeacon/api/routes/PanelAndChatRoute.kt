@@ -24,6 +24,7 @@ import io.ktor.server.routing.post
 import io.ktor.server.routing.put
 import io.ktor.server.routing.route
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import org.jetbrains.exposed.sql.SortOrder
@@ -225,7 +226,9 @@ fun Route.panelAndChatRoutes(
                     discordFormat = discordFmt
                 )
                 runCatching {
-                    jedis.setex(RedisNamespaces.chatRelayConfigKey(tenantId), 300L, RuBeaconJson.default.encodeToString(dto))
+                    withContext(Dispatchers.IO) {
+                        jedis.setex(RedisNamespaces.chatRelayConfigKey(tenantId), 300L, RuBeaconJson.default.encodeToString(dto))
+                    }
                 }.onFailure { e ->
                     panelLogger.warn("채팅 릴레이 Redis 캐시 갱신 실패: tenantId={}, error={}", tenantId, e.message)
                 }

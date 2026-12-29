@@ -578,7 +578,21 @@ fun Route.workflowRoutes(
             val workflowId = call.parameters["id"] ?: return@post call.respond(HttpStatusCode.BadRequest)
             val (tenantId, _) = call.authorizeWorkflow(workflowId, oauthService) ?: return@post
             val actorId = call.resolveUserSession()?.discordUserId ?: "system"
-            val req = try { call.receive<DeployWorkflowRequest>() } catch (_: Exception) { DeployWorkflowRequest() }
+            val rawDeploy = try {
+                call.readUtf8BoundedOrThrow(8_192)
+            } catch (_: PayloadTooLargeException) {
+                call.respond(HttpStatusCode.PayloadTooLarge, mapOf("error" to "요청 본문 크기 상한(8192B)을 초과했습니다."))
+                return@post
+            }
+            val req = if (rawDeploy.isBlank()) {
+                DeployWorkflowRequest()
+            } else {
+                try {
+                    sharedBoundedJson.decodeFromString<DeployWorkflowRequest>(rawDeploy)
+                } catch (_: Exception) {
+                    DeployWorkflowRequest()
+                }
+            }
             val deployDef = newSuspendedTransaction(Dispatchers.IO) {
                 val targetVer = req.version ?: WorkflowVersions.selectAll()
                     .where { WorkflowVersions.workflowId eq workflowId }
@@ -702,7 +716,7 @@ fun Route.workflowRoutes(
             val workflowId = call.parameters["id"] ?: return@patch call.respond(HttpStatusCode.BadRequest)
             val (tenantId, _) = call.authorizeWorkflow(workflowId, oauthService) ?: return@patch
             val actorId = call.resolveUserSession()?.discordUserId ?: "system"
-            val req = call.receive<ToggleWorkflowRequest>()
+            val req = call.receiveJsonBounded<ToggleWorkflowRequest>(8_192) ?: return@patch
             if (!req.active) {
                 val now = OffsetDateTime.now()
                 newSuspendedTransaction(Dispatchers.IO) {
@@ -738,7 +752,7 @@ fun Route.workflowRoutes(
             val workflowId = call.parameters["id"] ?: return@post call.respond(HttpStatusCode.BadRequest)
             val (tenantId, _) = call.authorizeWorkflow(workflowId, oauthService) ?: return@post
             val actorId = call.resolveUserSession()?.discordUserId ?: "system"
-            val req = call.receive<RollbackWorkflowRequest>()
+            val req = call.receiveJsonBounded<RollbackWorkflowRequest>(8_192) ?: return@post
             call.activateWorkflowVersion(workflowId, tenantId, actorId, req.targetVersion, "WORKFLOW_ROLLBACK", redisPublisher, maxActiveWorkflowsPerTenant)
         }
     }

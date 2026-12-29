@@ -213,6 +213,34 @@ class FlywayMigrationAndRepositoryTest : BaseIntegrationTest() {
     }
 
     @Test
+    fun `서로 다른 디스코드 유저가 동일 UUID로 동시 requestLink 시 25P02 없이 Success 또는 AlreadyLinked만 반환해야 한다`() {
+        val tenantId = "tenant_test_concurrent_uuid"
+        transaction(database) {
+            Tenants.insert {
+                it[id] = tenantId
+                it[name] = "동시성 테넌트"
+                it[discordGuildId] = "777888999000111222"
+            }
+        }
+        val sharedUuid = UUID.randomUUID()
+        val barrier = java.util.concurrent.CyclicBarrier(2)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+        try {
+            val futures = listOf("discord_race_a", "discord_race_b").map { userId ->
+                pool.submit<LinkResult> {
+                    barrier.await()
+                    linkService.requestLink(tenantId, userId, sharedUuid, "RacePlayer")
+                }
+            }
+            val results = futures.map { it.get() }
+            assertEquals(1, results.count { it is LinkResult.Success })
+            assertEquals(1, results.count { it is LinkResult.AlreadyLinked })
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
     fun `Flyway V3 테이블(funnel_events, chat_relay_configs, discord_panels)이 정상 생성되어 CRUD가 동작해야 한다`() {
         val tenantId = "tenant_v3_test"
         transaction(database) {

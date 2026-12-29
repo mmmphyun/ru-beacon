@@ -10,7 +10,8 @@ import java.io.ByteArrayOutputStream
 
 class PayloadTooLargeException(val maxBytes: Int) : RuntimeException("Payload exceeds $maxBytes bytes")
 
-private val boundedJson = Json { ignoreUnknownKeys = true }
+@PublishedApi
+internal val sharedBoundedJson = Json { ignoreUnknownKeys = true }
 
 /**
  * chunked 인코딩을 포함해 요청 본문을 maxBytes 상한까지 스트리밍으로 읽음 (H-02).
@@ -49,7 +50,7 @@ suspend inline fun <reified T> ApplicationCall.receiveJsonBounded(maxBytes: Int 
         return null
     }
     return try {
-        Json { ignoreUnknownKeys = true }.decodeFromString<T>(raw)
+        sharedBoundedJson.decodeFromString<T>(raw)
     } catch (_: Exception) {
         respond(HttpStatusCode.BadRequest, mapOf("error" to "유효하지 않은 JSON 요청 형식입니다."))
         null

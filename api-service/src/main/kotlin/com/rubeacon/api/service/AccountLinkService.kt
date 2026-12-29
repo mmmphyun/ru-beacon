@@ -142,11 +142,8 @@ class AccountLinkService {
                 LinkResult.Success(linkId, code, expiresAt)
             } catch (e: ExposedSQLException) {
                 if (e.sqlState == "23505") {
-                    val owner = AccountLinks
-                        .select(AccountLinks.discordUserId)
-                        .where { (AccountLinks.tenantId eq tenantId) and (AccountLinks.minecraftUuid eq minecraftUuid) }
-                        .singleOrNull()?.get(AccountLinks.discordUserId) ?: ""
-                    LinkResult.AlreadyLinked(owner)
+                    // PostgreSQL은 SAVEPOINT 없는 트랜잭션 예외 직후 25P02 aborted 상태가 되므로 동일 트랜잭션 재조회를 금지함
+                    LinkResult.AlreadyLinked("")
                 } else {
                     throw e
                 }

@@ -81,7 +81,7 @@ class RedisEventPublisher(private val jedis: JedisPooled) {
      * 워크플로우 배포·수정·토글·삭제 시 모든 workflow-worker 로컬 캐시 무효화를 브로드캐스트함.
      * 반드시 DB 트랜잭션 커밋 이후 외부에서 호출해야 함.
      */
-    fun publishWorkflowInvalidate(tenantId: String, workflowId: String) {
+    suspend fun publishWorkflowInvalidate(tenantId: String, workflowId: String): Unit = withContext(Dispatchers.IO) {
         try {
             val payload = buildJsonObject {
                 put("tenant_id", tenantId)
