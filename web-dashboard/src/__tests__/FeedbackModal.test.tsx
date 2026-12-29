@@ -92,4 +92,95 @@ describe("FeedbackModal & trackFunnelStage", () => {
     vi.mocked(api.sendFunnelEvent).mockRejectedValueOnce(new Error("boom"));
     expect(await trackFunnelStage("DEMO_INTERACT")).toBe(false);
   });
+
+  it("진단 스냅샷 옵트인 기본 활성화 및 체크 해제 시 null 전송을 보장해야 한다", async () => {
+    vi.mocked(api.submitFeedback).mockResolvedValue({ status: "DELIVERED" });
+    const snapshot = {
+      activeTab: "workflow" as const,
+      nodeCount: 5,
+      edgeCount: 4,
+      errorCount: 0,
+      warningCount: 1,
+      zoom: 0.9,
+      viewport: "1440x900",
+    };
+    render(<FeedbackModal tenantId="t_1" getDiagnostics={() => snapshot} />);
+
+    fireEvent.click(screen.getByRole("button", { name: /의견 보내기/ }));
+    expect(screen.getByText(/블록 5개 · 연결 4개 · 오류 0\/경고 1 · 줌 0.9x · 1440x900/)).toBeDefined();
+    const checkbox = screen.getByLabelText(/현재 화면 상태 정보 함께 보내기/) as HTMLInputElement;
+    expect(checkbox.checked).toBe(true);
+
+    fireEvent.change(screen.getByLabelText("내용"), { target: { value: "진단 정보 포함 테스트입니다." } });
+    fireEvent.click(screen.getByRole("button", { name: "피드백 전송" }));
+    await waitFor(() => {
+      expect(api.submitFeedback).toHaveBeenCalledWith(expect.objectContaining({ diagnostics: snapshot }));
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /의견 보내기/ }));
+    fireEvent.click(screen.getByLabelText(/현재 화면 상태 정보 함께 보내기/));
+    fireEvent.change(screen.getByLabelText("내용"), { target: { value: "진단 정보 제외 테스트입니다." } });
+    fireEvent.click(screen.getByRole("button", { name: "피드백 전송" }));
+    await waitFor(() => {
+      expect(api.submitFeedback).toHaveBeenLastCalledWith(expect.objectContaining({ diagnostics: null }));
+    });
+  });
+
+  it("Ctrl+V 및 파일 선택 이미지 첨부·제거(revokeObjectURL)·SVG/2MB 초과 차단·실패 시 초안 보존이 동작해야 한다", async () => {
+    const origCreate = URL.createObjectURL;
+    const origRevoke = URL.revokeObjectURL;
+    const createSpy = vi.fn(() => "blob:mock-preview-1");
+    const revokeSpy = vi.fn();
+    Object.defineProperty(URL, "createObjectURL", { value: createSpy, configurable: true, writable: true });
+    Object.defineProperty(URL, "revokeObjectURL", { value: revokeSpy, configurable: true, writable: true });
+
+    try {
+      vi.mocked(api.submitFeedback).mockRejectedValueOnce(new api.ApiError(429, "요청이 너무 많습니다."));
+      render(<FeedbackModal tenantId="t_1" />);
+      fireEvent.click(screen.getByRole("button", { name: /의견 보내기/ }));
+
+      const fileInput = document.getElementById("feedback-screenshot") as HTMLInputElement;
+      // sr-only로 접근성 유지(display:none 금지)
+      expect(fileInput.className).toContain("sr-only");
+
+      // SVG 차단
+      const svgFile = new File(["<svg></svg>"], "evil.svg", { type: "image/svg+xml" });
+      fireEvent.change(fileInput, { target: { files: [svgFile] } });
+      expect(await screen.findByText(/PNG, JPEG, WEBP/)).toBeDefined();
+
+      // 2MB 초과 차단
+      const bigFile = new File([new Uint8Array(2 * 1024 * 1024 + 1)], "huge.png", { type: "image/png" });
+      fireEvent.change(fileInput, { target: { files: [bigFile] } });
+      expect(await screen.findByText(/2MB 이하 1장/)).toBeDefined();
+
+      // Ctrl+V 붙여넣기 정상 첨부
+      const validPng = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "paste.png", { type: "image/png" });
+      const form = document.querySelector("dialog form")!;
+      fireEvent.paste(form, {
+        clipboardData: {
+          items: [{ kind: "file", type: "image/png", getAsFile: () => validPng }],
+        },
+      });
+      expect(await screen.findByAltText("첨부한 화면 캡처 미리보기")).toBeDefined();
+      expect(createSpy).toHaveBeenCalledWith(validPng);
+
+      // 429 실패 시 텍스트와 첨부 이미지 모두 보존
+      fireEvent.change(screen.getByLabelText("내용"), { target: { value: "화면 캡처와 함께 보냅니다." } });
+      fireEvent.click(screen.getByRole("button", { name: "피드백 전송" }));
+      await waitFor(() => {
+        expect(api.submitFeedback).toHaveBeenCalledWith(expect.objectContaining({ screenshot: validPng }));
+        expect(screen.getByRole("alert").textContent).toContain("요청이 너무 많습니다.");
+      });
+      expect(screen.getByAltText("첨부한 화면 캡처 미리보기")).toBeDefined();
+      expect((screen.getByLabelText("내용") as HTMLTextAreaElement).value).toBe("화면 캡처와 함께 보냅니다.");
+
+      // 제거 버튼 클릭 시 revokeObjectURL 호출
+      fireEvent.click(screen.getByRole("button", { name: "첨부 이미지 제거" }));
+      expect(revokeSpy).toHaveBeenCalledWith("blob:mock-preview-1");
+      expect(screen.queryByAltText("첨부한 화면 캡처 미리보기")).toBeNull();
+    } finally {
+      Object.defineProperty(URL, "createObjectURL", { value: origCreate, configurable: true, writable: true });
+      Object.defineProperty(URL, "revokeObjectURL", { value: origRevoke, configurable: true, writable: true });
+    }
+  });
 });

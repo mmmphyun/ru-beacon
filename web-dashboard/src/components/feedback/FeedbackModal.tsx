@@ -2,10 +2,10 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { FeedbackCategory } from "@/types/workflow";
+import type { FeedbackCategory, FeedbackDiagnostics } from "@/types/workflow";
 import { ApiError, submitFeedback } from "@/lib/api";
 import { Button } from "@/components/ui/button";
-import { AlertTriangle, Check, MessageSquarePlus, X } from "lucide-react";
+import { AlertTriangle, Check, ImagePlus, MessageSquarePlus, X } from "lucide-react";
 
 const CATEGORY_OPTIONS: Array<{ value: FeedbackCategory; label: string }> = [
   { value: "BUG", label: "버그 제보" },
@@ -16,23 +16,39 @@ const CATEGORY_OPTIONS: Array<{ value: FeedbackCategory; label: string }> = [
 
 const MIN_LEN = 5;
 const MAX_LEN = 2000;
+const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
+const ALLOWED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
+
+function formatBytes(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+function summarizeDiagnostics(d: FeedbackDiagnostics): string {
+  const parts: string[] = [];
+  if (d.nodeCount !== undefined) parts.push(`블록 ${d.nodeCount}개`);
+  if (d.edgeCount !== undefined) parts.push(`연결 ${d.edgeCount}개`);
+  if (d.errorCount !== undefined || d.warningCount !== undefined) {
+    parts.push(`오류 ${d.errorCount ?? 0}/경고 ${d.warningCount ?? 0}`);
+  }
+  if (d.zoom !== undefined) parts.push(`줌 ${d.zoom}x`);
+  if (d.viewport) parts.push(d.viewport);
+  return parts.length > 0 ? parts.join(" · ") : `탭: ${d.activeTab}`;
+}
 
 interface FeedbackModalProps {
   tenantId?: string | null;
   variant?: "floating" | "header";
+  getDiagnostics?: () => FeedbackDiagnostics | null;
 }
 
-export function FeedbackModal({ tenantId, variant = "floating" }: FeedbackModalProps) {
+export function FeedbackModal({ tenantId, variant = "floating", getDiagnostics }: FeedbackModalProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const pressedOutsideRef = useRef(false);
   const toastTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (toastTimerRef.current !== null) clearTimeout(toastTimerRef.current);
-    };
-  }, []);
+  const previewUrlRef = useRef<string | null>(null);
 
   const [category, setCategory] = useState<FeedbackCategory>("BUG");
   const [message, setMessage] = useState("");
@@ -40,6 +56,63 @@ export function FeedbackModal({ tenantId, variant = "floating" }: FeedbackModalP
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [includeDiagnostics, setIncludeDiagnostics] = useState(true);
+  const [diagnosticsSnapshot, setDiagnosticsSnapshot] = useState<FeedbackDiagnostics | null>(null);
+  const [screenshotFile, setScreenshotFile] = useState<File | null>(null);
+  const [screenshotPreviewUrl, setScreenshotPreviewUrl] = useState<string | null>(null);
+  const [fileError, setFileError] = useState<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) clearTimeout(toastTimerRef.current);
+      if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+    };
+  }, []);
+
+  const clearScreenshot = () => {
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current = null;
+    }
+    setScreenshotFile(null);
+    setScreenshotPreviewUrl(null);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  };
+
+  const attachScreenshot = (file: File | null | undefined) => {
+    if (!file) return;
+    setFileError(null);
+    if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
+      setFileError("PNG, JPEG, WEBP 이미지 파일만 첨부할 수 있습니다.");
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      return;
+    }
+    if (file.size <= 0 || file.size > MAX_IMAGE_BYTES) {
+      setFileError("이미지는 2MB 이하 1장만 첨부할 수 있습니다.");
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      return;
+    }
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current);
+    }
+    const nextUrl = URL.createObjectURL(file);
+    previewUrlRef.current = nextUrl;
+    setScreenshotFile(file);
+    setScreenshotPreviewUrl(nextUrl);
+  };
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLFormElement>) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item.kind === "file" && item.type.startsWith("image/")) {
+        e.preventDefault();
+        attachScreenshot(item.getAsFile());
+        return;
+      }
+    }
+  };
 
   const trimmedLen = message.trim().length;
   const validationError =
@@ -85,6 +158,13 @@ export function FeedbackModal({ tenantId, variant = "floating" }: FeedbackModalP
 
   const openModal = () => {
     setErrorMsg(null);
+    setFileError(null);
+    if (getDiagnostics) {
+      setDiagnosticsSnapshot(getDiagnostics());
+      setIncludeDiagnostics(true);
+    } else {
+      setDiagnosticsSnapshot(null);
+    }
     dialogRef.current?.showModal();
   };
 
@@ -104,15 +184,20 @@ export function FeedbackModal({ tenantId, variant = "floating" }: FeedbackModalP
 
     setSubmitting(true);
     try {
-      const res = await submitFeedback({
+      const payload = {
         category,
         message: trimmed,
         tenantId: tenantId ?? null,
         pageUrl: typeof window !== "undefined" ? window.location.pathname : null,
-      });
+        ...(getDiagnostics ? { diagnostics: includeDiagnostics ? diagnosticsSnapshot : null } : {}),
+        ...(screenshotFile ? { screenshot: screenshotFile } : {}),
+      };
+      const res = await submitFeedback(payload);
       setMessage("");
       setTouched(false);
       setCategory("BUG");
+      clearScreenshot();
+      setFileError(null);
       closeModal();
       setToast(
         res?.status === "LOGGED_ONLY"
@@ -177,7 +262,7 @@ export function FeedbackModal({ tenantId, variant = "floating" }: FeedbackModalP
         {...({ closedby: "any" } as Record<string, string>)}
         className="w-full max-w-md rounded border border-border bg-card p-0 text-foreground shadow-xl"
       >
-        <form onSubmit={handleSubmit} className="p-5 space-y-4">
+        <form onSubmit={handleSubmit} onPaste={handlePaste} className="p-5 space-y-4">
           <div className="flex items-start justify-between gap-3">
             <div className="space-y-1">
               <h2 id="feedback-modal-title" className="text-base font-bold text-foreground">
@@ -261,6 +346,81 @@ export function FeedbackModal({ tenantId, variant = "floating" }: FeedbackModalP
               </p>
             )}
           </div>
+
+          <div className="space-y-2 rounded border border-border bg-surface/60 p-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <p className="text-xs font-semibold text-foreground">화면 캡처 첨부 (선택)</p>
+                <p className="text-[11px] text-muted-foreground">
+                  Ctrl+V로 붙여넣거나 파일을 고르세요 (PNG/JPEG/WEBP, 2MB 이하).
+                </p>
+              </div>
+              <input
+                ref={fileInputRef}
+                id="feedback-screenshot"
+                name="screenshot"
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                className="sr-only"
+                onChange={(e) => attachScreenshot(e.target.files?.[0])}
+              />
+              <label
+                htmlFor="feedback-screenshot"
+                className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded border border-border bg-card px-2 text-[11px] font-medium text-foreground hover:bg-muted focus-within:ring-2 focus-within:ring-ring"
+              >
+                <ImagePlus className="w-3.5 h-3.5" />
+                이미지 선택
+              </label>
+            </div>
+            <p className="text-[10px] text-warning">
+              첨부 전 서버 연결 키(instance-token) 등 민감 정보가 보이지 않는지 확인해 주세요.
+            </p>
+            {fileError && (
+              <p role="alert" className="text-[11px] text-destructive">
+                {fileError}
+              </p>
+            )}
+            {screenshotFile && screenshotPreviewUrl && (
+              <div className="flex items-center gap-2.5 rounded border border-border bg-card p-2">
+                <img
+                  src={screenshotPreviewUrl}
+                  alt="첨부한 화면 캡처 미리보기"
+                  className="h-12 w-16 rounded border border-border object-cover shrink-0"
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[11px] font-medium text-foreground">{screenshotFile.name}</p>
+                  <p className="text-[10px] text-muted-foreground">{formatBytes(screenshotFile.size)}</p>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={clearScreenshot}
+                  className="h-7 px-2 text-[11px] shrink-0"
+                  aria-label="첨부 이미지 제거"
+                >
+                  제거
+                </Button>
+              </div>
+            )}
+          </div>
+
+          {diagnosticsSnapshot && (
+            <div className="space-y-1 rounded border border-border bg-surface/40 px-3 py-2">
+              <label className="flex items-center gap-2 text-xs text-foreground cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={includeDiagnostics}
+                  onChange={(e) => setIncludeDiagnostics(e.target.checked)}
+                  className="accent-primary"
+                />
+                <span>현재 화면 상태 정보 함께 보내기 (토큰·채널명 제외)</span>
+              </label>
+              <p className="pl-5 text-[10px] font-mono text-muted-foreground">
+                {summarizeDiagnostics(diagnosticsSnapshot)}
+              </p>
+            </div>
+          )}
 
           {errorMsg && (
             <div

@@ -422,8 +422,30 @@ export async function fetchAdminFunnel(
 }
 
 export async function submitFeedback(data: FeedbackRequest): Promise<{ status: string }> {
+  const { screenshot, ...payload } = data;
+  if (screenshot) {
+    const form = new FormData();
+    form.append("payload", JSON.stringify(payload));
+    form.append("screenshot", screenshot);
+    let res: Response;
+    try {
+      // multipart boundary를 브라우저가 자동 생성하도록 Content-Type 헤더를 지정하지 않음
+      res = await fetch(`${API_BASE}/api/v1/feedback`, {
+        method: "POST",
+        credentials: "include",
+        body: form,
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "네트워크 연결 오류";
+      throw new ApiError(0, `API 서버(${API_BASE || window.location.origin})와 연결할 수 없습니다: ${msg}`);
+    }
+    if (!res.ok) {
+      throw await parseErrorResponse(res);
+    }
+    return (await res.json()) as { status: string };
+  }
   return requestJson<{ status: string }>("/api/v1/feedback", {
     method: "POST",
-    body: JSON.stringify(data),
+    body: JSON.stringify(payload),
   });
 }

@@ -207,11 +207,24 @@ export interface FunnelSummaryResponse {
 
 export type FeedbackCategory = "BUG" | "FEATURE" | "UX" | "GENERAL";
 
+export interface FeedbackDiagnostics {
+  activeTab: "workflow" | "onboarding" | "settings" | "audit" | "landing" | "admin";
+  nodeCount?: number;
+  edgeCount?: number;
+  nodeTypeCounts?: Record<string, number>;
+  errorCount?: number;
+  warningCount?: number;
+  zoom?: number;
+  viewport?: string;
+}
+
 export interface FeedbackRequest {
   category: FeedbackCategory;
   message: string;
   tenantId?: string | null;
   pageUrl?: string | null;
+  diagnostics?: FeedbackDiagnostics | null;
+  screenshot?: File | null;
 }
 
 export interface AuditLogItem {
