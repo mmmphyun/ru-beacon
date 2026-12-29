@@ -22,12 +22,26 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.slf4j.LoggerFactory
 import redis.clients.jedis.JedisPooled
 import redis.clients.jedis.StreamEntryID
@@ -60,6 +74,7 @@ class DiscordApiException(
 interface DiscordRestPort {
     suspend fun sendMessage(spec: DiscordSendSpec): String
     suspend fun addRole(guildId: String, userId: String, roleId: String)
+    suspend fun getChannelGuildId(channelId: String): String? = null
 }
 
 class KordDiscordRestPort(private val kord: Kord) : DiscordRestPort {
@@ -100,6 +115,45 @@ class KordDiscordRestPort(private val kord: Kord) : DiscordRestPort {
 
     override suspend fun addRole(guildId: String, userId: String, roleId: String) {
         kord.rest.guild.addRoleToGuildMember(Snowflake(guildId), Snowflake(userId), Snowflake(roleId))
+    }
+
+    override suspend fun getChannelGuildId(channelId: String): String? {
+        return kord.rest.channel.getChannel(Snowflake(channelId)).guildId.value?.toString()
+    }
+}
+
+internal suspend fun <T> executeDiscordWithRetry(
+    maxRetryAttempts: Int = 3,
+    baseBackoffMs: Long = 500L,
+    onRateLimited: () -> Unit = {},
+    block: suspend () -> T
+): T {
+    var attempt = 0
+    while (true) {
+        try {
+            return block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: RestRequestException) {
+            val apiErr = DiscordApiException(e.status.code, extractRetryAfterMs(e), e.message ?: "RestRequestException")
+            if (apiErr.statusCode == 429) onRateLimited()
+            if ((apiErr.statusCode == 429 || apiErr.statusCode in 500..599) && attempt < maxRetryAttempts) {
+                val waitMs = (apiErr.retryAfterMs ?: (baseBackoffMs shl attempt)).coerceAtMost(10_000L)
+                attempt++
+                delay(waitMs)
+            } else {
+                throw apiErr
+            }
+        } catch (e: DiscordApiException) {
+            if (e.statusCode == 429) onRateLimited()
+            if ((e.statusCode == 429 || e.statusCode in 500..599) && attempt < maxRetryAttempts) {
+                val waitMs = (e.retryAfterMs ?: (baseBackoffMs shl attempt)).coerceAtMost(10_000L)
+                attempt++
+                delay(waitMs)
+            } else {
+                throw e
+            }
+        }
     }
 }
 
@@ -148,7 +202,8 @@ class DiscordActionConsumer(
     private val onThrottled: () -> Unit = {},
     private val maxRetryAttempts: Int = 3,
     private val baseBackoffMs: Long = 500L,
-    private val maxDeliveries: Long = 3
+    private val maxDeliveries: Long = 3,
+    private val maxConcurrency: Int = 6
 ) {
     private val log = LoggerFactory.getLogger(DiscordActionConsumer::class.java)
     private val streamKey = RedisNamespaces.STREAM_DISCORD_ACTIONS
@@ -217,42 +272,103 @@ class DiscordActionConsumer(
     }
 
     internal suspend fun processEntries(entries: List<StreamEntry>) {
-        for (entry in entries) {
-            val fields = entry.fields
-            val correlationId = fields["correlation_id"] ?: entry.id.toString()
-            val nodeId = fields["node_id"]?.takeIf { it.isNotBlank() } ?: "default"
-            val idempKey = "idemp:discord:action:$correlationId:$nodeId"
-
-            val acquired = withContext(Dispatchers.IO) {
-                jedis.set(idempKey, "1", SetParams.setParams().nx().ex(86_400L))
-            }
-            if (acquired == null) {
-                withContext(Dispatchers.IO) { jedis.xack(streamKey, groupName, entry.id) }
-                continue
-            }
-
-            try {
-                processSingleAction(fields)
-                withContext(Dispatchers.IO) { jedis.xack(streamKey, groupName, entry.id) }
-            } catch (e: CancellationException) {
-                withContext(NonCancellable + Dispatchers.IO) { runCatching { jedis.del(idempKey) } }
-                throw e
-            } catch (e: DiscordApiException) {
-                if (e.statusCode == 429 || e.statusCode in 500..599) {
-                    handleTransientFailure(entry, idempKey, correlationId, "Discord API ${e.statusCode}: ${e.message}")
-                } else {
-                    log.error("[{}] 영구 오류({}) -> DLQ 격리 및 XACK: entryId={}, err={}", correlationId, e.statusCode, entry.id, e.message)
-                    if (!routeToDlqAndAck(entry, "Discord API ${e.statusCode}: ${e.message}")) {
-                        withContext(NonCancellable + Dispatchers.IO) { runCatching { jedis.del(idempKey) } }
+        val semaphore = Semaphore(maxConcurrency.coerceAtLeast(1))
+        coroutineScope {
+            entries.map { entry ->
+                async {
+                    semaphore.withPermit {
+                        processSingleEntry(entry)
                     }
                 }
-            } catch (e: IllegalArgumentException) {
-                if (!routeToDlqAndAck(entry, "Invalid action payload: ${e.message}")) {
+            }.awaitAll()
+        }
+    }
+
+    private suspend fun processSingleEntry(entry: StreamEntry) {
+        val fields = entry.fields
+        val correlationId = fields["correlation_id"] ?: entry.id.toString()
+        val nodeId = fields["node_id"]?.takeIf { it.isNotBlank() } ?: "default"
+        val idempKey = "idemp:discord:action:$correlationId:$nodeId"
+
+        val acquired = withContext(Dispatchers.IO) {
+            jedis.set(idempKey, "1", SetParams.setParams().nx().ex(86_400L))
+        }
+        if (acquired == null) {
+            withContext(Dispatchers.IO) { jedis.xack(streamKey, groupName, entry.id) }
+            return
+        }
+
+        try {
+            processSingleAction(fields)
+            withContext(Dispatchers.IO) { jedis.xack(streamKey, groupName, entry.id) }
+        } catch (e: CancellationException) {
+            withContext(NonCancellable + Dispatchers.IO) { runCatching { jedis.del(idempKey) } }
+            throw e
+        } catch (e: DiscordApiException) {
+            if (e.statusCode == 429 || e.statusCode in 500..599) {
+                handleTransientFailure(entry, idempKey, correlationId, "Discord API ${e.statusCode}: ${e.message}")
+            } else {
+                log.error("[{}] 영구 오류({}) -> DLQ 격리 및 XACK: entryId={}, err={}", correlationId, e.statusCode, entry.id, e.message)
+                if (!routeToDlqAndAck(entry, "Discord API ${e.statusCode}: ${e.message}")) {
                     withContext(NonCancellable + Dispatchers.IO) { runCatching { jedis.del(idempKey) } }
                 }
-            } catch (e: Exception) {
-                handleTransientFailure(entry, idempKey, correlationId, "Transient error: ${e.message}")
             }
+        } catch (e: IllegalArgumentException) {
+            if (!routeToDlqAndAck(entry, "Invalid action payload: ${e.message}")) {
+                withContext(NonCancellable + Dispatchers.IO) { runCatching { jedis.del(idempKey) } }
+            }
+        } catch (e: Exception) {
+            handleTransientFailure(entry, idempKey, correlationId, "Transient error: ${e.message}")
+        }
+    }
+
+    /**
+     * 대상 channel_id가 해당 tenant_id 길드 소속인지 이중 검증 (C-02 Fail-Closed).
+     * resolver가 null인 단위 테스트에서는 스노우플레이크 검증만 수행함.
+     */
+    private suspend fun verifyChannelOwnership(tenantId: String, channelId: String) {
+        if (!snowflakeRegex.matches(channelId)) {
+            throw IllegalArgumentException("Invalid channel_id snowflake: $channelId")
+        }
+        val activeResolver = resolver ?: return
+        val expectedGuildId = activeResolver.resolveGuildId(tenantId)
+            ?: throw IllegalArgumentException("Cannot resolve guild_id for tenant=$tenantId")
+
+        val guildChannelsKey = RedisNamespaces.discordGuildChannelsKey(expectedGuildId)
+        val cachedList = withContext(Dispatchers.IO) {
+            runCatching { jedis.get(guildChannelsKey) }.getOrNull()
+        }
+        if (!cachedList.isNullOrBlank()) {
+            val ids = runCatching {
+                RuBeaconJson.default.parseToJsonElement(cachedList).jsonArray
+                    .mapNotNull { it.jsonObject["id"]?.jsonPrimitive?.contentOrNull }
+                    .toSet()
+            }.getOrNull()
+            if (ids != null && channelId in ids) return
+        }
+
+        val reverseKey = RedisNamespaces.discordChannelGuildKey(channelId)
+        val cachedGuild = withContext(Dispatchers.IO) {
+            runCatching { jedis.get(reverseKey) }.getOrNull()
+        }
+        val actualGuildId = if (cachedGuild != null) {
+            cachedGuild.takeUnless { it == "__NONE__" }
+        } else {
+            val fetched = restPort?.getChannelGuildId(channelId)
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    if (fetched != null) {
+                        jedis.setex(reverseKey, 300L, fetched)
+                    } else {
+                        jedis.setex(reverseKey, 30L, "__NONE__")
+                    }
+                }
+            }
+            fetched
+        }
+
+        if (actualGuildId != expectedGuildId) {
+            throw IllegalArgumentException("channel_id=$channelId does not belong to tenant=$tenantId guild=$expectedGuildId")
         }
     }
 
@@ -264,6 +380,7 @@ class DiscordActionConsumer(
         when (action) {
             "SEND_MESSAGE" -> {
                 val channelId = fields["channel_id"]?.takeIf { it.isNotBlank() } ?: return
+                verifyChannelOwnership(tenantId, channelId)
                 val content = sanitizeMentions(fields["content"]?.takeIf { it.isNotBlank() } ?: return).take(1900)
                 if (!tryDispatchOrThrottle(channelId, content)) return
                 val msgId = sendWithRetry(DiscordSendSpec(channelId = channelId, content = content))
@@ -271,6 +388,7 @@ class DiscordActionConsumer(
             }
             "SEND_EMBED" -> {
                 val channelId = fields["channel_id"]?.takeIf { it.isNotBlank() } ?: return
+                verifyChannelOwnership(tenantId, channelId)
                 val title = sanitizeMentions(fields["embed_title"] ?: fields["title"] ?: "")
                 val desc = sanitizeMentions(fields["embed_description"] ?: fields["description"] ?: "")
                 val color = (fields["embed_color"] ?: fields["color"])?.toIntOrNull() ?: 5793266
@@ -287,6 +405,7 @@ class DiscordActionConsumer(
             }
             "PUBLISH_PANEL" -> {
                 val channelId = fields["channel_id"]?.takeIf { it.isNotBlank() } ?: return
+                verifyChannelOwnership(tenantId, channelId)
                 val title = sanitizeMentions(fields["embed_title"] ?: "")
                 val desc = sanitizeMentions(fields["embed_description"] ?: "")
                 val color = fields["embed_color"]?.toIntOrNull() ?: 5793266
@@ -316,6 +435,7 @@ class DiscordActionConsumer(
             }
             "ADMIN_2FA_MONITOR" -> {
                 val channelId = fields["channel_id"]?.takeIf { it.isNotBlank() } ?: return
+                verifyChannelOwnership(tenantId, channelId)
                 val playerName = sanitizeMentions(fields["player_name"] ?: "Unknown")
                 val playerUuid = fields["player_uuid"] ?: ""
                 val world = fields["world"] ?: "unknown"
@@ -355,35 +475,8 @@ class DiscordActionConsumer(
         return executeWithRetry { port.sendMessage(spec) }
     }
 
-    private suspend fun <T> executeWithRetry(block: suspend () -> T): T {
-        var attempt = 0
-        while (true) {
-            try {
-                return block()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: RestRequestException) {
-                val apiErr = DiscordApiException(e.status.code, extractRetryAfterMs(e), e.message ?: "RestRequestException")
-                if (apiErr.statusCode == 429) onRateLimited()
-                if ((apiErr.statusCode == 429 || apiErr.statusCode in 500..599) && attempt < maxRetryAttempts) {
-                    val waitMs = (apiErr.retryAfterMs ?: (baseBackoffMs shl attempt)).coerceAtMost(10_000L)
-                    attempt++
-                    delay(waitMs)
-                } else {
-                    throw apiErr
-                }
-            } catch (e: DiscordApiException) {
-                if (e.statusCode == 429) onRateLimited()
-                if ((e.statusCode == 429 || e.statusCode in 500..599) && attempt < maxRetryAttempts) {
-                    val waitMs = (e.retryAfterMs ?: (baseBackoffMs shl attempt)).coerceAtMost(10_000L)
-                    attempt++
-                    delay(waitMs)
-                } else {
-                    throw e
-                }
-            }
-        }
-    }
+    private suspend fun <T> executeWithRetry(block: suspend () -> T): T =
+        executeDiscordWithRetry(maxRetryAttempts, baseBackoffMs, onRateLimited, block)
 
     private suspend fun publishAck(
         fields: Map<String, String>,
@@ -449,7 +542,8 @@ class DiscordActionConsumer(
                 "original_stream" to streamKey,
                 "original_entry_id" to entry.id.toString(),
                 "reason" to reason.take(512),
-                "failed_at" to Instant.now().toString()
+                "failed_at" to Instant.now().toString(),
+                "payload" to RuBeaconJson.default.encodeToString(entry.fields)
             )
             jedis.xadd(
                 RedisNamespaces.STREAM_EVENTS_DLQ,

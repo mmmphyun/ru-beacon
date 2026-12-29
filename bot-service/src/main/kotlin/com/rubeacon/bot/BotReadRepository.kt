@@ -40,13 +40,18 @@ data class BotModalSchema(
     val fields: List<BotModalField>
 )
 
-fun createBotReadDataSource(url: String, user: String, pass: String): DataSource {
+fun createBotReadDataSource(
+    url: String,
+    user: String,
+    pass: String,
+    maxPoolSize: Int = System.getenv("DB_POOL_MAX_SIZE")?.toIntOrNull() ?: 2
+): DataSource {
     val config = HikariConfig().apply {
         jdbcUrl = url
         username = user
         password = pass
         driverClassName = "org.postgresql.Driver"
-        maximumPoolSize = 4
+        maximumPoolSize = maxPoolSize.coerceAtLeast(1)
         minimumIdle = 1
         isReadOnly = true
         connectionTimeout = 3_000L

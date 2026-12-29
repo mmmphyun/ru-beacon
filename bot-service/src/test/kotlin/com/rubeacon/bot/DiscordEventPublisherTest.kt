@@ -49,4 +49,24 @@ class DiscordEventPublisherTest : BaseBotIntegrationTest() {
         assertEquals(envelope.eventId, decoded.eventId)
         assertEquals(tenantId, decoded.tenantId)
     }
+
+    @Test
+    fun `유저 인터랙션 쿨다운과 테넌트 일일 쿼터 초과 드롭이 동작해야 한다`() = runBlocking {
+        val tenantId = "tenant_q_${UUID.randomUUID().toString().take(6)}"
+        val blocked = java.util.concurrent.atomic.AtomicInteger(0)
+        val limitedPublisher = DiscordEventPublisher(
+            jedis = jedis,
+            dailyEventQuotaLimit = 2L,
+            onDailyQuotaBlocked = { blocked.incrementAndGet() }
+        )
+        // 쿨다운 확인
+        kotlin.test.assertTrue(limitedPublisher.tryAcquireInteractionCooldown(tenantId, "u1", cooldownSec = 10L))
+        kotlin.test.assertFalse(limitedPublisher.tryAcquireInteractionCooldown(tenantId, "u1", cooldownSec = 10L))
+        // 일일 쿼터(2건) 초과 시 3번째는 null 반환
+        val e1 = DiscordEventNormalizer.normalizeCommand(tenantId, "u1", "attend", emptyMap(), "i1")
+        assertNotNull(limitedPublisher.publish(e1))
+        assertNotNull(limitedPublisher.publish(e1.copy(eventId = "ev2", correlationId = "c2", idempotencyKey = "k2")))
+        kotlin.test.assertNull(limitedPublisher.publish(e1.copy(eventId = "ev3", correlationId = "c3", idempotencyKey = "k3")))
+        assertEquals(1, blocked.get())
+    }
 }

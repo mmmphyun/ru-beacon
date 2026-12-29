@@ -102,4 +102,40 @@ class ChatRelayBridgeTest : BaseBotIntegrationTest() {
         assertTrue(sent.single().second.startsWith("**[{message}]** "))
         assertTrue(sent.single().second.length <= 1900)
     }
+
+    @Test
+    fun `채팅 릴레이는 429 Retry-After 백오프 재시도와 연속 메시지 병합 스로틀링을 수행해야 한다`() = runBlocking {
+        val attempts = java.util.concurrent.atomic.AtomicInteger(0)
+        val delivered = CopyOnWriteArrayList<String>()
+        val resolver = GuildTenantResolver(jedis, readRepository)
+        val bridge = ChatRelayBridge(
+            jedis = jedis,
+            resolver = resolver,
+            sendToDiscord = { _, content ->
+                if (attempts.incrementAndGet() == 1) {
+                    throw com.rubeacon.bot.consumer.DiscordApiException(429, 20L, "rate limited")
+                }
+                delivered.add(content)
+            },
+            throttleBuffer = com.rubeacon.bot.consumer.ChannelThrottleBuffer(
+                windowMs = 150L,
+                maxImmediatePerWindow = 1,
+                formatBatch = { it.joinToString("\n") }
+            )
+        )
+        try {
+            val base = ChatRelayBroadcastMessage(
+                tenantId = "tenant_chat",
+                payload = ChatRelayPayload(direction = "MC_TO_DISCORD", author = "Steve", message = "m1")
+            )
+            assertTrue(bridge.handlePubSubMessage(RuBeaconJson.default.encodeToString(base)))
+            assertTrue(bridge.handlePubSubMessage(RuBeaconJson.default.encodeToString(base.copy(payload = base.payload.copy(message = "m2")))))
+            assertTrue(bridge.handlePubSubMessage(RuBeaconJson.default.encodeToString(base.copy(payload = base.payload.copy(message = "m3")))))
+            kotlinx.coroutines.delay(350L)
+            assertEquals(2, delivered.size, "1건 즉시 발송(429 재시도 성공) + 2건 병합 1건 발송")
+            assertTrue(delivered[1].contains("m2") && delivered[1].contains("m3"))
+        } finally {
+            bridge.close()
+        }
+    }
 }

@@ -1,5 +1,7 @@
 package com.rubeacon.bot
 
+import com.rubeacon.bot.consumer.ChannelThrottleBuffer
+import com.rubeacon.bot.consumer.executeDiscordWithRetry
 import com.rubeacon.bot.consumer.sanitizeMentions
 import com.rubeacon.common.redis.RedisNamespaces
 import com.rubeacon.common.serialization.RuBeaconJson
@@ -9,9 +11,13 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import org.slf4j.LoggerFactory
@@ -27,9 +33,18 @@ class ChatRelayBridge(
     private val jedis: JedisPooled?,
     private val resolver: GuildTenantResolver,
     private val sendToDiscord: suspend (channelId: String, content: String) -> Unit,
-    private val onRelayed: () -> Unit = {}
+    private val onRelayed: () -> Unit = {},
+    private val onRateLimited: () -> Unit = {},
+    private val throttleBuffer: ChannelThrottleBuffer = ChannelThrottleBuffer(
+        windowMs = 2_000L,
+        maxImmediatePerWindow = 2,
+        formatBatch = { lines -> lines.joinToString("\n").take(1_900) }
+    ),
+    maxConcurrency: Int = 4
 ) {
     private val log = LoggerFactory.getLogger(ChatRelayBridge::class.java)
+    private val flushScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val sendSemaphore = Semaphore(maxConcurrency.coerceAtLeast(1))
 
     @Volatile
     private var sub: JedisPubSub? = null
@@ -110,9 +125,23 @@ class ChatRelayBridge(
             .let { sanitizeMentions(it) }
             .take(1900)
 
-        sendToDiscord(targetChannelId, rendered)
-        onRelayed()
+        if (throttleBuffer.tryAcquireImmediate(targetChannelId)) {
+            dispatchWithThrottle(targetChannelId, rendered)
+        } else {
+            throttleBuffer.enqueueSummary(targetChannelId, rendered, flushScope) { target, merged, _ ->
+                dispatchWithThrottle(target, merged)
+            }
+        }
         return true
+    }
+
+    private suspend fun dispatchWithThrottle(channelId: String, content: String) {
+        sendSemaphore.withPermit {
+            executeDiscordWithRetry(maxRetryAttempts = 3, baseBackoffMs = 500L, onRateLimited = onRateLimited) {
+                sendToDiscord(channelId, content)
+            }
+            onRelayed()
+        }
     }
 
     fun startSubscriber(scope: CoroutineScope): Job {
@@ -153,5 +182,11 @@ class ChatRelayBridge(
     fun stopSubscriber() {
         runCatching { sub?.unsubscribe() }
         sub = null
+    }
+
+    fun close() {
+        stopSubscriber()
+        throttleBuffer.close()
+        flushScope.cancel()
     }
 }

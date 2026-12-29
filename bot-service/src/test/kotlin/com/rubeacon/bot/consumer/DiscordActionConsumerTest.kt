@@ -215,9 +215,11 @@ class DiscordActionConsumerTest : BaseBotIntegrationTest() {
         )
         assertEquals(listOf(Triple(sampleGuild, sampleUser, sampleRole)), port.roles)
 
+        jedis.setex(RedisNamespaces.discordGuildChannelsKey(sampleGuild), 300, """[{"id":"888999000111222333","name":"admin","type":0}]""")
         consumer.processSingleAction(
             mapOf(
                 "action" to "ADMIN_2FA_MONITOR",
+                "tenant_id" to "tenant_role",
                 "channel_id" to "888999000111222333",
                 "player_name" to "Admin@everyone",
                 "player_uuid" to "00000000-0000-0000-0000-000000000001",
@@ -251,8 +253,9 @@ class DiscordActionConsumerTest : BaseBotIntegrationTest() {
         assertEquals(1L, jedis.xlen(RedisNamespaces.STREAM_EVENTS_DLQ))
 
         // 2) 동일 correlation_id + 상이한 워크플로우 node_id(wf_1:n1, wf_2:n1) 비충돌
-        jedis.xadd(streamKey, XAddParams.xAddParams(), mapOf("action" to "SEND_MESSAGE", "channel_id" to "112233445566778899", "content" to "w1", "correlation_id" to "c_wf", "node_id" to "wf_1:n1"))
-        jedis.xadd(streamKey, XAddParams.xAddParams(), mapOf("action" to "SEND_MESSAGE", "channel_id" to "112233445566778899", "content" to "w2", "correlation_id" to "c_wf", "node_id" to "wf_2:n1"))
+        jedis.setex(RedisNamespaces.discordGuildChannelsKey(sampleGuild), 300, """[{"id":"112233445566778899","name":"general","type":0}]""")
+        jedis.xadd(streamKey, XAddParams.xAddParams(), mapOf("action" to "SEND_MESSAGE", "tenant_id" to "tenant_idor", "channel_id" to "112233445566778899", "content" to "w1", "correlation_id" to "c_wf", "node_id" to "wf_1:n1"))
+        jedis.xadd(streamKey, XAddParams.xAddParams(), mapOf("action" to "SEND_MESSAGE", "tenant_id" to "tenant_idor", "channel_id" to "112233445566778899", "content" to "w2", "correlation_id" to "c_wf", "node_id" to "wf_2:n1"))
         consumer.processEntries(readGroupEntries(2))
         assertEquals(2, port.sent.size)
 
@@ -260,6 +263,7 @@ class DiscordActionConsumerTest : BaseBotIntegrationTest() {
         consumer.processSingleAction(
             mapOf(
                 "action" to "SEND_EMBED",
+                "tenant_id" to "tenant_idor",
                 "channel_id" to "112233445566778899",
                 "embed_title" to "제목",
                 "embed_fields_json" to """[{"name":"@here","value":"@everyone 테스트","inline":false}]"""
@@ -304,5 +308,40 @@ class DiscordActionConsumerTest : BaseBotIntegrationTest() {
         fakeNow = 200L
         assertTrue(buf.tryAcquireImmediate("ch2"), "만료 채널 정리 후 신규 채널 허용")
         buf.close()
+
+        // 7) 크로스 길드 channel_id 하이재킹 DLQ 거부 및 원본 payload 보존 (C-02, L-02)
+        jedis.del(RedisNamespaces.STREAM_EVENTS_DLQ)
+        jedis.setex("rubeacon:tenant-guild:tenant_owner_a", 300, "100000000000000001")
+        jedis.setex(RedisNamespaces.discordChannelGuildKey("999999999999999999"), 300, "200000000000000002")
+        val chResolver = com.rubeacon.bot.GuildTenantResolver(jedis, readRepository)
+        val hijackConsumer = DiscordActionConsumer(jedis = jedis, restPort = FakeRestPort(), resolver = chResolver)
+        val sentSpy = java.util.concurrent.atomic.AtomicInteger(0)
+        val hijackPort = object : DiscordRestPort {
+            override suspend fun sendMessage(spec: DiscordSendSpec): String {
+                sentSpy.incrementAndGet()
+                return "msg_should_not_send"
+            }
+            override suspend fun addRole(guildId: String, userId: String, roleId: String) = Unit
+            override suspend fun getChannelGuildId(channelId: String): String = "200000000000000002"
+        }
+        val spyConsumer = DiscordActionConsumer(jedis = jedis, restPort = hijackPort, resolver = chResolver)
+        jedis.xadd(
+            streamKey,
+            XAddParams.xAddParams(),
+            mapOf(
+                "action" to "SEND_MESSAGE",
+                "tenant_id" to "tenant_owner_a",
+                "channel_id" to "999999999999999999",
+                "content" to "hijack",
+                "correlation_id" to "c_hijack_ch",
+                "node_id" to "n1"
+            )
+        )
+        spyConsumer.processEntries(readGroupEntries(1))
+        assertEquals(0, sentSpy.get(), "타 길드 채널 하이재킹은 발송되지 않아야 합니다")
+        val dlqEntries = jedis.xrange(RedisNamespaces.STREAM_EVENTS_DLQ, "-", "+")
+        assertEquals(1, dlqEntries.size)
+        assertTrue(dlqEntries[0].fields["payload"]?.contains("999999999999999999") == true, "DLQ에 원본 payload가 보존되어야 합니다")
+        assertTrue(hijackConsumer !== spyConsumer)
     }
 }

@@ -11,12 +11,18 @@ import java.util.concurrent.ConcurrentHashMap
  * 채널당 고정 윈도우(기본 5초 4건) 초과 메시지를 버퍼링해 요약 1건으로 병합 발송하는 스로틀러.
  * OOM 방어를 위해 채널당 최대 20건, 전체 최대 1,000채널 상한을 강제함.
  */
+private fun defaultSummaryFormatter(batch: List<String>): String = buildString {
+    append("**[요약 알림]** 최근 ${batch.size}건이 병합되었습니다:\n")
+    batch.forEach { append("- ").append(it).append('\n') }
+}.trim().take(1900)
+
 class ChannelThrottleBuffer(
     private val windowMs: Long = 5_000L,
     private val maxImmediatePerWindow: Int = 4,
     private val maxLinesPerChannel: Int = 20,
     private val maxChannels: Int = 1_000,
-    private val nowMs: () -> Long = System::currentTimeMillis
+    private val nowMs: () -> Long = System::currentTimeMillis,
+    private val formatBatch: (List<String>) -> String = ::defaultSummaryFormatter
 ) {
     private val log = LoggerFactory.getLogger(ChannelThrottleBuffer::class.java)
 
@@ -43,19 +49,14 @@ class ChannelThrottleBuffer(
         val now = nowMs()
         evictExpiredIfNeeded(now)
         val state = states.compute(channelId) { _, existing ->
-            if (existing == null) {
-                if (states.size >= maxChannels) return@compute null
-                ChannelState(now, 0)
-            } else {
-                if (now - existing.windowStartMs >= windowMs) {
-                    existing.windowStartMs = now
-                    existing.sentCount = 0
-                }
-                existing
-            }
+            existing ?: if (states.size >= maxChannels) null else ChannelState(now, 0)
         } ?: return false
 
         synchronized(state) {
+            if (now - state.windowStartMs >= windowMs) {
+                state.windowStartMs = now
+                state.sentCount = 0
+            }
             if (state.sentCount < maxImmediatePerWindow) {
                 state.sentCount++
                 return true
@@ -97,10 +98,7 @@ class ChannelThrottleBuffer(
                         state.sentCount = if (batch.isNotEmpty()) 1 else 0
                     }
                     if (batch.isNotEmpty()) {
-                        val merged = buildString {
-                            append("**[요약 알림]** 최근 ${batch.size}건이 병합되었습니다:\n")
-                            batch.forEach { append("- ").append(it).append('\n') }
-                        }.trim().take(1900)
+                        val merged = formatBatch(batch).take(1900)
                         runCatching { onFlush(channelId, merged, batch.size) }
                             .onFailure { log.warn("채널 요약 병합 발송 실패: channelId={}, error={}", channelId, it.message) }
                     }

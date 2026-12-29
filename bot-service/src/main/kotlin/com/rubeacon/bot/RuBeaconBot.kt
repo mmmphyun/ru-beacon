@@ -68,7 +68,8 @@ class RuBeaconBot(
             sendToDiscord = { channelId, content ->
                 restPort.sendMessage(DiscordSendSpec(channelId = channelId, content = content))
             },
-            onRelayed = { metricsServer.chatRelayCounter.increment() }
+            onRelayed = { metricsServer.chatRelayCounter.increment() },
+            onRateLimited = { metricsServer.discord429Counter.increment() }
         )
         this.chatRelayBridge = relayBridge
 
@@ -127,6 +128,10 @@ class RuBeaconBot(
                     deferred.respond { content = DiscordResponseRenderer.guildNotRegistered() }
                     return@on
                 }
+                if (!publisher.tryAcquireInteractionCooldown(tenantId, userId, cooldownSec = 3L)) {
+                    deferred.respond { content = DiscordResponseRenderer.error("요청이 너무 빠릅니다. 잠시 후 다시 시도해 주세요.") }
+                    return@on
+                }
 
                 when (commandName) {
                     "verify" -> {
@@ -162,6 +167,10 @@ class RuBeaconBot(
                 val tenantId = resolver.resolveTenantId(guildId)
                 if (tenantId == null) {
                     interaction.deferEphemeralResponse().respond { content = DiscordResponseRenderer.guildNotRegistered() }
+                    return@on
+                }
+                if (!publisher.tryAcquireInteractionCooldown(tenantId, userId, cooldownSec = 2L)) {
+                    interaction.deferEphemeralResponse().respond { content = DiscordResponseRenderer.error("요청이 너무 빠릅니다. 잠시 후 다시 시도해 주세요.") }
                     return@on
                 }
 
@@ -214,6 +223,10 @@ class RuBeaconBot(
                     deferred.respond { content = DiscordResponseRenderer.guildNotRegistered() }
                     return@on
                 }
+                if (!publisher.tryAcquireInteractionCooldown(tenantId, userId, cooldownSec = 3L)) {
+                    deferred.respond { content = DiscordResponseRenderer.error("요청이 너무 빠릅니다. 잠시 후 다시 시도해 주세요.") }
+                    return@on
+                }
                 publisher.publish(DiscordEventNormalizer.normalizeModal(tenantId, userId, modalId, textInputs, interactionId))
                 deferred.respond { content = DiscordResponseRenderer.interactionAcknowledged(modalId) }
             } catch (e: Exception) {
@@ -240,7 +253,7 @@ class RuBeaconBot(
 
     suspend fun shutdown() {
         log.info("RuBeaconBot 안전 종료 시작...")
-        chatRelayBridge?.stopSubscriber()
+        chatRelayBridge?.close()
         chatRelayJob?.cancel()
         actionConsumer?.stop()
         metricsServer.stop()
@@ -250,9 +263,24 @@ class RuBeaconBot(
     }
 }
 
+fun createBotJedisPooled(
+    host: String,
+    port: Int,
+    password: String = "",
+    maxTotal: Int = 20
+): JedisPooled {
+    val poolConfig = org.apache.commons.pool2.impl.GenericObjectPoolConfig<redis.clients.jedis.Connection>().apply {
+        this.maxTotal = maxTotal
+    }
+    val clientConfig = redis.clients.jedis.DefaultJedisClientConfig.builder().apply {
+        if (password.isNotBlank()) password(password)
+    }.build()
+    return JedisPooled(redis.clients.jedis.HostAndPort(host, port), clientConfig, poolConfig)
+}
+
 suspend fun main() {
     val config = DiscordBotConfig()
-    val jedis = runCatching { JedisPooled(config.redisHost, config.redisPort) }.getOrNull()
+    val jedis = runCatching { createBotJedisPooled(config.redisHost, config.redisPort, config.redisPassword) }.getOrNull()
     var dataSource: DataSource? = null
     val readRepository = if (config.databaseUrl.isNotBlank() && config.databasePassword.isNotBlank()) {
         runCatching {
