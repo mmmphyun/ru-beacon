@@ -52,7 +52,10 @@ export function AdminConsoleClient({
       setFunnelData(res);
     } catch (err) {
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-        setFunnelError("2차 관리자 시크릿 인증이 유효하지 않습니다. 다시 잠금 해제해 주세요.");
+        const authMsg = "2차 관리자 시크릿 인증이 유효하지 않습니다. 다시 잠금 해제해 주세요.";
+        setFunnelError(authMsg);
+        setErrorMsg(authMsg);
+        setIsUnlocked(false);
       } else {
         setFunnelError(err instanceof ApiError ? err.message : "퍼널 집계 데이터를 불러오지 못했습니다.");
       }

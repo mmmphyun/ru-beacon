@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { NextRequest } from "next/server";
+import nextConfig from "../../next.config.mjs";
 import { buildContentSecurityPolicy, middleware } from "@/middleware";
 
 describe("CSP Middleware", () => {
@@ -19,5 +20,13 @@ describe("CSP Middleware", () => {
     expect(csp1).toContain("nonce-");
     expect(csp2).toContain("nonce-");
     expect(csp1).not.toBe(csp2);
+  });
+
+  it("next.config.mjs 정적 headers()는 Nonce CSP와 충돌하는 Content-Security-Policy를 중복 설정하지 않는다", async () => {
+    const headerRules = (await nextConfig.headers?.()) ?? [];
+    const cspHeaders = headerRules.flatMap((rule) =>
+      rule.headers.filter((h) => h.key.toLowerCase() === "content-security-policy")
+    );
+    expect(cspHeaders).toHaveLength(0);
   });
 });

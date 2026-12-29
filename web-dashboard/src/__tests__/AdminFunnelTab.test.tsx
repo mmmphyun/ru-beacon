@@ -86,13 +86,14 @@ describe("AdminConsoleClient Funnel Tab", () => {
     });
   });
 
-  it("401/403 오류 시 재인증 안내 오류 메시지를 노출해야 한다", async () => {
+  it("401/403 오류 시 잠금 화면으로 전환하고 재인증 안내 오류 메시지를 노출해야 한다", async () => {
     vi.mocked(api.fetchAdminFunnel).mockRejectedValueOnce(new api.ApiError(403, "Forbidden"));
     render(<AdminConsoleClient initialAdminVerified={true} />);
     fireEvent.click(screen.getByRole("button", { name: /유저 퍼널 집계/ }));
 
     await waitFor(() => {
       expect(screen.getByRole("alert").textContent).toContain("2차 관리자 시크릿");
+      expect(screen.getByPlaceholderText(/2차 인증키/)).toBeDefined();
     });
   });
 });
