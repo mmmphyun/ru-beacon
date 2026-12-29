@@ -149,6 +149,29 @@ object VariableResolver {
         }
     }
 
+    private val COMMAND_ARG_REGEX = Regex("^[A-Za-z0-9_.:-]{1,64}$")
+
+    /**
+     * MINECRAFT_DISPATCH_COMMAND 전용 변수 치환.
+     * 공백·제어문자·세미콜론·타겟 셀렉터(@a/@e 등) 인자 인젝션을 차단함.
+     */
+    fun resolveCommand(template: String, context: WorkflowContext): String {
+        val defaults = extractDefaultVariables(context)
+        val allVars = defaults + context.variables.mapValues { it.value?.toString() ?: "" }
+
+        return PLACEHOLDER_REGEX.replace(template) { matchResult ->
+            val key = matchResult.groupValues[1]
+            val raw = allVars[key]
+                ?: throw IllegalArgumentException("Unresolved variable '{$key}' in template: '$template'")
+            if (raw.startsWith("@") || !COMMAND_ARG_REGEX.matches(raw)) {
+                throw IllegalArgumentException(
+                    "Disallowed command variable value for '{$key}': only [A-Za-z0-9_.:-] (1-64 chars) allowed"
+                )
+            }
+            raw
+        }
+    }
+
     /**
      * 워크플로우 배포 시 사전 유효성 검증용 메서드 (Modal_* 접두사 허용).
      */

@@ -147,13 +147,16 @@ class MinecraftDispatchCommandExecutor(
     private val jedis: JedisPooled? = null
 ) : NodeExecutor {
     override val supportedNodeType: String = "MINECRAFT_DISPATCH_COMMAND"
-    val dispatchedCommands = mutableListOf<Map<String, String>>()
 
     override suspend fun execute(context: WorkflowContext, inputs: Map<String, JsonElement>): NodeResult {
         val commandTemplate = inputs["command"]?.jsonPrimitive?.contentOrNull
             ?: return NodeResult.Failure("Missing required input 'command'", "INVALID_INPUT")
         val instanceId = inputs["instance_id"]?.jsonPrimitive?.contentOrNull ?: "all"
-        val resolvedCommand = VariableResolver.resolve(commandTemplate, context)
+        val resolvedCommand = try {
+            VariableResolver.resolveCommand(commandTemplate, context)
+        } catch (e: IllegalArgumentException) {
+            return NodeResult.Failure(e.message ?: "Invalid command variable", "INVALID_INPUT")
+        }
 
         val message = mapOf(
             "request_id" to "cmd_${UUID.randomUUID().toString().take(12)}",
@@ -162,7 +165,6 @@ class MinecraftDispatchCommandExecutor(
             "command" to resolvedCommand,
             "correlation_id" to context.correlationId
         )
-        dispatchedCommands.add(message)
         if (jedis != null) {
             withContext(Dispatchers.IO) {
                 jedis.xadd(
@@ -183,7 +185,6 @@ class DiscordSendMessageExecutor(
     private val jedis: JedisPooled? = null
 ) : NodeExecutor {
     override val supportedNodeType: String = "DISCORD_SEND_MESSAGE"
-    val sentMessages = mutableListOf<Map<String, String>>()
 
     override suspend fun execute(context: WorkflowContext, inputs: Map<String, JsonElement>): NodeResult {
         val channelId = inputs["channel_id"]?.jsonPrimitive?.contentOrNull?.trim()
@@ -202,7 +203,6 @@ class DiscordSendMessageExecutor(
         val payload = baseDiscordAckFields("SEND_MESSAGE", context, channelId, channelName).apply {
             put("content", resolvedMessage)
         }
-        sentMessages.add(payload)
         if (jedis != null) {
             withContext(Dispatchers.IO) {
                 jedis.xadd(
@@ -223,7 +223,6 @@ class DiscordSendEmbedExecutor(
     private val jedis: JedisPooled? = null
 ) : NodeExecutor {
     override val supportedNodeType: String = "DISCORD_SEND_EMBED"
-    val sentEmbeds = mutableListOf<Map<String, String>>()
 
     override suspend fun execute(context: WorkflowContext, inputs: Map<String, JsonElement>): NodeResult {
         val channelId = inputs["channel_id"]?.jsonPrimitive?.contentOrNull?.trim()
@@ -313,7 +312,6 @@ class DiscordSendEmbedExecutor(
             if (!resolvedFieldsJson.isNullOrBlank()) put("embed_fields_json", resolvedFieldsJson)
             if (!buttonsJson.isNullOrBlank()) put("buttons_json", buttonsJson)
         }
-        sentEmbeds.add(payload)
         if (jedis != null) {
             withContext(Dispatchers.IO) {
                 jedis.xadd(
@@ -334,7 +332,6 @@ class DiscordAddRoleExecutor(
     private val jedis: JedisPooled? = null
 ) : NodeExecutor {
     override val supportedNodeType: String = "DISCORD_ADD_ROLE"
-    val roleActions = mutableListOf<Map<String, String>>()
 
     override suspend fun execute(context: WorkflowContext, inputs: Map<String, JsonElement>): NodeResult {
         val roleId = inputs["role_id"]?.jsonPrimitive?.contentOrNull?.trim()
@@ -359,7 +356,6 @@ class DiscordAddRoleExecutor(
             "node_id" to scopedNodeId
         )
         if (!context.workflowId.isNullOrBlank()) payload["workflow_id"] = context.workflowId
-        roleActions.add(payload)
         if (jedis != null) {
             withContext(Dispatchers.IO) {
                 jedis.xadd(

@@ -37,8 +37,6 @@ dependencies {
     implementation("org.jetbrains.exposed:exposed-json:$exposedVersion")
     implementation("org.postgresql:postgresql:42.7.3")
     implementation("com.zaxxer:HikariCP:5.1.0")
-    implementation("org.flywaydb:flyway-core:10.11.0")
-    implementation("org.flywaydb:flyway-database-postgresql:10.11.0")
 
     // Redis
     implementation("redis.clients:jedis:5.1.2")
@@ -51,6 +49,8 @@ dependencies {
     testImplementation("org.junit.jupiter:junit-jupiter:5.10.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.0")
     testImplementation("io.ktor:ktor-server-test-host:$ktorVersion")
+    testImplementation("org.flywaydb:flyway-core:10.11.0")
+    testImplementation("org.flywaydb:flyway-database-postgresql:10.11.0")
 
     // Testcontainers
     testImplementation("org.testcontainers:testcontainers:$testcontainersVersion")
@@ -65,6 +65,10 @@ tasks.withType<Test> {
     environment("TESTCONTAINERS_RYUK_DISABLED", "true")
     systemProperty("api.version", "1.44")
     systemProperty("docker.version", "1.44")
+    systemProperty(
+        "rubeacon.migrations.dir",
+        rootProject.file("api-service/src/main/resources/db/migration").absolutePath
+    )
     useJUnitPlatform()
 }
 

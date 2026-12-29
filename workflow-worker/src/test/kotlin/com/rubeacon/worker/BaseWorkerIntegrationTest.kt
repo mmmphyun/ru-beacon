@@ -74,8 +74,11 @@ abstract class BaseWorkerIntegrationTest {
         }
 
         private fun runFlyway(ds: DataSource) {
+            val migrationsDir = System.getProperty("rubeacon.migrations.dir")
+                ?: error("rubeacon.migrations.dir system property is required")
             Flyway.configure()
                 .dataSource(ds)
+                .locations("filesystem:$migrationsDir")
                 .load()
                 .migrate()
         }

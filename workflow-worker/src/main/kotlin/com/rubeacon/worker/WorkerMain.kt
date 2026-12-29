@@ -39,29 +39,48 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
-import org.flywaydb.core.Flyway
 import org.jetbrains.exposed.sql.Database
 import org.slf4j.LoggerFactory
+import org.apache.commons.pool2.impl.GenericObjectPoolConfig
+import redis.clients.jedis.Connection
+import redis.clients.jedis.DefaultJedisClientConfig
+import redis.clients.jedis.HostAndPort
 import redis.clients.jedis.JedisPooled
 import javax.sql.DataSource
 
-fun createWorkerDataSource(url: String, user: String, pass: String): DataSource {
+fun createWorkerDataSource(
+    url: String,
+    user: String,
+    pass: String,
+    maxPoolSize: Int = System.getenv("DB_POOL_MAX_SIZE")?.toIntOrNull() ?: 5
+): DataSource {
     val config = HikariConfig().apply {
         jdbcUrl = url
         username = user
         password = pass
         driverClassName = "org.postgresql.Driver"
-        maximumPoolSize = 10
-        minimumIdle = 2
+        maximumPoolSize = maxPoolSize.coerceAtLeast(1)
+        minimumIdle = 1
+        addDataSourceProperty("reWriteBatchedInserts", "true")
     }
     return HikariDataSource(config)
 }
 
-fun runWorkerFlyway(ds: DataSource) {
-    Flyway.configure()
-        .dataSource(ds)
-        .load()
-        .migrate()
+fun createWorkerJedisPooled(
+    host: String,
+    port: Int,
+    password: String = System.getenv("REDIS_PASSWORD") ?: "",
+    maxTotal: Int = 24
+): JedisPooled {
+    val poolConfig = GenericObjectPoolConfig<Connection>().apply {
+        this.maxTotal = maxTotal
+    }
+    val clientConfig = DefaultJedisClientConfig.builder().apply {
+        if (password.isNotBlank()) {
+            password(password)
+        }
+    }.build()
+    return JedisPooled(HostAndPort(host, port), clientConfig, poolConfig)
 }
 
 /**
@@ -78,10 +97,10 @@ fun main() {
 
     log.info("Workflow Worker 기동 중... (MetricsPort: {}, DB: {}, Redis: {}:{})", metricsPort, jdbcUrl, redisHost, redisPort)
 
+    // 스키마 마이그레이션 소유권은 api-service 단일 지점으로 일원화됨 (C-03).
     val dataSource = createWorkerDataSource(jdbcUrl, dbUser, dbPass)
-    runWorkerFlyway(dataSource)
     val database = Database.connect(dataSource)
-    val jedis = JedisPooled(redisHost, redisPort)
+    val jedis = createWorkerJedisPooled(redisHost, redisPort)
 
     val auditLogger = AuditLogger()
     val mcCommandExecutor = MinecraftDispatchCommandExecutor(jedis)

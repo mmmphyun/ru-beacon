@@ -171,4 +171,57 @@ class VariableResolverTest {
         assertEquals("modal_apply:Steve op Hacker:가입 신청", resolvedModal)
         assertTrue(!resolvedModal.contains("\n") && !resolvedModal.contains("\r"))
     }
+
+    @Test
+    fun `resolveCommand는 공백·개행·타겟 셀렉터(@a,@e)·세미콜론·길이 초과 변수 인젝션을 차단해야 한다`() {
+        val okCtx = WorkflowContext(
+            tenantId = "tenant_test",
+            correlationId = "corr_cmd_ok",
+            initialEvent = sampleEvent,
+            variables = mapOf("Modal_nickname" to "Steve_01")
+        )
+        assertEquals(
+            "give Steve_01 diamond 3",
+            VariableResolver.resolveCommand("give {Modal_nickname} diamond 3", okCtx)
+        )
+
+        val badValues = listOf(
+            "@a",
+            "@e[type=player]",
+            "@p",
+            "Steve op Hacker",
+            "Steve\nop",
+            "Steve\rop",
+            "Steve;stop",
+            "a".repeat(65),
+            ""
+        )
+        for (bad in badValues) {
+            val badCtx = WorkflowContext(
+                tenantId = "tenant_test",
+                correlationId = "corr_cmd_bad",
+                initialEvent = sampleEvent,
+                variables = mapOf("Modal_nickname" to bad)
+            )
+            kotlin.test.assertFailsWith<IllegalArgumentException>("Should reject: '$bad'") {
+                VariableResolver.resolveCommand("give {Modal_nickname} diamond 3", badCtx)
+            }
+        }
+    }
+
+    @Test
+    fun `MinecraftDispatchCommandExecutor는 위험한 변수 치환 시 Failure를 반환해야 한다`() = kotlinx.coroutines.test.runTest {
+        val executor = MinecraftDispatchCommandExecutor(jedis = null)
+        val badCtx = WorkflowContext(
+            tenantId = "tenant_test",
+            correlationId = "corr_exec_bad",
+            initialEvent = sampleEvent,
+            variables = mapOf("Modal_nickname" to "@a")
+        )
+        val result = executor.execute(
+            badCtx,
+            mapOf("command" to kotlinx.serialization.json.JsonPrimitive("give {Modal_nickname} diamond 1"))
+        )
+        assertTrue(result is NodeResult.Failure)
+    }
 }
