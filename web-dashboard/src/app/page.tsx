@@ -4,11 +4,12 @@ import React, { useEffect } from "react";
 import Link from "next/link";
 import { LANDING_COPY_KO } from "@/content/landing-copy";
 import { InteractiveSimulator } from "@/components/landing/InteractiveSimulator";
+import { HeroArchitectureCanvas } from "@/components/landing/HeroArchitectureCanvas";
 import { SafetyProofLab } from "@/components/landing/SafetyProofLab";
 import { AppHeader } from "@/components/layout/AppHeader";
 import { RuBeaconLogo } from "@/components/brand/RuBeaconLogo";
 import { trackFunnelStage } from "@/lib/funnel";
-import { ArrowRight, Check, Minus, ShieldCheck, X } from "lucide-react";
+import { ArrowRight, Check, Minus, X } from "lucide-react";
 
 const TRUST_POINTS = LANDING_COPY_KO.hero.trustLine.split(" · ");
 const [HEADLINE_LEAD, HEADLINE_TAIL] = LANDING_COPY_KO.hero.headline.split(", ");
@@ -21,64 +22,6 @@ function ComparisonCell({ status, text }: { status: "ok" | "warn" | "no"; text: 
       <Icon className={`w-3.5 h-3.5 shrink-0 ${colorClass}`} aria-hidden="true" />
       <span>{text}</span>
     </span>
-  );
-}
-
-function SignalCircuitSvg() {
-  return (
-    <svg
-      viewBox="0 0 540 220"
-      role="img"
-      aria-label="Paper 1.20.1-26.x 서버에서 Ru-Beacon을 거쳐 축하 알림, 역할 부여, 보상 지급으로 연결되는 시그널 회로"
-      className="w-full h-auto block"
-    >
-      {/* 좌측 → 중앙 애니메이션 신호 궤적 */}
-      <line x1="128" y1="108" x2="238" y2="108" stroke="hsl(var(--border))" strokeWidth="2" />
-      <line x1="128" y1="108" x2="238" y2="108" stroke="hsl(var(--primary))" strokeWidth="2.5" strokeDasharray="8 8" className="beacon-trace" />
-
-      {/* 중앙 → 우측 3갈래 신호 궤적 */}
-      <path d="M302 108 C 344 108, 344 48, 386 48" fill="none" stroke="hsl(var(--border))" strokeWidth="2" />
-      <path d="M302 108 C 344 108, 344 48, 386 48" fill="none" stroke="hsl(var(--primary))" strokeWidth="2" strokeDasharray="8 8" className="beacon-trace" />
-      <line x1="302" y1="108" x2="386" y2="108" stroke="hsl(var(--border))" strokeWidth="2" />
-      <line x1="302" y1="108" x2="386" y2="108" stroke="hsl(var(--success))" strokeWidth="2" strokeDasharray="8 8" className="beacon-trace" />
-      <path d="M302 108 C 344 108, 344 168, 386 168" fill="none" stroke="hsl(var(--border))" strokeWidth="2" />
-      <path d="M302 108 C 344 108, 344 168, 386 168" fill="none" stroke="hsl(var(--sand))" strokeWidth="2" strokeDasharray="8 8" className="beacon-trace" />
-
-      {/* 좌측: 기하 아이소메트릭 마인크래프트 블록 노드 */}
-      <g transform="translate(22, 60)">
-        <path d="M52 4L92 27L52 50L12 27L52 4Z" fill="hsl(var(--sand))" fillOpacity="0.92" />
-        <path d="M12 27L52 50V94L12 71V27Z" fill="hsl(var(--primary))" fillOpacity="0.88" />
-        <path d="M92 27L52 50V94L92 71V27Z" fill="hsl(var(--sand-strong))" />
-      </g>
-      <text x="74" y="176" textAnchor="middle" fill="hsl(var(--foreground))" fontSize="13" fontWeight="700">Paper 서버</text>
-      <text x="74" y="196" textAnchor="middle" fill="hsl(var(--muted-foreground))" fontSize="11">1.20.1-26.x</text>
-
-      {/* 중앙: Ru-Beacon 육각 코어 */}
-      <polygon
-        points="270,74 300,91 300,125 270,142 240,125 240,91"
-        fill="hsl(var(--surface))"
-        stroke="hsl(var(--primary))"
-        strokeWidth="2"
-      />
-      <circle cx="270" cy="108" r="10" fill="hsl(var(--primary))" fillOpacity="0.22" />
-      <circle cx="270" cy="108" r="4.5" fill="hsl(var(--primary))" />
-      <text x="270" y="166" textAnchor="middle" fill="hsl(var(--foreground))" fontSize="12" fontWeight="700">Ru-Beacon</text>
-      <text x="270" y="184" textAnchor="middle" fill="hsl(var(--muted-foreground))" fontSize="11">자동 연동</text>
-
-      {/* 우측: 3갈래 실출력 칩 */}
-      {[
-        { y: 28, title: "축하 알림", sub: "레벨업 · 공지", dot: "hsl(var(--primary))" },
-        { y: 88, title: "역할 부여", sub: "등급 자동 지급", dot: "hsl(var(--success))" },
-        { y: 148, title: "보상 지급", sub: "출석 · 신청서", dot: "hsl(var(--sand))" },
-      ].map((out) => (
-        <g key={out.title} transform={`translate(386, ${out.y})`}>
-          <rect width="132" height="40" rx="4" fill="hsl(var(--card))" stroke="hsl(var(--border))" />
-          <circle cx="16" cy="20" r="4" fill={out.dot} />
-          <text x="28" y="18" fill="hsl(var(--foreground))" fontSize="12" fontWeight="700">{out.title}</text>
-          <text x="28" y="32" fill="hsl(var(--muted-foreground))" fontSize="10">{out.sub}</text>
-        </g>
-      ))}
-    </svg>
   );
 }
 
@@ -174,18 +117,8 @@ export default function LandingPage() {
               </div>
             </div>
 
-            <aside aria-label="Ru-Beacon 연동 경로 구조도" className="lg:col-span-6 space-y-4">
-              <SignalCircuitSvg />
-              <div className="flex flex-wrap items-center justify-center gap-4 text-xs text-muted-foreground">
-                <span className="inline-flex items-center gap-1.5 text-foreground">
-                  <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-success" />
-                  서버 렉 없음
-                </span>
-                <span className="inline-flex items-center gap-1.5 text-foreground">
-                  <ShieldCheck className="w-3.5 h-3.5 text-success" aria-hidden="true" />
-                  op·stop 자동 차단
-                </span>
-              </div>
+            <aside aria-label="Ru-Beacon 연동 경로 구조도" className="lg:col-span-6">
+              <HeroArchitectureCanvas />
             </aside>
           </div>
         </section>

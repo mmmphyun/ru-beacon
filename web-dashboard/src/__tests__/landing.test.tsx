@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { render, screen, fireEvent } from "@testing-library/react";
 import LandingPage from "../app/page";
 import { LANDING_COPY_KO } from "@/content/landing-copy";
 import * as funnel from "@/lib/funnel";
@@ -51,7 +51,14 @@ describe("LandingPage v0.2.0 (stepsound 4-section layout)", () => {
     const h1 = screen.getByRole("heading", { level: 1 });
     expect(h1.textContent).toBe(LANDING_COPY_KO.hero.headline);
     expect(h1.className).toContain("xl:text-[3.35rem]");
-    expect(screen.getByLabelText("Ru-Beacon 연동 경로 구조도")).toBeDefined();
+    const aside = screen.getByLabelText("Ru-Beacon 연동 경로 구조도");
+    expect(aside).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: /역할 부여/ }));
+    expect(screen.getByText("조건 충족 → Discord 등급 역할 자동 부여")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: /축하 알림/ }));
+    expect(screen.getByText("레벨 달성 → #공지 채널 축하 카드 자동 전송")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: /보상 지급/ }));
+    expect(screen.getByText("출석 버튼 클릭 → 인게임 다이아몬드 3개 안전 지급")).toBeDefined();
     expect(screen.getByText("말로만 안전하다고 하지 않습니다")).toBeDefined();
     expect(screen.getByRole("tab", { name: "위험 명령 차단" })).toBeDefined();
     expect(screen.getByRole("tab", { name: "출석 연타 방어" })).toBeDefined();
