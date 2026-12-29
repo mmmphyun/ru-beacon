@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { FeedbackCategory } from "@/types/workflow";
 import { ApiError, submitFeedback } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -18,9 +19,10 @@ const MAX_LEN = 2000;
 
 interface FeedbackModalProps {
   tenantId?: string | null;
+  variant?: "floating" | "header";
 }
 
-export function FeedbackModal({ tenantId }: FeedbackModalProps) {
+export function FeedbackModal({ tenantId, variant = "floating" }: FeedbackModalProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const pressedOutsideRef = useRef(false);
@@ -95,7 +97,7 @@ export function FeedbackModal({ tenantId }: FeedbackModalProps) {
 
     setSubmitting(true);
     try {
-      await submitFeedback({
+      const res = await submitFeedback({
         category,
         message: trimmed,
         tenantId: tenantId ?? null,
@@ -105,7 +107,11 @@ export function FeedbackModal({ tenantId }: FeedbackModalProps) {
       setTouched(false);
       setCategory("BUG");
       closeModal();
-      setToast("피드백이 전달되었습니다. 확인 후 빠르게 반영하겠습니다.");
+      setToast(
+        res?.status === "LOGGED_ONLY"
+          ? "의견을 서버에 기록했습니다. (디스코드 채널 미연동)"
+          : "의견이 #베타-피드백 채널로 전달되었습니다."
+      );
       setTimeout(() => setToast(null), 4000);
     } catch (err) {
       // 429/502 등 실패 시 작성 중인 내용을 보존함
@@ -119,27 +125,43 @@ export function FeedbackModal({ tenantId }: FeedbackModalProps) {
     }
   };
 
+  const toastNode = toast ? (
+    <div
+      role="status"
+      className="fixed bottom-5 right-5 z-[70] flex items-center gap-2 rounded border border-success/40 bg-card px-3.5 py-2.5 text-xs text-success shadow-elevation-3"
+    >
+      <Check className="w-4 h-4 shrink-0" />
+      <span>{toast}</span>
+    </div>
+  ) : null;
+
   return (
     <>
-      <Button
-        type="button"
-        size="sm"
-        onClick={openModal}
-        className="fixed bottom-5 right-5 z-40 h-9 px-3.5 rounded shadow-elevation-3 gap-1.5"
-      >
-        <MessageSquarePlus className="w-4 h-4" />
-        의견 보내기
-      </Button>
-
-      {toast && (
-        <div
-          role="status"
-          className="fixed bottom-16 right-5 z-50 flex items-center gap-2 rounded border border-success/40 bg-card px-3.5 py-2.5 text-xs text-success shadow-elevation-3"
+      {variant === "header" ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          data-tour="feedback-trigger"
+          onClick={openModal}
+          className="h-7 px-2 text-[11px] gap-1 shrink-0"
         >
-          <Check className="w-4 h-4 shrink-0" />
-          <span>{toast}</span>
-        </div>
+          <MessageSquarePlus className="w-3.5 h-3.5" />
+          <span className="hidden sm:inline">의견 보내기</span>
+        </Button>
+      ) : (
+        <Button
+          type="button"
+          size="sm"
+          onClick={openModal}
+          className="fixed bottom-5 right-5 z-40 h-9 px-3.5 rounded shadow-elevation-3 gap-1.5"
+        >
+          <MessageSquarePlus className="w-4 h-4" />
+          의견 보내기
+        </Button>
       )}
+
+      {toastNode && (typeof document !== "undefined" ? createPortal(toastNode, document.body) : toastNode)}
 
       <dialog
         ref={dialogRef}

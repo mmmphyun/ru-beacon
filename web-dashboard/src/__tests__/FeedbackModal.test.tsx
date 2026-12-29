@@ -45,8 +45,25 @@ describe("FeedbackModal & trackFunnelStage", () => {
       expect(api.submitFeedback).toHaveBeenCalledWith(
         expect.objectContaining({ category: "BUG", message: "워크플로우 저장이 잘 됩니다!", tenantId: "t_1" })
       );
-      expect(screen.getByRole("status").textContent).toContain("피드백이 전달되었습니다");
+      expect(screen.getByRole("status").textContent).toContain("#베타-피드백 채널로 전달되었습니다");
     });
+  });
+
+  it("variant=header 모드와 LOGGED_ONLY 상태 응답을 정확히 렌더링해야 한다", async () => {
+    vi.mocked(api.submitFeedback).mockResolvedValueOnce({ status: "LOGGED_ONLY" });
+    render(<FeedbackModal tenantId="t_1" variant="header" />);
+    const btn = screen.getByRole("button", { name: /의견 보내기/ });
+    expect(btn.getAttribute("data-tour")).toBe("feedback-trigger");
+    expect(btn.className).not.toContain("fixed");
+
+    fireEvent.click(btn);
+    fireEvent.change(screen.getByLabelText("내용"), { target: { value: "헤더 버튼 테스트 의견입니다." } });
+    fireEvent.click(screen.getByRole("button", { name: "피드백 전송" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("status").textContent).toContain("디스코드 채널 미연동");
+    });
+    expect(document.body.lastElementChild?.textContent).toContain("디스코드 채널 미연동");
   });
 
   it("429/502 오류 시 작성 중인 피드백 초안을 보존하고 XSS 문자열을 텍스트로만 처리해야 한다", async () => {

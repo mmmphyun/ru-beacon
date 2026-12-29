@@ -14,6 +14,7 @@ import { UserProfile } from "@/types/workflow";
 import { AppHeader } from "@/components/layout/AppHeader";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Select } from "@/components/ui/select";
 import { RuBeaconLogo } from "@/components/brand/RuBeaconLogo";
 import {
   AlertTriangle,
@@ -147,22 +148,24 @@ export default function TenantConsolePage() {
   return (
     <div className="min-h-screen flex flex-col bg-background text-foreground selection:bg-primary selection:text-primary-foreground">
       <AppHeader
-        maxWidth={isWorkflowTab ? "full" : "7xl"}
+        maxWidth="full"
         context={
           <>
             {user.tenants.length > 1 ? (
-              <select
+              <Select
                 aria-label="서버 선택"
+                selectSize="sm"
+                containerClassName="max-w-[180px] sm:max-w-[240px]"
+                className="bg-card font-medium w-full"
                 value={currentTenant.tenantId}
                 onChange={(e) => setSelectedTenantId(e.target.value)}
-                className="h-7 max-w-[180px] sm:max-w-[240px] rounded border border-border bg-card px-2 text-xs font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 {user.tenants.map((t) => (
                   <option key={t.tenantId} value={t.tenantId}>
                     {t.guildName}
                   </option>
                 ))}
-              </select>
+              </Select>
             ) : (
               <span className="text-xs font-medium text-foreground truncate max-w-[140px] sm:max-w-none">
                 {currentTenant.guildName}
@@ -224,6 +227,9 @@ export default function TenantConsolePage() {
               </button>
             </div>
 
+            {/* 의견 보내기 (캔버스 MiniMap 겹침 방지: 헤더 배치) */}
+            <FeedbackModal tenantId={currentTenant.tenantId} variant="header" />
+
             {/* 슈퍼어드민인 경우 관제센터 바로가기 */}
             {user?.isPlatformSuperAdmin && (
               <Link href="/admin" className="rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
@@ -237,9 +243,9 @@ export default function TenantConsolePage() {
         }
       />
 
-      {/* 대시보드 4대 탭 네비게이션: 모바일 가로 스크롤 안전 처리 */}
+      {/* 대시보드 4대 탭 네비게이션: 모바일 가로 스크롤 안전 처리 (전 탭 헤더 폭 고정) */}
       <div className="border-b border-border/60 bg-muted/20">
-        <div className={`${isWorkflowTab ? "w-full" : "max-w-7xl mx-auto"} px-4 sm:px-6 flex space-x-6 overflow-x-auto whitespace-nowrap`}>
+        <div className="w-full px-4 sm:px-6 flex space-x-6 overflow-x-auto whitespace-nowrap">
           <button
             type="button"
             onClick={() => setActiveTab("workflow")}
@@ -338,8 +344,6 @@ export default function TenantConsolePage() {
           />
         )}
       </main>
-
-      <FeedbackModal tenantId={currentTenant.tenantId} />
     </div>
   );
 }

@@ -74,11 +74,15 @@ describe("TenantConsolePage", () => {
     render(<TenantConsolePage />);
 
     await waitFor(() => {
-      expect(screen.getByRole("banner").querySelector('a[href="/"]')).not.toBeNull();
+      const banner = screen.getByRole("banner");
+      expect(banner.querySelector('a[href="/"]')).not.toBeNull();
+      expect(banner.firstElementChild?.className).toContain("w-full");
+      expect(banner.textContent).toContain("의견 보내기");
       expect(screen.getByRole("button", { name: "로그아웃" })).toBeDefined();
-      expect(screen.getByRole("button", { name: /의견 보내기/ })).toBeDefined();
       expect(screen.getByText("채팅 · 2FA 설정")).toBeDefined();
     });
+    fireEvent.click(screen.getByText("서버 연결 설정"));
+    expect(screen.getByRole("banner").firstElementChild?.className).toContain("w-full");
     expect(screen.queryByRole("combobox", { name: "서버 선택" })).toBeNull();
     expect(screen.queryByRole("button", { name: "연동 규칙 목록" })).toBeNull();
     expect(screen.queryByRole("button", { name: "노드 그래프 스튜디오" })).toBeNull();
