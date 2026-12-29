@@ -481,7 +481,30 @@ class TelemetryAndFeedbackRoutesTest : BaseIntegrationTest() {
             assertEquals(HttpStatusCode.PayloadTooLarge, bigRes.status)
             assertNull(jedis.get("ratelimit:feedback:daily:fb_sec_01:$utcDay"))
 
-            // 5. 유효 PNG + 오염된 diagnostics -> 허용 외 필드 제거 후 202 DELIVERED + Discord 멀티파트 전송
+            // 4.5. 비정규 boundary(공백 포함) -> 400 및 filename="payload" 오매칭 차단
+            val badBoundaryRes = client.post("/api/v1/feedback") {
+                setBody(
+                    ByteArrayContent(
+                        buildMultipartBody("bad boundary", listOf(Triple("payload", null, svgPayload))),
+                        ContentType.parse("multipart/form-data; boundary=\"bad boundary\"")
+                    )
+                )
+            }
+            assertEquals(HttpStatusCode.BadRequest, badBoundaryRes.status)
+
+            val spoofDispBytes = buildString {
+                append("--").append(boundary).append("\r\n")
+                append("Content-Disposition: form-data; filename=\"payload\"; name=\"evil\"\r\n\r\n")
+                append("{}\r\n")
+                append("--").append(boundary).append("--\r\n")
+            }.toByteArray(Charsets.UTF_8)
+            val spoofDispRes = client.post("/api/v1/feedback") {
+                setBody(ByteArrayContent(spoofDispBytes, mpType))
+            }
+            assertEquals(HttpStatusCode.BadRequest, spoofDispRes.status)
+
+            // 5. 유효 PNG(내부에 --boundary 바이트 포함) + DISCORD_OPEN_MODAL 포함 오염 diagnostics -> 202 DELIVERED
+            val pngWithBoundaryNoise = validPng + "--$boundary".toByteArray(Charsets.ISO_8859_1) + byteArrayOf(0x01, 0x02)
             val okPayload = """
                 {
                   "category": "UX",
@@ -490,7 +513,7 @@ class TelemetryAndFeedbackRoutesTest : BaseIntegrationTest() {
                     "activeTab": "workflow",
                     "nodeCount": 5,
                     "edgeCount": 4,
-                    "nodeTypeCounts": { "TRIGGER": 1, "DISCORD_SEND_EMBED": 2, "EVIL_TYPE": 99 },
+                    "nodeTypeCounts": { "TRIGGER": 1, "DISCORD_SEND_EMBED": 2, "DISCORD_OPEN_MODAL": 1, "EVIL_TYPE": 99 },
                     "errorCount": -5,
                     "warningCount": 1,
                     "zoom": 0.903,
@@ -501,7 +524,7 @@ class TelemetryAndFeedbackRoutesTest : BaseIntegrationTest() {
             val okRes = client.post("/api/v1/feedback") {
                 setBody(
                     ByteArrayContent(
-                        buildMultipartBody(boundary, listOf(Triple("payload", null, okPayload), Triple("screenshot", "../../crlf\r\n.png|image/svg+xml", validPng))),
+                        buildMultipartBody(boundary, listOf(Triple("payload", null, okPayload), Triple("screenshot", "../../crlf\r\n.png|image/svg+xml", pngWithBoundaryNoise))),
                         mpType
                     )
                 )
@@ -516,7 +539,7 @@ class TelemetryAndFeedbackRoutesTest : BaseIntegrationTest() {
             assertFalse(capturedText.contains("../../crlf"))
             assertFalse(capturedText.contains("EVIL_TYPE"))
             assertFalse(capturedText.contains("<script>"))
-            assertTrue(capturedBytes.get().indexOfSlice(validPng) >= 0)
+            assertTrue(capturedBytes.get().indexOfSlice(pngWithBoundaryNoise) >= 0)
 
             val saved = transaction(database) { BetaFeedback.selectAll().single() }
             val meta = saved[BetaFeedback.triageMetadata] ?: ""
@@ -526,6 +549,7 @@ class TelemetryAndFeedbackRoutesTest : BaseIntegrationTest() {
             val diagObj = metaObj["diagnostics"]!!.jsonObject
             val typeCounts = diagObj["nodeTypeCounts"]!!.jsonObject
             assertEquals(1, typeCounts["TRIGGER"]?.jsonPrimitive?.int)
+            assertEquals(1, typeCounts["DISCORD_OPEN_MODAL"]?.jsonPrimitive?.int)
             assertFalse(meta.contains("EVIL_TYPE"))
             assertFalse(meta.contains("errorCount"))
             assertFalse(meta.contains("viewport"))

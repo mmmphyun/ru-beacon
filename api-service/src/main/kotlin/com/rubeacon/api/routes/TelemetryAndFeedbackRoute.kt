@@ -74,12 +74,14 @@ private val ALLOWED_NODE_TYPES = setOf(
     "CONDITION_BRANCH",
     "DISCORD_SEND_MESSAGE",
     "DISCORD_SEND_EMBED",
+    "DISCORD_OPEN_MODAL",
     "DISCORD_ADD_ROLE",
     "MINECRAFT_DISPATCH_COMMAND",
     "ATTENDANCE_RESERVATION"
 )
 private val VIEWPORT_REGEX = Regex("^\\d{2,5}x\\d{2,5}$")
-private val MULTIPART_NAME_REGEX = Regex("""name="([^"]+)"""")
+private val MULTIPART_BOUNDARY_REGEX = Regex("^[0-9A-Za-z'()+_,./:=?-]{1,70}$")
+private val MULTIPART_NAME_REGEX = Regex("""(?:^|;\s*)name="([^"]+)"""")
 private val feedbackLogger = LoggerFactory.getLogger("TelemetryAndFeedbackRoute")
 private val feedbackJson = Json { ignoreUnknownKeys = true }
 
@@ -145,13 +147,20 @@ private sealed class MultipartParseResult {
  */
 private fun parseFeedbackMultipart(rawBytes: ByteArray, rawBoundary: String?): MultipartParseResult {
     val boundary = rawBoundary?.trim()?.trim('"') ?: ""
-    if (boundary.isEmpty() || boundary.length > 70 || boundary.contains('\r') || boundary.contains('\n')) {
+    if (!MULTIPART_BOUNDARY_REGEX.matches(boundary)) {
         return MultipartParseResult.Error(HttpStatusCode.BadRequest, "유효하지 않은 multipart boundary입니다.")
     }
     val delim = "--$boundary".toByteArray(Charsets.ISO_8859_1)
+    val crlfDelim = "\r\n--$boundary".toByteArray(Charsets.ISO_8859_1)
     val headerSep = "\r\n\r\n".toByteArray(Charsets.ISO_8859_1)
 
-    var pos = indexOfBytes(rawBytes, delim, 0)
+    // 시작 경계는 인덱스 0 또는 CRLF 직후만 인정하여 preamble 오인 차단
+    var pos = if (indexOfBytes(rawBytes, delim, 0) == 0) {
+        0
+    } else {
+        val afterCrlf = indexOfBytes(rawBytes, crlfDelim, 0)
+        if (afterCrlf >= 0) afterCrlf + 2 else -1
+    }
     if (pos < 0) {
         return MultipartParseResult.Error(HttpStatusCode.BadRequest, "멀티파트 경계를 찾을 수 없습니다.")
     }
@@ -168,30 +177,29 @@ private fun parseFeedbackMultipart(rawBytes: ByteArray, rawBoundary: String?): M
         ) {
             break
         }
-        val partStart = when {
-            afterDelim + 1 < rawBytes.size &&
-                rawBytes[afterDelim] == '\r'.code.toByte() &&
-                rawBytes[afterDelim + 1] == '\n'.code.toByte() -> afterDelim + 2
-            else -> return MultipartParseResult.Error(HttpStatusCode.BadRequest, "잘못된 멀티파트 구분 형식입니다.")
+        val partStart = if (afterDelim + 1 < rawBytes.size &&
+            rawBytes[afterDelim] == '\r'.code.toByte() &&
+            rawBytes[afterDelim + 1] == '\n'.code.toByte()
+        ) {
+            afterDelim + 2
+        } else {
+            return MultipartParseResult.Error(HttpStatusCode.BadRequest, "잘못된 멀티파트 구분 형식입니다.")
         }
-        val nextDelim = indexOfBytes(rawBytes, delim, partStart)
-        if (nextDelim < 0) {
+        val nextCrlfDelim = indexOfBytes(rawBytes, crlfDelim, partStart)
+        if (nextCrlfDelim < 0) {
             return MultipartParseResult.Error(HttpStatusCode.BadRequest, "멀티파트 종료 경계가 누락되었습니다.")
         }
         partCount++
         if (partCount > MAX_FEEDBACK_PARTS) {
             return MultipartParseResult.Error(HttpStatusCode.BadRequest, "허용된 멀티파트 항목 수를 초과했습니다.")
         }
-        val partEnd = if (nextDelim >= 2 &&
-            rawBytes[nextDelim - 2] == '\r'.code.toByte() &&
-            rawBytes[nextDelim - 1] == '\n'.code.toByte()
-        ) nextDelim - 2 else nextDelim
+        val partEnd = nextCrlfDelim
         val headerEnd = indexOfBytes(rawBytes, headerSep, partStart)
         if (headerEnd < 0 || headerEnd > partEnd) {
             return MultipartParseResult.Error(HttpStatusCode.BadRequest, "멀티파트 헤더가 올바르지 않습니다.")
         }
         val headersText = rawBytes.copyOfRange(partStart, headerEnd).toString(Charsets.ISO_8859_1)
-        val nameMatch = headersText.lineSequence()
+        val nameMatch = headersText.split("\r\n")
             .firstOrNull { it.startsWith("Content-Disposition:", ignoreCase = true) }
             ?.let { MULTIPART_NAME_REGEX.find(it) }
             ?: return MultipartParseResult.Error(HttpStatusCode.BadRequest, "멀티파트 필드 이름이 누락되었습니다.")
@@ -224,7 +232,7 @@ private fun parseFeedbackMultipart(rawBytes: ByteArray, rawBoundary: String?): M
             }
             else -> return MultipartParseResult.Error(HttpStatusCode.BadRequest, "허용되지 않은 멀티파트 항목입니다.")
         }
-        pos = nextDelim
+        pos = nextCrlfDelim + 2
     }
 
     val finalPayload = payloadJson
