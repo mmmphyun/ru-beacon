@@ -361,12 +361,12 @@ export function FeedbackModal({ tenantId, variant = "floating", getDiagnostics }
                 name="screenshot"
                 type="file"
                 accept="image/png,image/jpeg,image/webp"
-                className="sr-only"
+                className="peer sr-only"
                 onChange={(e) => attachScreenshot(e.target.files?.[0])}
               />
               <label
                 htmlFor="feedback-screenshot"
-                className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded border border-border bg-card px-2 text-[11px] font-medium text-foreground hover:bg-muted focus-within:ring-2 focus-within:ring-ring"
+                className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded border border-border bg-card px-2 text-[11px] font-medium text-foreground hover:bg-muted peer-focus-visible:ring-2 peer-focus-visible:ring-ring"
               >
                 <ImagePlus className="w-3.5 h-3.5" />
                 이미지 선택

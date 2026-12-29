@@ -151,7 +151,7 @@
 
 ### Phase 4.5: Pre-Phase 5 보안 · 확장성 · 부하 하드닝 (전수 감사 26건 반영)
 
-> 2026-12-30 Pre-Phase 5 독립 감사 결과(Critical 6 / High 11 / Medium 6 / Low 3)를 배포 전 게이트로 승격.
+> 2026-12-30 Pre-Phase 5 독립 감사 결과(총 26건: Critical 6 / High 11 / Medium 6 / Low 3; `[M-01]`은 P1/P2 2단계로 분할 표기)를 배포 전 게이트로 승격.
 
 - [ ] **4.5.1 P0: 배포 전 필수 차단 (Release Blockers)**
   - `[C-01]` `workflow-worker` `NodeExecutors.kt` 테스트용 싱글톤 인메모리 리스트(`dispatchedCommands`, `sentMessages`, `sentEmbeds`, `roleActions`) 영구 누적 및 병렬 `ArrayList` 손상 제거.
@@ -173,13 +173,13 @@
   - `[H-09]` **V5 마이그레이션 + 보존 정책**: 미사용 GIN 인덱스 2종(`idx_audit_logs_details_gin`, `idx_workflow_versions_definition_gin`) 삭제, 누락 인덱스 3종(`audit_logs(created_at DESC)`, `funnel_events(created_at DESC)`, `minecraft_instances(status) WHERE status='ONLINE'`) 추가, `audit_logs`/`funnel_events`/`beta_feedback` 30-90일 보존 정리 CronJob, `reapStaleInstances` `mget` 배치+분산 락, `WorkflowRoute` `MAX(version)` SQL 집계 및 버전/패널 상한 강제.
   - `[H-10]` `bot-service` 인터랙션(슬래시/버튼/모달) 유저 쿨다운 및 공통 일일 이벤트 쿼터 차감.
   - `[H-11]` `DiscordActionConsumer`/`RedisStreamsConsumer` `Semaphore` 기반 제한 병렬화(Head-of-Line 해소).
-  - `[M-01]` HikariCP 풀 예산 vs PostgreSQL `max_connections` 정합화(`api=6, worker=5, bot=2` 또는 PG 상향).
+  - `[M-01a]` HikariCP 풀 예산 vs PostgreSQL `max_connections` 정합화(`api=6, worker=5, bot=2` 또는 PG 상향).
   - `[M-05]` `bot-service` K8s 프로브 추가, `values-oci.yaml` 불변 태그 고정, `pdb.yaml` 데드락(`replicaCount=1`+`minAvailable=1`) 해소.
   - `[M-06]` `web-dashboard` CSP `default-src`/`script-src` 보강 및 어드민 2차 인증 `HttpOnly` 세션화.
   - `[L-03]` `Application.kt` `isProduction` 시 `ENABLE_SIMULATION` 강제 `false` 고정.
 
 - [ ] **4.5.3 P2: 대형 서버 확장 (동시접속 100-500+)**
-  - `[M-01]` `AuditLogger` 비동기 배치 버퍼(`batchInsert`) 및 `audit_logs` 시계열 월별 파티셔닝(`DROP PARTITION`).
+  - `[M-01b]` `AuditLogger` 비동기 배치 버퍼(`batchInsert`) 및 `audit_logs` 시계열 월별 파티셔닝(`DROP PARTITION`).
   - `[M-02]` `AccountLinkService` `tenants FOR UPDATE` -> 유저 단위 `pg_advisory_xact_lock` 전환.
   - `[M-03]` `AttendanceReservationExecutor` 만료 예약(`RESERVED`) 회수 잡 및 `ZoneOffset.UTC` 일관화.
   - `[M-04]` `minecraft-plugin` 지도(Map) AWT 렌더링 비동기 오프로딩 및 바인딩 거리/개수 상한.

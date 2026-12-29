@@ -140,8 +140,11 @@ describe("FeedbackModal & trackFunnelStage", () => {
       fireEvent.click(screen.getByRole("button", { name: /의견 보내기/ }));
 
       const fileInput = document.getElementById("feedback-screenshot") as HTMLInputElement;
-      // sr-only로 접근성 유지(display:none 금지)
+      // sr-only + peer로 키보드 포커스 링 및 접근성 유지(display:none 금지)
       expect(fileInput.className).toContain("sr-only");
+      expect(fileInput.className).toContain("peer");
+      const fileLabel = document.querySelector('label[for="feedback-screenshot"]');
+      expect(fileLabel?.className).toContain("peer-focus-visible:ring-2");
 
       // SVG 차단
       const svgFile = new File(["<svg></svg>"], "evil.svg", { type: "image/svg+xml" });
