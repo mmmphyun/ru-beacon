@@ -82,3 +82,8 @@ if (typeof HTMLDialogElement !== "undefined") {
     };
   }
 }
+
+// jsdom은 Canvas getContext를 미구현하므로 테스트 stderr 노이즈를 방지하는 null 스텁을 등록한다.
+if (typeof HTMLCanvasElement !== "undefined") {
+  HTMLCanvasElement.prototype.getContext = (() => null) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+}
