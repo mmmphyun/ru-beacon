@@ -49,6 +49,30 @@ data class FeedbackDeliveryResult(
     val discordMessageId: String? = null
 )
 
+/**
+ * 검증된 피드백 이미지 첨부 모델 (파일명·MIME은 서버 매직바이트 판별 결과로만 생성).
+ */
+data class FeedbackImageAttachment(
+    val bytes: ByteArray,
+    val contentType: String,
+    val extension: String
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is FeedbackImageAttachment) return false
+        return contentType == other.contentType &&
+            extension == other.extension &&
+            bytes.contentEquals(other.bytes)
+    }
+
+    override fun hashCode(): Int {
+        var result = bytes.contentHashCode()
+        result = 31 * result + contentType.hashCode()
+        result = 31 * result + extension.hashCode()
+        return result
+    }
+}
+
 enum class ChannelCheckResult {
     VALID,
     NOT_IN_GUILD,
@@ -221,7 +245,9 @@ class DiscordBotRestService(
         discordUserId: String,
         username: String,
         tenantId: String?,
-        pageUrl: String?
+        pageUrl: String?,
+        diagnosticsSummary: String? = null,
+        attachment: FeedbackImageAttachment? = null
     ): FeedbackDeliveryResult = withContext(Dispatchers.IO) {
         val useBotChannel = SNOWFLAKE_REGEX.matches(feedbackChannelId.trim()) && botToken.isNotBlank()
         val targetUrl = when {
@@ -242,10 +268,22 @@ class DiscordBotRestService(
         val safeUsername = sanitizeDiscordEmbedText(username.trim().take(64).ifBlank { "알 수 없음" })
         val safeTenantId = tenantId?.trim()?.take(64)?.ifBlank { null } ?: "미지정"
         val safeMessage = sanitizeDiscordEmbedText(message.take(2000))
+        val safeDiagnostics = diagnosticsSummary?.trim()?.takeIf { it.isNotEmpty() }
+            ?.let { sanitizeDiscordEmbedText(it.take(512)) }
+        val filename = attachment?.let { "screenshot.${it.extension}" }
         val payload = buildJsonObject {
             put("allowed_mentions", buildJsonObject {
                 put("parse", buildJsonArray {})
             })
+            if (filename != null) {
+                put("attachments", buildJsonArray {
+                    add(buildJsonObject {
+                        put("id", 0)
+                        put("filename", filename)
+                        put("description", "Beta feedback screenshot")
+                    })
+                })
+            }
             put("embeds", buildJsonArray {
                 add(buildJsonObject {
                     put("title", "[$category] 공개 베타 피드백")
@@ -253,11 +291,19 @@ class DiscordBotRestService(
                     put("color", color)
                     put("timestamp", OffsetDateTime.now().toString())
                     put("footer", buildJsonObject { put("text", "ID: $feedbackId") })
+                    if (filename != null) {
+                        put("image", buildJsonObject {
+                            put("url", "attachment://$filename")
+                        })
+                    }
                     put("fields", buildJsonArray {
                         add(buildJsonObject { put("name", "작성자"); put("value", "$safeUsername ($discordUserId)"); put("inline", true) })
                         add(buildJsonObject { put("name", "테넌트"); put("value", safeTenantId); put("inline", true) })
                         if (!pageUrl.isNullOrBlank()) {
                             add(buildJsonObject { put("name", "페이지"); put("value", pageUrl.take(129)); put("inline", false) })
+                        }
+                        if (safeDiagnostics != null) {
+                            add(buildJsonObject { put("name", "진단 요약"); put("value", safeDiagnostics); put("inline", false) })
                         }
                     })
                 })
@@ -267,9 +313,31 @@ class DiscordBotRestService(
         try {
             val builder = HttpRequest.newBuilder()
                 .uri(URI.create(targetUrl))
-                .header("Content-Type", "application/json")
-                .timeout(Duration.ofSeconds(8))
-                .POST(HttpRequest.BodyPublishers.ofString(payload.toString()))
+                .timeout(Duration.ofSeconds(10))
+            if (attachment != null && filename != null) {
+                val boundary = "RuBeaconBoundary${java.util.UUID.randomUUID().toString().replace("-", "")}"
+                val payloadBytes = payload.toString().toByteArray(Charsets.UTF_8)
+                val out = java.io.ByteArrayOutputStream()
+                val header1 = "--$boundary\r\n" +
+                    "Content-Disposition: form-data; name=\"payload_json\"\r\n" +
+                    "Content-Type: application/json; charset=UTF-8\r\n\r\n"
+                val header2 = "\r\n--$boundary\r\n" +
+                    "Content-Disposition: form-data; name=\"files[0]\"; filename=\"$filename\"\r\n" +
+                    "Content-Type: ${attachment.contentType}\r\n\r\n"
+                val footer = "\r\n--$boundary--\r\n"
+                out.write(header1.toByteArray(Charsets.UTF_8))
+                out.write(payloadBytes)
+                out.write(header2.toByteArray(Charsets.UTF_8))
+                out.write(attachment.bytes)
+                out.write(footer.toByteArray(Charsets.UTF_8))
+                builder
+                    .header("Content-Type", "multipart/form-data; boundary=$boundary")
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(out.toByteArray()))
+            } else {
+                builder
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(payload.toString()))
+            }
             if (useBotChannel) {
                 builder.header("Authorization", "Bot $botToken")
             }

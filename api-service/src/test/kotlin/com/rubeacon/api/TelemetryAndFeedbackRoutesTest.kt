@@ -18,9 +18,15 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
+import io.ktor.http.content.ByteArrayContent
 import io.ktor.server.testing.testApplication
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.int
+import java.io.ByteArrayOutputStream
 import org.jetbrains.exposed.sql.deleteAll
 import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.selectAll
@@ -357,5 +363,186 @@ class TelemetryAndFeedbackRoutesTest : BaseIntegrationTest() {
         } finally {
             System.setProperty("DEV_MOCK_AUTH", "true")
         }
+    }
+
+    private fun buildMultipartBody(boundary: String, parts: List<Triple<String, String?, ByteArray>>): ByteArray {
+        val out = ByteArrayOutputStream()
+        for ((name, fileMeta, bytes) in parts) {
+            val header = buildString {
+                append("--").append(boundary).append("\r\n")
+                if (fileMeta != null) {
+                    val (filename, mime) = fileMeta.split("|")
+                    append("Content-Disposition: form-data; name=\"").append(name)
+                        .append("\"; filename=\"").append(filename).append("\"\r\n")
+                    append("Content-Type: ").append(mime).append("\r\n\r\n")
+                } else {
+                    append("Content-Disposition: form-data; name=\"").append(name).append("\"\r\n")
+                    append("Content-Type: application/json; charset=UTF-8\r\n\r\n")
+                }
+            }
+            out.write(header.toByteArray(Charsets.UTF_8))
+            out.write(bytes)
+            out.write("\r\n".toByteArray(Charsets.UTF_8))
+        }
+        out.write("--$boundary--\r\n".toByteArray(Charsets.UTF_8))
+        return out.toByteArray()
+    }
+
+    @Test
+    fun `멀티파트 PNG 첨부와 진단 스냅샷을 검증·전송하고 SVG·초과·중복·악성 진단을 차단해야 한다`() = testApplication {
+        val capturedContentType = AtomicReference("")
+        val capturedBytes = AtomicReference(ByteArray(0))
+        val mockServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val port = mockServer.address.port
+        mockServer.createContext("/channels/1587472557681016874/messages") { ex ->
+            capturedContentType.set(ex.requestHeaders.getFirst("Content-Type") ?: "")
+            capturedBytes.set(ex.requestBody.readBytes())
+            val resp = """{"id":"2000000000000000001"}""".toByteArray(Charsets.UTF_8)
+            ex.sendResponseHeaders(200, resp.size.toLong())
+            ex.responseBody.use { it.write(resp) }
+        }
+        mockServer.start()
+
+        try {
+            val botRest = DiscordBotRestService(
+                jedis = jedis,
+                botToken = "test-bot-token",
+                discordApiBaseUrl = "http://127.0.0.1:$port",
+                feedbackChannelId = "1587472557681016874"
+            )
+            application {
+                module(database = database, jedis = jedis, botRestService = botRest)
+            }
+            val client = createClient { install(HttpCookies) }
+            client.post("/api/v1/auth/dev-mock-login") {
+                contentType(ContentType.Application.Json)
+                setBody(Json.encodeToString(DevMockLoginRequest(discordUserId = "fb_sec_01", username = "HybridTester")))
+            }
+            System.setProperty("DEV_MOCK_AUTH", "false")
+            val utcDay = LocalDate.now(ZoneOffset.UTC)
+            val boundary = "TestFormBoundary123"
+            val mpType = ContentType.parse("multipart/form-data; boundary=$boundary")
+
+            // 1. SVG 위장 업로드 -> 400 및 쿼터 미소진
+            val svgPayload = """{"category":"BUG","message":"SVG 위장 업로드 차단 검증입니다."}""".toByteArray(Charsets.UTF_8)
+            val svgBytes = "<svg><script>alert(1)</script></svg>".toByteArray(Charsets.UTF_8)
+            val svgRes = client.post("/api/v1/feedback") {
+                setBody(
+                    ByteArrayContent(
+                        buildMultipartBody(boundary, listOf(Triple("payload", null, svgPayload), Triple("screenshot", "evil.png|image/png", svgBytes))),
+                        mpType
+                    )
+                )
+            }
+            assertEquals(HttpStatusCode.BadRequest, svgRes.status)
+            assertNull(jedis.get("ratelimit:feedback:daily:fb_sec_01:$utcDay"))
+
+            // 2. 가짜 PNG(헤더 불일치) -> 400
+            val fakePng = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x00, 0x00, 0x00, 0x00)
+            val fakeRes = client.post("/api/v1/feedback") {
+                setBody(
+                    ByteArrayContent(
+                        buildMultipartBody(boundary, listOf(Triple("payload", null, svgPayload), Triple("screenshot", "fake.png|image/png", fakePng))),
+                        mpType
+                    )
+                )
+            }
+            assertEquals(HttpStatusCode.BadRequest, fakeRes.status)
+
+            // 3. 중복 screenshot 파트 2개 -> 400
+            val validPng = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D)
+            val dupPartRes = client.post("/api/v1/feedback") {
+                setBody(
+                    ByteArrayContent(
+                        buildMultipartBody(
+                            boundary,
+                            listOf(
+                                Triple("payload", null, svgPayload),
+                                Triple("screenshot", "a.png|image/png", validPng),
+                                Triple("screenshot", "b.png|image/png", validPng)
+                            )
+                        ),
+                        mpType
+                    )
+                )
+            }
+            assertEquals(HttpStatusCode.BadRequest, dupPartRes.status)
+
+            // 4. 2MiB 초과 이미지 -> 413 및 일일 한도 미소진
+            val oversizedPng = validPng + ByteArray(2 * 1024 * 1024)
+            val bigRes = client.post("/api/v1/feedback") {
+                setBody(
+                    ByteArrayContent(
+                        buildMultipartBody(boundary, listOf(Triple("payload", null, svgPayload), Triple("screenshot", "big.png|image/png", oversizedPng))),
+                        mpType
+                    )
+                )
+            }
+            assertEquals(HttpStatusCode.PayloadTooLarge, bigRes.status)
+            assertNull(jedis.get("ratelimit:feedback:daily:fb_sec_01:$utcDay"))
+
+            // 5. 유효 PNG + 오염된 diagnostics -> 허용 외 필드 제거 후 202 DELIVERED + Discord 멀티파트 전송
+            val okPayload = """
+                {
+                  "category": "UX",
+                  "message": "캔버스 연결선이 어긋나는 현상 제보합니다.",
+                  "diagnostics": {
+                    "activeTab": "workflow",
+                    "nodeCount": 5,
+                    "edgeCount": 4,
+                    "nodeTypeCounts": { "TRIGGER": 1, "DISCORD_SEND_EMBED": 2, "EVIL_TYPE": 99 },
+                    "errorCount": -5,
+                    "warningCount": 1,
+                    "zoom": 0.903,
+                    "viewport": "<script>1440x900</script>"
+                  }
+                }
+            """.trimIndent().toByteArray(Charsets.UTF_8)
+            val okRes = client.post("/api/v1/feedback") {
+                setBody(
+                    ByteArrayContent(
+                        buildMultipartBody(boundary, listOf(Triple("payload", null, okPayload), Triple("screenshot", "../../crlf\r\n.png|image/svg+xml", validPng))),
+                        mpType
+                    )
+                )
+            }
+            assertEquals(HttpStatusCode.Accepted, okRes.status)
+            assertTrue(okRes.bodyAsText().contains("DELIVERED"))
+            assertTrue(capturedContentType.get().startsWith("multipart/form-data; boundary=RuBeaconBoundary"))
+            val capturedText = capturedBytes.get().toString(Charsets.ISO_8859_1)
+            assertTrue(capturedText.contains("attachment://screenshot.png"))
+            assertTrue(capturedText.contains("filename=\"screenshot.png\""))
+            assertTrue(capturedText.contains("Content-Type: image/png"))
+            assertFalse(capturedText.contains("../../crlf"))
+            assertFalse(capturedText.contains("EVIL_TYPE"))
+            assertFalse(capturedText.contains("<script>"))
+            assertTrue(capturedBytes.get().indexOfSlice(validPng) >= 0)
+
+            val saved = transaction(database) { BetaFeedback.selectAll().single() }
+            val meta = saved[BetaFeedback.triageMetadata] ?: ""
+            val metaObj = Json.parseToJsonElement(meta).jsonObject
+            assertEquals(true, metaObj["hasScreenshot"]?.jsonPrimitive?.boolean)
+            assertEquals("image/png", metaObj["screenshotMime"]?.jsonPrimitive?.content)
+            val diagObj = metaObj["diagnostics"]!!.jsonObject
+            val typeCounts = diagObj["nodeTypeCounts"]!!.jsonObject
+            assertEquals(1, typeCounts["TRIGGER"]?.jsonPrimitive?.int)
+            assertFalse(meta.contains("EVIL_TYPE"))
+            assertFalse(meta.contains("errorCount"))
+            assertFalse(meta.contains("viewport"))
+            assertFalse(meta.contains("iVBOR"))
+        } finally {
+            System.setProperty("DEV_MOCK_AUTH", "true")
+            mockServer.stop(0)
+        }
+    }
+
+    private fun ByteArray.indexOfSlice(needle: ByteArray): Int {
+        outer@ for (i in 0..(size - needle.size)) {
+            for (j in needle.indices) {
+                if (this[i + j] != needle[j]) continue@outer
+            }
+            return i
+        }
+        return -1
     }
 }

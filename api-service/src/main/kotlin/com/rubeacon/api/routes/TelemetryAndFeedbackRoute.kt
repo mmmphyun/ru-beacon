@@ -9,11 +9,14 @@ import com.rubeacon.api.db.FunnelEvents
 import com.rubeacon.api.db.Tenants
 import com.rubeacon.api.service.DiscordBotRestService
 import com.rubeacon.api.service.FeedbackDeliveryStatus
+import com.rubeacon.api.service.FeedbackImageAttachment
 import com.rubeacon.api.service.TokenBucketRateLimiter
+import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.call
 import io.ktor.server.plugins.origin
 import io.ktor.server.request.contentLength
+import io.ktor.server.request.contentType
 import io.ktor.server.request.receive
 import io.ktor.server.request.receiveChannel
 import io.ktor.server.response.header
@@ -25,6 +28,10 @@ import io.ktor.server.routing.route
 import io.ktor.utils.io.readAvailable
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.jetbrains.exposed.sql.count
 import org.jetbrains.exposed.sql.countDistinct
 import org.jetbrains.exposed.sql.insert
@@ -38,6 +45,7 @@ import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
+import kotlin.math.roundToInt
 
 val FUNNEL_STAGES = listOf(
     "LANDING_VIEW",
@@ -54,8 +62,24 @@ private val FEEDBACK_TENANT_ID_REGEX = Regex("^[a-zA-Z0-9_-]{3,48}$")
 private val CONTROL_AND_ZW_REGEX = Regex("[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F\\u200B-\\u200F\\uFEFF]")
 private val MULTI_NEWLINE_REGEX = Regex("\\n{3,}")
 private const val MAX_FEEDBACK_BODY_BYTES = 8192
+private const val MAX_FEEDBACK_IMAGE_BYTES = 2 * 1024 * 1024
+private const val MAX_FEEDBACK_MULTIPART_BYTES = 2_200_000
+private const val MAX_FEEDBACK_PARTS = 8
+private const val MAX_TRIAGE_METADATA_BYTES = 1500
 private const val DAILY_FEEDBACK_LIMIT = 15L
 private const val FEEDBACK_DEDUPE_TTL_SEC = 600L
+private val ALLOWED_DIAG_TABS = setOf("workflow", "onboarding", "settings", "audit", "landing", "admin")
+private val ALLOWED_NODE_TYPES = setOf(
+    "TRIGGER",
+    "CONDITION_BRANCH",
+    "DISCORD_SEND_MESSAGE",
+    "DISCORD_SEND_EMBED",
+    "DISCORD_ADD_ROLE",
+    "MINECRAFT_DISPATCH_COMMAND",
+    "ATTENDANCE_RESERVATION"
+)
+private val VIEWPORT_REGEX = Regex("^\\d{2,5}x\\d{2,5}$")
+private val MULTIPART_NAME_REGEX = Regex("""name="([^"]+)"""")
 private val feedbackLogger = LoggerFactory.getLogger("TelemetryAndFeedbackRoute")
 private val feedbackJson = Json { ignoreUnknownKeys = true }
 
@@ -77,19 +101,222 @@ private val FEEDBACK_GUARD_LUA = """
     return 'OK'
 """.trimIndent()
 
-private suspend fun io.ktor.server.application.ApplicationCall.readUtf8Bounded(maxBytes: Int): String? {
+private suspend fun io.ktor.server.application.ApplicationCall.readBytesBounded(maxBytes: Int): ByteArray? {
     val declared = request.contentLength()
     if (declared != null && declared > maxBytes) return null
     val channel = receiveChannel()
     val out = java.io.ByteArrayOutputStream()
-    val buf = ByteArray(1024)
+    val buf = ByteArray(8192)
     while (true) {
         val read = channel.readAvailable(buf, 0, buf.size)
         if (read < 0) break
         if (out.size() + read > maxBytes) return null
         out.write(buf, 0, read)
     }
-    return out.toString(Charsets.UTF_8.name())
+    return out.toByteArray()
+}
+
+private suspend fun io.ktor.server.application.ApplicationCall.readUtf8Bounded(maxBytes: Int): String? =
+    readBytesBounded(maxBytes)?.toString(Charsets.UTF_8)
+
+private fun indexOfBytes(haystack: ByteArray, needle: ByteArray, start: Int = 0): Int {
+    if (needle.isEmpty() || start + needle.size > haystack.size) return -1
+    outer@ for (i in start..(haystack.size - needle.size)) {
+        for (j in needle.indices) {
+            if (haystack[i + j] != needle[j]) continue@outer
+        }
+        return i
+    }
+    return -1
+}
+
+private data class ParsedFeedbackMultipart(
+    val payloadJson: String,
+    val screenshotBytes: ByteArray?
+)
+
+private sealed class MultipartParseResult {
+    data class Ok(val value: ParsedFeedbackMultipart) : MultipartParseResult()
+    data class Error(val status: HttpStatusCode, val message: String) : MultipartParseResult()
+}
+
+/**
+ * Ktor 2.3.10 receiveMultipart()의 무제한 FormItem 버퍼링을 회피하기 위한 바이트 상한 기반 RFC 7578 경량 파서.
+ */
+private fun parseFeedbackMultipart(rawBytes: ByteArray, rawBoundary: String?): MultipartParseResult {
+    val boundary = rawBoundary?.trim()?.trim('"') ?: ""
+    if (boundary.isEmpty() || boundary.length > 70 || boundary.contains('\r') || boundary.contains('\n')) {
+        return MultipartParseResult.Error(HttpStatusCode.BadRequest, "유효하지 않은 multipart boundary입니다.")
+    }
+    val delim = "--$boundary".toByteArray(Charsets.ISO_8859_1)
+    val headerSep = "\r\n\r\n".toByteArray(Charsets.ISO_8859_1)
+
+    var pos = indexOfBytes(rawBytes, delim, 0)
+    if (pos < 0) {
+        return MultipartParseResult.Error(HttpStatusCode.BadRequest, "멀티파트 경계를 찾을 수 없습니다.")
+    }
+
+    var partCount = 0
+    var payloadJson: String? = null
+    var screenshotBytes: ByteArray? = null
+
+    while (pos >= 0) {
+        val afterDelim = pos + delim.size
+        if (afterDelim + 1 < rawBytes.size &&
+            rawBytes[afterDelim] == '-'.code.toByte() &&
+            rawBytes[afterDelim + 1] == '-'.code.toByte()
+        ) {
+            break
+        }
+        val partStart = when {
+            afterDelim + 1 < rawBytes.size &&
+                rawBytes[afterDelim] == '\r'.code.toByte() &&
+                rawBytes[afterDelim + 1] == '\n'.code.toByte() -> afterDelim + 2
+            else -> return MultipartParseResult.Error(HttpStatusCode.BadRequest, "잘못된 멀티파트 구분 형식입니다.")
+        }
+        val nextDelim = indexOfBytes(rawBytes, delim, partStart)
+        if (nextDelim < 0) {
+            return MultipartParseResult.Error(HttpStatusCode.BadRequest, "멀티파트 종료 경계가 누락되었습니다.")
+        }
+        partCount++
+        if (partCount > MAX_FEEDBACK_PARTS) {
+            return MultipartParseResult.Error(HttpStatusCode.BadRequest, "허용된 멀티파트 항목 수를 초과했습니다.")
+        }
+        val partEnd = if (nextDelim >= 2 &&
+            rawBytes[nextDelim - 2] == '\r'.code.toByte() &&
+            rawBytes[nextDelim - 1] == '\n'.code.toByte()
+        ) nextDelim - 2 else nextDelim
+        val headerEnd = indexOfBytes(rawBytes, headerSep, partStart)
+        if (headerEnd < 0 || headerEnd > partEnd) {
+            return MultipartParseResult.Error(HttpStatusCode.BadRequest, "멀티파트 헤더가 올바르지 않습니다.")
+        }
+        val headersText = rawBytes.copyOfRange(partStart, headerEnd).toString(Charsets.ISO_8859_1)
+        val nameMatch = headersText.lineSequence()
+            .firstOrNull { it.startsWith("Content-Disposition:", ignoreCase = true) }
+            ?.let { MULTIPART_NAME_REGEX.find(it) }
+            ?: return MultipartParseResult.Error(HttpStatusCode.BadRequest, "멀티파트 필드 이름이 누락되었습니다.")
+        val partName = nameMatch.groupValues[1]
+        val bodyStart = headerEnd + headerSep.size
+        val bodySize = partEnd - bodyStart
+
+        when (partName) {
+            "payload" -> {
+                if (payloadJson != null) {
+                    return MultipartParseResult.Error(HttpStatusCode.BadRequest, "payload 항목은 1개만 허용됩니다.")
+                }
+                if (bodySize <= 0 || bodySize > MAX_FEEDBACK_BODY_BYTES) {
+                    val status = if (bodySize > MAX_FEEDBACK_BODY_BYTES) HttpStatusCode.PayloadTooLarge else HttpStatusCode.BadRequest
+                    return MultipartParseResult.Error(status, "payload 항목 크기가 허용 범위(8KB)를 벗어났습니다.")
+                }
+                payloadJson = rawBytes.copyOfRange(bodyStart, partEnd).toString(Charsets.UTF_8)
+            }
+            "screenshot" -> {
+                if (screenshotBytes != null) {
+                    return MultipartParseResult.Error(HttpStatusCode.BadRequest, "스크린샷은 최대 1장만 첨부할 수 있습니다.")
+                }
+                if (bodySize <= 0) {
+                    return MultipartParseResult.Error(HttpStatusCode.BadRequest, "첨부 이미지가 비어 있습니다.")
+                }
+                if (bodySize > MAX_FEEDBACK_IMAGE_BYTES) {
+                    return MultipartParseResult.Error(HttpStatusCode.PayloadTooLarge, "첨부 이미지는 2MB 이하여야 합니다.")
+                }
+                screenshotBytes = rawBytes.copyOfRange(bodyStart, partEnd)
+            }
+            else -> return MultipartParseResult.Error(HttpStatusCode.BadRequest, "허용되지 않은 멀티파트 항목입니다.")
+        }
+        pos = nextDelim
+    }
+
+    val finalPayload = payloadJson
+        ?: return MultipartParseResult.Error(HttpStatusCode.BadRequest, "payload 항목이 필요합니다.")
+    return MultipartParseResult.Ok(ParsedFeedbackMultipart(finalPayload, screenshotBytes))
+}
+
+/**
+ * 클라이언트 MIME/파일명을 신뢰하지 않고 매직바이트만으로 PNG/JPEG/WEBP를 판별함.
+ */
+private fun detectAllowedImage(bytes: ByteArray): FeedbackImageAttachment? {
+    if (bytes.size >= 8 &&
+        bytes[0] == 0x89.toByte() &&
+        bytes[1] == 0x50.toByte() &&
+        bytes[2] == 0x4E.toByte() &&
+        bytes[3] == 0x47.toByte() &&
+        bytes[4] == 0x0D.toByte() &&
+        bytes[5] == 0x0A.toByte() &&
+        bytes[6] == 0x1A.toByte() &&
+        bytes[7] == 0x0A.toByte()
+    ) {
+        return FeedbackImageAttachment(bytes, "image/png", "png")
+    }
+    if (bytes.size >= 3 &&
+        bytes[0] == 0xFF.toByte() &&
+        bytes[1] == 0xD8.toByte() &&
+        bytes[2] == 0xFF.toByte()
+    ) {
+        return FeedbackImageAttachment(bytes, "image/jpeg", "jpg")
+    }
+    if (bytes.size >= 12 &&
+        bytes[0] == 'R'.code.toByte() &&
+        bytes[1] == 'I'.code.toByte() &&
+        bytes[2] == 'F'.code.toByte() &&
+        bytes[3] == 'F'.code.toByte() &&
+        bytes[8] == 'W'.code.toByte() &&
+        bytes[9] == 'E'.code.toByte() &&
+        bytes[10] == 'B'.code.toByte() &&
+        bytes[11] == 'P'.code.toByte()
+    ) {
+        return FeedbackImageAttachment(bytes, "image/webp", "webp")
+    }
+    return null
+}
+
+private fun sanitizeDiagnostics(raw: FeedbackDiagnosticsDto?): Pair<JsonObject?, String?> {
+    if (raw == null) return null to null
+    val tab = raw.activeTab?.trim()?.lowercase()?.takeIf { it in ALLOWED_DIAG_TABS }
+    val nodeCount = raw.nodeCount?.takeIf { it in 0..200 }
+    val edgeCount = raw.edgeCount?.takeIf { it in 0..500 }
+    val errorCount = raw.errorCount?.takeIf { it in 0..200 }
+    val warningCount = raw.warningCount?.takeIf { it in 0..200 }
+    val zoom = raw.zoom?.takeIf { it.isFinite() && it in 0.1..5.0 }
+        ?.let { (it * 100.0).roundToInt() / 100.0 }
+    val viewport = raw.viewport?.trim()?.takeIf { VIEWPORT_REGEX.matches(it) }
+    val safeCounts = raw.nodeTypeCounts
+        ?.entries
+        ?.filter { (k, v) -> k in ALLOWED_NODE_TYPES && v in 0..200 }
+        ?.take(10)
+        ?.associate { (k, v) -> k to v }
+        ?.takeIf { it.isNotEmpty() }
+
+    if (tab == null && nodeCount == null && edgeCount == null && errorCount == null &&
+        warningCount == null && zoom == null && viewport == null && safeCounts == null
+    ) {
+        return null to null
+    }
+
+    val obj = buildJsonObject {
+        if (tab != null) put("activeTab", tab)
+        if (nodeCount != null) put("nodeCount", nodeCount)
+        if (edgeCount != null) put("edgeCount", edgeCount)
+        if (errorCount != null) put("errorCount", errorCount)
+        if (warningCount != null) put("warningCount", warningCount)
+        if (zoom != null) put("zoom", zoom)
+        if (viewport != null) put("viewport", viewport)
+        if (safeCounts != null) {
+            put("nodeTypeCounts", JsonObject(safeCounts.mapValues { JsonPrimitive(it.value) }))
+        }
+    }
+
+    val summaryParts = buildList {
+        if (tab != null) add("탭: $tab")
+        if (nodeCount != null) add("블록 ${nodeCount}개")
+        if (edgeCount != null) add("연결 ${edgeCount}개")
+        if (errorCount != null || warningCount != null) {
+            add("오류 ${errorCount ?: 0}/경고 ${warningCount ?: 0}")
+        }
+        if (zoom != null) add("줌 ${zoom}x")
+        if (viewport != null) add("화면 $viewport")
+    }
+    return obj to summaryParts.joinToString(" · ").takeIf { it.isNotEmpty() }
 }
 
 private suspend fun verifyAccessibleTenantId(
@@ -144,11 +371,24 @@ data class FunnelSummaryResponse(
 )
 
 @Serializable
+data class FeedbackDiagnosticsDto(
+    val activeTab: String? = null,
+    val nodeCount: Int? = null,
+    val edgeCount: Int? = null,
+    val nodeTypeCounts: Map<String, Int>? = null,
+    val errorCount: Int? = null,
+    val warningCount: Int? = null,
+    val zoom: Double? = null,
+    val viewport: String? = null
+)
+
+@Serializable
 data class FeedbackRequest(
     val category: String,
     val message: String,
     val tenantId: String? = null,
-    val pageUrl: String? = null
+    val pageUrl: String? = null,
+    val diagnostics: FeedbackDiagnosticsDto? = null
 )
 
 fun Route.telemetryAndFeedbackRoutes(
@@ -257,10 +497,43 @@ fun Route.telemetryAndFeedbackRoutes(
             }
 
             // 입력 크기·형식 검증을 스트림 상한 읽기로 선행하여 OOM 및 오입력 쿼터 소진 방지
-            val rawBody = call.readUtf8Bounded(MAX_FEEDBACK_BODY_BYTES) ?: run {
-                call.respond(HttpStatusCode.PayloadTooLarge, mapOf("error" to "요청 본문이 허용 크기(8KB)를 초과했습니다."))
+            val reqContentType = call.request.contentType()
+            val isMultipart = reqContentType.match(ContentType.MultiPart.FormData)
+            val isJson = reqContentType == ContentType.Any || reqContentType.match(ContentType.Application.Json)
+            if (!isMultipart && !isJson) {
+                call.respond(HttpStatusCode.UnsupportedMediaType, mapOf("error" to "application/json 또는 multipart/form-data 형식만 지원합니다."))
                 return@post
             }
+
+            val rawBody: String
+            val attachment: FeedbackImageAttachment?
+            if (isMultipart) {
+                val multipartBytes = call.readBytesBounded(MAX_FEEDBACK_MULTIPART_BYTES) ?: run {
+                    call.respond(HttpStatusCode.PayloadTooLarge, mapOf("error" to "전체 요청 크기가 허용 한도(2.1MB)를 초과했습니다."))
+                    return@post
+                }
+                val parsed = when (val result = parseFeedbackMultipart(multipartBytes, reqContentType.parameter("boundary"))) {
+                    is MultipartParseResult.Ok -> result.value
+                    is MultipartParseResult.Error -> {
+                        call.respond(result.status, mapOf("error" to result.message))
+                        return@post
+                    }
+                }
+                rawBody = parsed.payloadJson
+                attachment = parsed.screenshotBytes?.let { imgBytes ->
+                    detectAllowedImage(imgBytes) ?: run {
+                        call.respond(HttpStatusCode.BadRequest, mapOf("error" to "PNG, JPEG, WEBP 이미지 파일만 첨부할 수 있습니다."))
+                        return@post
+                    }
+                }
+            } else {
+                rawBody = call.readUtf8Bounded(MAX_FEEDBACK_BODY_BYTES) ?: run {
+                    call.respond(HttpStatusCode.PayloadTooLarge, mapOf("error" to "요청 본문이 허용 크기(8KB)를 초과했습니다."))
+                    return@post
+                }
+                attachment = null
+            }
+
             val req = runCatching { feedbackJson.decodeFromString<FeedbackRequest>(rawBody) }.getOrNull()
                 ?: run {
                     call.respond(HttpStatusCode.BadRequest, mapOf("error" to "유효하지 않은 JSON 요청 형식입니다."))
@@ -276,6 +549,22 @@ fun Route.telemetryAndFeedbackRoutes(
             if (msg.length !in 5..2000 || visibleCount < 5) {
                 call.respond(HttpStatusCode.BadRequest, mapOf("error" to "피드백 내용은 공백 제외 5자 이상 2000자 이하여야 합니다."))
                 return@post
+            }
+            val (sanitizedDiagObj, diagnosticsSummary) = sanitizeDiagnostics(req.diagnostics)
+            val triageMetadataJson = if (sanitizedDiagObj != null || attachment != null) {
+                val meta = buildJsonObject {
+                    put("hasScreenshot", attachment != null)
+                    if (attachment != null) {
+                        put("screenshotMime", attachment.contentType)
+                        put("screenshotBytes", attachment.bytes.size)
+                    }
+                    if (sanitizedDiagObj != null) {
+                        put("diagnostics", sanitizedDiagObj)
+                    }
+                }.toString()
+                if (meta.toByteArray(Charsets.UTF_8).size <= MAX_TRIAGE_METADATA_BYTES) meta else null
+            } else {
+                null
             }
 
             val clientIp = (call.request.headers["CF-Connecting-IP"]
@@ -359,6 +648,7 @@ fun Route.telemetryAndFeedbackRoutes(
                         it[pageUrl] = safePageUrl
                         it[BetaFeedback.contentHash] = contentHash
                         it[deliveryStatus] = "PENDING"
+                        it[triageMetadata] = triageMetadataJson
                         it[createdAt] = OffsetDateTime.now()
                     }
                 }
@@ -380,7 +670,9 @@ fun Route.telemetryAndFeedbackRoutes(
                 discordUserId = session.discordUserId,
                 username = safeUsername,
                 tenantId = verifiedTenantId,
-                pageUrl = safePageUrl
+                pageUrl = safePageUrl,
+                diagnosticsSummary = diagnosticsSummary,
+                attachment = attachment
             )
 
             // Tx 2: 전송 상태 및 Discord 메시지 ID 기록
