@@ -115,8 +115,8 @@ vec2 mapScene(vec3 p) {
           matC = (lp >= 0.34) ? 2.0 : 5.0;
         }
       } else {
-        if (lp > 0.56 && i < 2) continue;
-        cx = mix(-2.45, 0.68, clamp(lp / 0.52, 0.0, 1.0));
+        if (lp > 0.72 && i < 2) continue;
+        cx = mix(-2.45, 0.68, clamp(lp / 0.56, 0.0, 1.0));
       }
       vec3 qp = p - vec3(cx, rowY, 0.0);
       qp.xz *= rot(u_time * 1.4 + fi);
@@ -154,15 +154,16 @@ void main() {
   ro.yz *= rot(-u_pitch);
   ro.xz *= rot(u_yaw);
   vec3 fwd = normalize(vec3(0.0, 0.06, 0.0) - ro);
-  vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), fwd));
-  vec3 rd = normalize(fwd * 1.68 + uv.x * right + uv.y * cross(fwd, right));
+  // 오른손 좌표계: -X(Discord 입력)가 왼쪽, +X(내 서버 비콘)가 오른쪽으로 앵커 라벨과 일치하도록 외적 순서를 고정한다.
+  vec3 right = normalize(cross(fwd, vec3(0.0, 1.0, 0.0)));
+  vec3 rd = normalize(fwd * 1.68 + uv.x * right + uv.y * cross(right, fwd));
 
   float beamX = (u_scene < 0.5) ? 0.62 : ((u_scene < 1.5) ? 0.68 : 0.0);
   bool beamAlive = !((u_scene < 0.5 && !isProt && phase > 0.52) || (u_scene > 1.5 && !isProt && sin(u_time * 17.0) > 0.15));
   float beamHit = 0.0;
   if (beamAlive) {
-    for (int i = 0; i < 28; i++) {
-      vec3 bp = ro + rd * (3.5 + float(i) * 0.18);
+    for (int i = 0; i < 18; i++) {
+      vec3 bp = ro + rd * (3.5 + float(i) * 0.28);
       if (bp.y > 0.25 && bp.y < 2.35) {
         float radial = length(bp.xz - vec2(beamX, 0.0));
         if (radial < 0.13) {
@@ -174,11 +175,11 @@ void main() {
 
   float t = 0.0, matId = 0.0;
   bool hit = false;
-  for (int i = 0; i < 64; i++) {
+  for (int i = 0; i < 48; i++) {
     vec2 m = mapScene(ro + rd * t);
-    if (m.x < 0.005) { hit = true; matId = m.y; break; }
+    if (m.x < 0.006) { hit = true; matId = m.y; break; }
     if (t > 12.5) break;
-    t += m.x * 0.90;
+    t += m.x * 0.96;
   }
 
   if (!hit) {
@@ -303,6 +304,7 @@ export function SafetyBeaconCanvas({ scene, protectedMode, actionSeq, commandLab
     let elapsed = 0;
     let rafId: number | null = null;
     let lastTs = performance.now();
+    let frameAccum = 0.05;
     const reduced = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
     const renderFrame = (timeVal: number, phaseVal: number) => {
@@ -336,12 +338,17 @@ export function SafetyBeaconCanvas({ scene, protectedMode, actionSeq, commandLab
       drawSingleRef.current();
       return () => { observer.disconnect(); drawSingleRef.current = null; };
     }
+    // 저사양 GPU와 UI 버튼 전환 응답성을 보호하기 위해 레이마칭 주기를 20 FPS(50ms)로 제한한다.
     const tick = (now: number) => {
       const dt = Math.min(0.05, Math.max(0, (now - lastTs) / 1000));
       lastTs = now;
       elapsed += dt;
       phaseRef.current = (phaseRef.current + dt / 2.6) % 1;
-      renderFrame(elapsed, phaseRef.current);
+      frameAccum += dt;
+      if (frameAccum >= 0.05) {
+        frameAccum = 0;
+        renderFrame(elapsed, phaseRef.current);
+      }
       rafId = requestAnimationFrame(tick);
     };
     rafId = requestAnimationFrame(tick);

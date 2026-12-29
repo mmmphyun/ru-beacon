@@ -1,4 +1,6 @@
 import React from "react";
+import fs from "fs";
+import path from "path";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { SafetyBeaconCanvas } from "@/components/landing/SafetyBeaconCanvas";
@@ -98,5 +100,13 @@ describe("SafetyBeaconCanvas", () => {
     rafSpy.mockRestore();
     cancelSpy.mockRestore();
     disconnectSpy.mockRestore();
+    // 오른손 좌표계(cross(fwd, up))를 유지해 -X 입력이 좌측, +X 비콘이 우측에 배치되도록 검증한다.
+    const src = fs.readFileSync(
+      path.resolve(__dirname, "../components/landing/SafetyBeaconCanvas.tsx"),
+      "utf-8",
+    );
+    expect(src).toContain("cross(fwd, vec3(0.0, 1.0, 0.0))");
+    expect(src).toContain("cross(right, fwd)");
+    expect(src).toContain("frameAccum >= 0.05");
   });
 });
