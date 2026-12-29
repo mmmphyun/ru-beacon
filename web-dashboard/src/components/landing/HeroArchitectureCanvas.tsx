@@ -100,27 +100,27 @@ vec2 mapScene(vec3 p) {
   for (int i = 0; i < 3; i++) {
     float fi = float(i);
     float ty = (i == 0) ? 0.72 : ((i == 1) ? 0.0 : -0.72);
-    bool active = !hasFocus || abs(u_focus - fi) < 0.25;
-    float bMat = active ? (4.0 + fi) : 2.0;
+    bool isAct = !hasFocus || abs(u_focus - fi) < 0.25;
+    float bMat = isAct ? (4.0 + fi) : 2.0;
 
     if (p.x >= 0.54 && p.x <= 2.38) {
       float ry = branchY(p.x, ty);
-      float dRail = length(vec2(p.y - ry, p.z)) - (active ? 0.024 : 0.016);
-      res = minM(res, vec2(dRail, active ? 7.0 : 2.0));
+      float dRail = length(vec2(p.y - ry, p.z)) - (isAct ? 0.024 : 0.016);
+      res = minM(res, vec2(dRail, isAct ? 7.0 : 2.0));
     }
 
     // 우측 종단 미니 다이아 노드
     vec3 np = p - vec3(2.32, ty, 0.0);
     np.xz *= rot(u_time * 0.9 + fi);
-    res = minM(res, vec2(sdOct(np, active ? 0.165 : 0.125), bMat));
+    res = minM(res, vec2(sdOct(np, isAct ? 0.165 : 0.125), bMat));
 
     // 분기 레일 위 패킷 큐브 2개
     for (int k = 0; k < 2; k++) {
-      float ph = fract(u_time * (active ? 0.50 : 0.28) + float(k) * 0.5 + fi * 0.18);
+      float ph = fract(u_time * (isAct ? 0.50 : 0.28) + float(k) * 0.5 + fi * 0.18);
       float px = mix(0.60, 2.24, ph);
       vec3 qp = p - vec3(px, branchY(px, ty), 0.0);
       qp.xy *= rot(u_time * 1.6 + fi);
-      float pSize = active ? (hasFocus ? 0.115 : 0.092) : 0.058;
+      float pSize = isAct ? (hasFocus ? 0.115 : 0.092) : 0.058;
       res = minM(res, vec2(sdBox(qp, vec3(pSize)), bMat));
     }
   }
@@ -357,7 +357,7 @@ export function HeroArchitectureCanvas() {
             className="block w-full aspect-[5/3] select-none"
             style={{ imageRendering: "pixelated" }}
           />
-          <div className="grid grid-cols-2 text-xs px-1">
+          <div className="grid grid-cols-[32%_36%_32%] text-xs px-1">
             <div className="flex flex-col">
               <span className="font-semibold text-foreground">Paper 서버</span>
               <span className="text-[11px] font-mono text-muted-foreground">1.20.1-26.x</span>
@@ -366,6 +366,7 @@ export function HeroArchitectureCanvas() {
               <span className="font-semibold text-foreground">Ru-Beacon</span>
               <span className="text-[11px] text-muted-foreground">자동 연동</span>
             </div>
+            <span aria-hidden="true" />
           </div>
         </div>
 

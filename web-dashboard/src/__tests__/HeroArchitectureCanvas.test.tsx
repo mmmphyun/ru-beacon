@@ -86,6 +86,8 @@ describe("HeroArchitectureCanvas", () => {
     );
     expect(src).toContain("cross(fwd, vec3(0.0, 1.0, 0.0))");
     expect(src).toContain("frameAccum >= 0.05");
+    // GLSL ES 3.00 예약어(active) 사용으로 인한 셰이더 컴파일 실패를 방지한다.
+    expect(src).not.toMatch(/\bbool\s+active\b/);
 
     rafSpy.mockRestore();
     moDisconnect.mockRestore();
