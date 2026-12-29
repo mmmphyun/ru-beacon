@@ -13,9 +13,10 @@ import io.ktor.server.routing.RoutingResolveContext
 import io.ktor.server.sessions.get
 import io.ktor.server.sessions.sessions
 import io.ktor.util.AttributeKey
+import kotlinx.coroutines.Dispatchers
 import org.jetbrains.exposed.sql.ResultRow
 import org.jetbrains.exposed.sql.selectAll
-import org.jetbrains.exposed.sql.transactions.transaction
+import org.jetbrains.exposed.sql.transactions.experimental.newSuspendedTransaction
 import org.slf4j.LoggerFactory
 import java.security.MessageDigest
 
@@ -95,7 +96,7 @@ suspend fun ApplicationCall.requireTenantAccess(
         return null
     }
 
-    val tenantRow = transaction {
+    val tenantRow = newSuspendedTransaction(Dispatchers.IO) {
         Tenants.selectAll().where { Tenants.id eq tenantId }.singleOrNull()
     }
     if (tenantRow == null) {
@@ -134,8 +135,16 @@ suspend fun ApplicationCall.requireTenantAccess(
     return tenantRow
 }
 
+const val ADMIN_SESSION_TTL_MS: Long = 30L * 60L * 1000L
+
+fun isAdminSessionVerified(session: UserSession, nowMs: Long = System.currentTimeMillis()): Boolean {
+    if (AuthConfig.platformAdminSecret.isBlank()) return false
+    val verifiedAt = session.adminVerifiedAt ?: return false
+    return verifiedAt <= nowMs && (nowMs - verifiedAt) < ADMIN_SESSION_TTL_MS
+}
+
 /**
- * 플랫폼 운영자 이중 검증 헬퍼 (1차 ID 화이트리스트 + 2차 X-Platform-Admin-Secret).
+ * 플랫폼 운영자 이중 검증 헬퍼 (1차 ID 화이트리스트 + 2차 HttpOnly 쿠키 세션 또는 X-Platform-Admin-Secret).
  */
 suspend fun ApplicationCall.requirePlatformSuperAdmin(): UserSession? {
     val session = resolveUserSession()
@@ -150,6 +159,9 @@ suspend fun ApplicationCall.requirePlatformSuperAdmin(): UserSession? {
         respond(HttpStatusCode.Forbidden, mapOf("error" to "플랫폼 운영자 권한이 없습니다."))
         return null
     }
+    if (isAdminSessionVerified(session)) {
+        return session
+    }
     val secretHeader = request.headers["X-Platform-Admin-Secret"]
     val secretMatches = !secretHeader.isNullOrBlank() &&
         AuthConfig.platformAdminSecret.isNotBlank() &&
@@ -158,7 +170,7 @@ suspend fun ApplicationCall.requirePlatformSuperAdmin(): UserSession? {
             AuthConfig.platformAdminSecret.toByteArray(Charsets.UTF_8)
         )
     if (!secretMatches) {
-        logger.warn("[Security] 플랫폼 운영자 2차 시크릿 검증 실패: userId={}", session.discordUserId)
+        logger.warn("[Security] 플랫폼 운영자 2차 인증 검증 실패: userId={}", session.discordUserId)
         respond(HttpStatusCode.Forbidden, mapOf("error" to "플랫폼 2차 인증 보안 키가 일치하지 않습니다."))
         return null
     }
@@ -177,6 +189,11 @@ val TenantAuthPlugin = createRouteScopedPlugin(
     val oauthService = pluginConfig.oauthService
 
     onCall { call ->
+        val session = call.resolveUserSession()
+        if (session == null) {
+            call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "인증 세션이 필요합니다."))
+            return@onCall
+        }
         val tenantId = call.extractTenantId()
         if (tenantId.isNullOrBlank()) {
             call.respond(HttpStatusCode.BadRequest, mapOf("error" to "tenantId가 지정되지 않았습니다."))

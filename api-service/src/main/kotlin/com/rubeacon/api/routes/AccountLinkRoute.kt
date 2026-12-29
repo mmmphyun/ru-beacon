@@ -6,8 +6,10 @@ import com.rubeacon.api.auth.DiscordOAuthService
 import com.rubeacon.api.auth.resolveUserSession
 import com.rubeacon.api.db.Tenants
 import com.rubeacon.api.service.AccountLinkService
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.jetbrains.exposed.sql.selectAll
-import org.jetbrains.exposed.sql.transactions.transaction
+import org.jetbrains.exposed.sql.transactions.experimental.newSuspendedTransaction
 import com.rubeacon.api.service.InstanceAuthService
 import com.rubeacon.api.service.LinkResult
 import com.rubeacon.api.service.TokenBucketRateLimiter
@@ -106,7 +108,7 @@ fun Route.accountLinkRoutes(
 
             // 크로스 테넌트 플레이어 연동 잠금 DoS 차단 (H-03)
             if (!AuthConfig.isDevMockAuth && oauthService != null && session != null) {
-                val guildId = transaction {
+                val guildId = newSuspendedTransaction(Dispatchers.IO) {
                     Tenants.selectAll().where { Tenants.id eq req.tenantId }.singleOrNull()?.get(Tenants.discordGuildId)
                 }
                 if (guildId == null) {
@@ -120,7 +122,10 @@ fun Route.accountLinkRoutes(
                 }
             }
 
-            when (val result = accountLinkService.requestLink(req.tenantId, req.discordUserId, uuid, req.minecraftUsername)) {
+            val linkResult = withContext(Dispatchers.IO) {
+                accountLinkService.requestLink(req.tenantId, req.discordUserId, uuid, req.minecraftUsername)
+            }
+            when (val result = linkResult) {
                 is LinkResult.Success -> {
                     call.respond(
                         HttpStatusCode.OK,
@@ -196,7 +201,7 @@ fun Route.accountLinkRoutes(
                 val isValidInstance = !isInternalService &&
                     !instanceId.isNullOrBlank() &&
                     !instanceToken.isNullOrBlank() &&
-                    authService.authenticate(req.tenantId, instanceId, instanceToken)
+                    withContext(Dispatchers.IO) { authService.authenticate(req.tenantId, instanceId, instanceToken) }
 
                 if (isInternalService) {
                     expectedDiscordUserId = req.discordUserId?.takeIf { it.isNotBlank() }
@@ -236,10 +241,12 @@ fun Route.accountLinkRoutes(
                 }
             }
 
-            val verifyResult = if (uuid != null) {
-                accountLinkService.verifyCode(req.tenantId, uuid, req.code, expectedDiscordUserId)
-            } else {
-                accountLinkService.verifyByDiscordUserAndCode(req.tenantId, expectedDiscordUserId!!, req.code)
+            val verifyResult = withContext(Dispatchers.IO) {
+                if (uuid != null) {
+                    accountLinkService.verifyCode(req.tenantId, uuid, req.code, expectedDiscordUserId)
+                } else {
+                    accountLinkService.verifyByDiscordUserAndCode(req.tenantId, expectedDiscordUserId!!, req.code)
+                }
             }
 
             when (verifyResult) {

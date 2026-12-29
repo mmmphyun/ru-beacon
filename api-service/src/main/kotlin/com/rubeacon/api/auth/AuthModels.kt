@@ -10,7 +10,8 @@ data class UserSession(
     val discordUserId: String,
     val username: String,
     val avatar: String? = null,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val adminVerifiedAt: Long? = null
 )
 
 /**
@@ -55,5 +56,11 @@ data class UserProfileDto(
     val avatar: String?,
     val isPlatformSuperAdmin: Boolean,
     val tenants: List<TenantSummaryDto>,
-    val ownedGuilds: List<DiscordGuildInfo> = emptyList()
+    val ownedGuilds: List<DiscordGuildInfo> = emptyList(),
+    val adminSessionVerified: Boolean = false
+)
+
+@Serializable
+data class AdminSessionUnlockRequest(
+    val secret: String
 )

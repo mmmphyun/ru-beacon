@@ -1,6 +1,7 @@
 package com.rubeacon.api.routes
 
 import com.rubeacon.api.auth.AuthConfig
+import com.rubeacon.api.auth.ClientIpResolver
 import com.rubeacon.api.auth.DiscordOAuthService
 import com.rubeacon.api.auth.resolveUserSession
 import com.rubeacon.api.auth.withPlatformSuperAdminAuth
@@ -26,6 +27,8 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import io.ktor.utils.io.readAvailable
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -36,7 +39,7 @@ import org.jetbrains.exposed.sql.count
 import org.jetbrains.exposed.sql.countDistinct
 import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.selectAll
-import org.jetbrains.exposed.sql.transactions.transaction
+import org.jetbrains.exposed.sql.transactions.experimental.newSuspendedTransaction
 import org.jetbrains.exposed.sql.update
 import org.slf4j.LoggerFactory
 import redis.clients.jedis.JedisPooled
@@ -333,7 +336,7 @@ private suspend fun verifyAccessibleTenantId(
     oauthService: DiscordOAuthService?
 ): String? {
     if (session == null || candidateTenantId == null) return null
-    val guildId = transaction {
+    val guildId = newSuspendedTransaction(Dispatchers.IO) {
         Tenants.selectAll().where { Tenants.id eq candidateTenantId }.singleOrNull()?.get(Tenants.discordGuildId)
     } ?: return null
     if (AuthConfig.isDevMockAuth || AuthConfig.superAdminUserIds.contains(session.discordUserId)) {
@@ -408,9 +411,7 @@ fun Route.telemetryAndFeedbackRoutes(
 ) {
     route("/api/v1/telemetry") {
         post("/funnel") {
-            val clientIp = (call.request.headers["CF-Connecting-IP"]
-                ?: call.request.headers["X-Forwarded-For"]?.split(",")?.firstOrNull()?.trim()
-                ?: call.request.origin.remoteHost).trim().take(64).ifBlank { "unknown" }
+            val clientIp = ClientIpResolver.resolve(call)
             val ipLimit = rateLimiter.check(
                 key = "ratelimit:funnel:ip:$clientIp",
                 capacity = 30L,
@@ -423,7 +424,7 @@ fun Route.telemetryAndFeedbackRoutes(
                 return@post
             }
 
-            val req = call.receive<FunnelEventRequest>()
+            val req = call.receiveJsonBounded<FunnelEventRequest>(8_192) ?: return@post
             if (req.sessionId.isBlank() || req.sessionId.length > 64) {
                 call.respond(HttpStatusCode.BadRequest, mapOf("error" to "유효하지 않은 sessionId입니다."))
                 return@post
@@ -448,7 +449,7 @@ fun Route.telemetryAndFeedbackRoutes(
             val candidateTenantId = req.tenantId?.trim()?.takeIf { FEEDBACK_TENANT_ID_REGEX.matches(it) }
             val verifiedTenantId = verifyAccessibleTenantId(candidateTenantId, session, oauthService)
 
-            transaction {
+            newSuspendedTransaction(Dispatchers.IO) {
                 FunnelEvents.insert {
                     it[id] = "fnl_" + UUID.randomUUID().toString().replace("-", "").take(20)
                     it[sessionId] = req.sessionId.trim()
@@ -470,7 +471,7 @@ fun Route.telemetryAndFeedbackRoutes(
 
                 val totalCol = FunnelEvents.id.count()
                 val uniqueCol = FunnelEvents.sessionId.countDistinct()
-                val aggMap = transaction {
+                val aggMap = newSuspendedTransaction(Dispatchers.IO) {
                     FunnelEvents
                         .select(FunnelEvents.stage, totalCol, uniqueCol)
                         .where { FunnelEvents.createdAt greaterEq since }
@@ -575,9 +576,7 @@ fun Route.telemetryAndFeedbackRoutes(
                 null
             }
 
-            val clientIp = (call.request.headers["CF-Connecting-IP"]
-                ?: call.request.headers["X-Forwarded-For"]?.split(",")?.firstOrNull()?.trim()
-                ?: call.request.origin.remoteHost).trim().take(64).ifBlank { "unknown" }
+            val clientIp = ClientIpResolver.resolve(call)
 
             val userLimit = rateLimiter.check(
                 key = "ratelimit:feedback:${session.discordUserId}",
@@ -608,11 +607,13 @@ fun Route.telemetryAndFeedbackRoutes(
             var guardAcquired = false
             if (jedis != null) {
                 val guardState = try {
-                    jedis.eval(
-                        FEEDBACK_GUARD_LUA,
-                        listOf(dedupeKey, dailyKey),
-                        listOf(FEEDBACK_DEDUPE_TTL_SEC.toString(), DAILY_FEEDBACK_LIMIT.toString(), "86400")
-                    ) as? String ?: "ERROR"
+                    withContext(Dispatchers.IO) {
+                        jedis.eval(
+                            FEEDBACK_GUARD_LUA,
+                            listOf(dedupeKey, dailyKey),
+                            listOf(FEEDBACK_DEDUPE_TTL_SEC.toString(), DAILY_FEEDBACK_LIMIT.toString(), "86400")
+                        ) as? String ?: "ERROR"
+                    }
                 } catch (e: Exception) {
                     feedbackLogger.warn("피드백 Redis 가드 장애(503 Fail-Closed): userId={}, error={}", session.discordUserId, e.message)
                     call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "일시적으로 피드백을 접수할 수 없습니다. 잠시 후 다시 시도해 주세요."))
@@ -645,7 +646,7 @@ fun Route.telemetryAndFeedbackRoutes(
 
             // Tx 1: DB 영속화(PENDING) 완료 후 커넥션 반환 (실패 시 Redis 선점 보상 롤백)
             try {
-                transaction {
+                newSuspendedTransaction(Dispatchers.IO) {
                     BetaFeedback.insert {
                         it[id] = feedbackId
                         it[discordUserId] = session.discordUserId
@@ -685,7 +686,7 @@ fun Route.telemetryAndFeedbackRoutes(
 
             // Tx 2: 전송 상태 및 Discord 메시지 ID 기록
             runCatching {
-                transaction {
+                newSuspendedTransaction(Dispatchers.IO) {
                     BetaFeedback.update({ BetaFeedback.id eq feedbackId }) {
                         it[deliveryStatus] = delivery.status.name
                         it[discordMessageId] = delivery.discordMessageId

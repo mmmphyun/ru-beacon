@@ -284,7 +284,7 @@ fun Application.module(
                 call.respond(meterRegistry.scrape())
             }
         }
-        authRoutes(oauthService)
+        authRoutes(oauthService, rateLimiter)
         auditLogRoutes(oauthService)
         minecraftWebSocketRoutes(
             authService = authService,

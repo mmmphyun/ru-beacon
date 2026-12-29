@@ -23,6 +23,7 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.put
 import io.ktor.server.routing.route
+import kotlinx.coroutines.Dispatchers
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import org.jetbrains.exposed.sql.SortOrder
@@ -30,7 +31,7 @@ import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.deleteWhere
 import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.selectAll
-import org.jetbrains.exposed.sql.transactions.transaction
+import org.jetbrains.exposed.sql.transactions.experimental.newSuspendedTransaction
 import org.jetbrains.exposed.sql.update
 import org.slf4j.LoggerFactory
 import redis.clients.jedis.JedisPooled
@@ -121,7 +122,7 @@ fun Route.panelAndChatRoutes(
             get("/{id}/discord/channels") {
                 val tenantId = call.parameters["id"] ?: return@get call.respond(HttpStatusCode.BadRequest)
                 val tenantRow = call.attributes.getOrNull(VerifiedTenantAttributeKey)
-                    ?: transaction { Tenants.selectAll().where { Tenants.id eq tenantId }.singleOrNull() }
+                    ?: newSuspendedTransaction(Dispatchers.IO) { Tenants.selectAll().where { Tenants.id eq tenantId }.singleOrNull() }
                     ?: return@get call.respond(HttpStatusCode.NotFound, mapOf("error" to "존재하지 않는 테넌트입니다."))
                 call.respond(HttpStatusCode.OK, botRestService.getGuildChannels(tenantRow[Tenants.discordGuildId]))
             }
@@ -129,14 +130,14 @@ fun Route.panelAndChatRoutes(
             get("/{id}/discord/roles") {
                 val tenantId = call.parameters["id"] ?: return@get call.respond(HttpStatusCode.BadRequest)
                 val tenantRow = call.attributes.getOrNull(VerifiedTenantAttributeKey)
-                    ?: transaction { Tenants.selectAll().where { Tenants.id eq tenantId }.singleOrNull() }
+                    ?: newSuspendedTransaction(Dispatchers.IO) { Tenants.selectAll().where { Tenants.id eq tenantId }.singleOrNull() }
                     ?: return@get call.respond(HttpStatusCode.NotFound, mapOf("error" to "존재하지 않는 테넌트입니다."))
                 call.respond(HttpStatusCode.OK, botRestService.getGuildRoles(tenantRow[Tenants.discordGuildId]))
             }
 
             get("/{id}/chat-relay") {
                 val tenantId = call.parameters["id"] ?: return@get call.respond(HttpStatusCode.BadRequest)
-                val cfg = transaction {
+                val cfg = newSuspendedTransaction(Dispatchers.IO) {
                     ChatRelayConfigs.selectAll().where { ChatRelayConfigs.tenantId eq tenantId }.singleOrNull()?.let {
                         ChatRelayConfigDto(
                             tenantId = tenantId,
@@ -152,14 +153,14 @@ fun Route.panelAndChatRoutes(
 
             put("/{id}/chat-relay") {
                 val tenantId = call.parameters["id"] ?: return@put call.respond(HttpStatusCode.BadRequest)
-                val req = call.receive<UpdateChatRelayRequest>()
+                val req = call.receiveJsonBounded<UpdateChatRelayRequest>(8_192) ?: return@put
                 if (req.enabled && req.discordChannelId.isNullOrBlank()) {
                     call.respond(HttpStatusCode.BadRequest, mapOf("error" to "채팅 릴레이 활성화 시 discordChannelId는 필수입니다."))
                     return@put
                 }
 
                 val tenantRow = call.attributes.getOrNull(VerifiedTenantAttributeKey)
-                    ?: transaction { Tenants.selectAll().where { Tenants.id eq tenantId }.singleOrNull() }
+                    ?: newSuspendedTransaction(Dispatchers.IO) { Tenants.selectAll().where { Tenants.id eq tenantId }.singleOrNull() }
                     ?: return@put call.respond(HttpStatusCode.NotFound, mapOf("error" to "존재하지 않는 테넌트입니다."))
 
                 val channelId = req.discordChannelId?.takeIf { it.isNotBlank() }
@@ -186,7 +187,7 @@ fun Route.panelAndChatRoutes(
                 val mcFmt = req.mcFormat.take(128)
                 val discordFmt = req.discordFormat.take(128)
 
-                transaction {
+                newSuspendedTransaction(Dispatchers.IO) {
                     val exists = ChatRelayConfigs.selectAll().where { ChatRelayConfigs.tenantId eq tenantId }.count() > 0
                     if (exists) {
                         ChatRelayConfigs.update({ ChatRelayConfigs.tenantId eq tenantId }) {
@@ -240,10 +241,11 @@ fun Route.panelAndChatRoutes(
 
             call.requireTenantAccess(tenantId, oauthService, requireOwner = false) ?: return@get
 
-            val list = transaction {
+            val list = newSuspendedTransaction(Dispatchers.IO) {
                 DiscordPanels.selectAll()
                     .where { DiscordPanels.tenantId eq tenantId }
                     .orderBy(DiscordPanels.createdAt, SortOrder.DESC)
+                    .limit(100)
                     .map { row ->
                         DiscordPanelDto(
                             id = row[DiscordPanels.id],
@@ -263,7 +265,12 @@ fun Route.panelAndChatRoutes(
         }
 
         post("/publish") {
-            val req = call.receive<PublishPanelRequest>()
+            val session = call.resolveUserSession()
+            if (session == null && !AuthConfig.isDevMockAuth) {
+                call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "인증 세션이 필요합니다."))
+                return@post
+            }
+            val req = call.receiveJsonBounded<PublishPanelRequest>(32_768) ?: return@post
             val tenantRow = call.requireTenantAccess(req.tenantId, oauthService, requireOwner = false) ?: return@post
 
             if (!CHANNEL_SNOWFLAKE_REGEX.matches(req.channelId)) {
@@ -340,7 +347,11 @@ fun Route.panelAndChatRoutes(
             val modalJson = normalizedModal?.let { RuBeaconJson.default.encodeToString(it) }
             val now = OffsetDateTime.now()
 
-            transaction {
+            val panelCreated = newSuspendedTransaction(Dispatchers.IO) {
+                val count = DiscordPanels.selectAll().where { DiscordPanels.tenantId eq req.tenantId }.count()
+                if (count >= 50L) {
+                    return@newSuspendedTransaction false
+                }
                 DiscordPanels.insert {
                     it[id] = panelId
                     it[tenantId] = req.tenantId
@@ -360,6 +371,11 @@ fun Route.panelAndChatRoutes(
                     targetType = "DISCORD_PANEL",
                     targetId = panelId
                 )
+                true
+            }
+            if (!panelCreated) {
+                call.respond(HttpStatusCode.Conflict, mapOf("error" to "테넌트당 패널 최대 생성 한도(50개)를 초과했습니다."))
+                return@post
             }
 
             // DB 트랜잭션 외부에서 Discord 액션 스트림 발행 (실패 시 단방향 보상 롤백)
@@ -383,7 +399,7 @@ fun Route.panelAndChatRoutes(
             } catch (e: Exception) {
                 panelLogger.error("패널 스트림 발행 실패로 DB 보상 롤백 실행: panelId={}, error={}", panelId, e.message)
                 runCatching {
-                    transaction {
+                    newSuspendedTransaction(Dispatchers.IO) {
                         DiscordPanels.deleteWhere { DiscordPanels.id eq panelId }
                         recordAuditLogInTx(
                             tenantId = req.tenantId,

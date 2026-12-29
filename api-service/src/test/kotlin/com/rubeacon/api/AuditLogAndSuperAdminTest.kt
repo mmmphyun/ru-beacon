@@ -7,6 +7,7 @@ import com.rubeacon.api.db.AuditLogs
 import com.rubeacon.api.db.Tenants
 import com.rubeacon.api.routes.AuditLogPageResponse
 import io.ktor.client.plugins.cookies.HttpCookies
+import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -184,6 +185,29 @@ class AuditLogAndSuperAdminTest : BaseIntegrationTest() {
         assertEquals(HttpStatusCode.OK, successRes.status)
         val page = Json.decodeFromString<AuditLogPageResponse>(successRes.bodyAsText())
         assertEquals(4, page.items.size)
+
+        // 4. POST /api/v1/auth/admin-session 쿠키 승격 -> 헤더 없이 조회 200 -> DELETE 잠금 -> 403
+        jedis.del("ratelimit:admin-2fa:user:$superAdminId")
+        val badUnlock = client.post("/api/v1/auth/admin-session") {
+            contentType(ContentType.Application.Json)
+            setBody("""{"secret":"wrong"}""")
+        }
+        assertEquals(HttpStatusCode.Forbidden, badUnlock.status)
+
+        val okUnlock = client.post("/api/v1/auth/admin-session") {
+            contentType(ContentType.Application.Json)
+            setBody("""{"secret":"$adminSecret"}""")
+        }
+        assertEquals(HttpStatusCode.OK, okUnlock.status)
+
+        val cookieAuthRes = client.get("/api/v1/audit-logs?limit=10")
+        assertEquals(HttpStatusCode.OK, cookieAuthRes.status)
+
+        val lockRes = client.delete("/api/v1/auth/admin-session")
+        assertEquals(HttpStatusCode.OK, lockRes.status)
+
+        val afterLockRes = client.get("/api/v1/audit-logs")
+        assertEquals(HttpStatusCode.Forbidden, afterLockRes.status)
     }
 
     @Test

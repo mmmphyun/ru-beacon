@@ -1,5 +1,6 @@
 package com.rubeacon.api.routes
 
+import com.rubeacon.api.auth.AdminSessionUnlockRequest
 import com.rubeacon.api.auth.AuthConfig
 import com.rubeacon.api.auth.frontendUrl
 import com.rubeacon.api.auth.DevMockLoginRequest
@@ -7,14 +8,18 @@ import com.rubeacon.api.auth.DiscordOAuthService
 import com.rubeacon.api.auth.TenantSummaryDto
 import com.rubeacon.api.auth.UserProfileDto
 import com.rubeacon.api.auth.UserSession
+import com.rubeacon.api.auth.isAdminSessionVerified
 import com.rubeacon.api.auth.resolveUserSession
 import com.rubeacon.api.db.Tenants
+import com.rubeacon.api.service.TokenBucketRateLimiter
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.call
 import io.ktor.server.request.receive
+import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondRedirect
 import io.ktor.server.routing.Route
+import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
@@ -22,9 +27,18 @@ import io.ktor.server.sessions.clear
 import io.ktor.server.sessions.get
 import io.ktor.server.sessions.sessions
 import io.ktor.server.sessions.set
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.jetbrains.exposed.sql.selectAll
-import org.jetbrains.exposed.sql.transactions.transaction
+import org.jetbrains.exposed.sql.transactions.experimental.newSuspendedTransaction
 import org.slf4j.LoggerFactory
+import java.security.MessageDigest
 import java.util.UUID
 
 private val logger = LoggerFactory.getLogger("AuthRoute")
@@ -36,7 +50,10 @@ private data class TenantMeta(
     val adminRoleId: String?
 )
 
-fun Route.authRoutes(oauthService: DiscordOAuthService) {
+fun Route.authRoutes(
+    oauthService: DiscordOAuthService,
+    rateLimiter: TokenBucketRateLimiter? = null
+) {
     route("/api/v1/auth") {
         // Discord OAuth2 로그인 URL 리다이렉트
         get("/discord/login") {
@@ -120,12 +137,12 @@ fun Route.authRoutes(oauthService: DiscordOAuthService) {
             val cachedGuilds = oauthService.getCachedUserGuilds(session.discordUserId)
             val guildIds = cachedGuilds.map { it.id }
 
-            // 트랜잭션 순도: DB에서는 메타데이터 행만 조회하고 외부 Redis/HTTP 호출은 트랜잭션 밖에서 실행
-            val candidateTenants = transaction {
+            // 트랜잭션 순도 및 이벤트 루프 비동기 격리 (H-07/H-08)
+            val candidateTenants = newSuspendedTransaction(Dispatchers.IO) {
                 val rows = when {
-                    isSuperAdmin || AuthConfig.isDevMockAuth -> Tenants.selectAll().toList()
+                    isSuperAdmin || AuthConfig.isDevMockAuth -> Tenants.selectAll().limit(200).toList()
                     guildIds.isEmpty() -> emptyList()
-                    else -> Tenants.selectAll().where { Tenants.discordGuildId inList guildIds }.toList()
+                    else -> Tenants.selectAll().where { Tenants.discordGuildId inList guildIds }.limit(200).toList()
                 }
                 rows.map { row ->
                     TenantMeta(
@@ -137,22 +154,35 @@ fun Route.authRoutes(oauthService: DiscordOAuthService) {
                 }
             }
 
-            val tenants = candidateTenants.mapNotNull { meta ->
-                val guild = cachedGuilds.find { it.id == meta.discordGuildId }
-                val isOwner = guild?.isOwner == true
-                val hasAdminRole = guild != null && oauthService.hasTenantAdminRole(session.discordUserId, guild, meta.adminRoleId)
-
-                if (isOwner || hasAdminRole || isSuperAdmin || AuthConfig.isDevMockAuth) {
-                    TenantSummaryDto(
-                        id = meta.id,
-                        name = meta.name,
-                        discordGuildId = meta.discordGuildId,
-                        isOwner = isOwner,
-                        hasAdminRole = hasAdminRole
-                    )
-                } else {
-                    null
-                }
+            // 소유자/슈퍼어드민/역할 미설정 테넌트는 Discord REST 조회를 생략하고, 나머지만 제한 병렬화 (H-08)
+            val semaphore = Semaphore(4)
+            val tenants = coroutineScope {
+                candidateTenants.map { meta ->
+                    async {
+                        val guild = cachedGuilds.find { it.id == meta.discordGuildId }
+                        val isOwner = guild?.isOwner == true
+                        val needsRoleCheck = !isOwner && !isSuperAdmin && !AuthConfig.isDevMockAuth &&
+                            guild != null && !meta.adminRoleId.isNullOrBlank()
+                        val hasAdminRole = if (needsRoleCheck) {
+                            semaphore.withPermit {
+                                oauthService.hasTenantAdminRole(session.discordUserId, guild!!, meta.adminRoleId)
+                            }
+                        } else {
+                            false
+                        }
+                        if (isOwner || hasAdminRole || isSuperAdmin || AuthConfig.isDevMockAuth) {
+                            TenantSummaryDto(
+                                id = meta.id,
+                                name = meta.name,
+                                discordGuildId = meta.discordGuildId,
+                                isOwner = isOwner,
+                                hasAdminRole = hasAdminRole
+                            )
+                        } else {
+                            null
+                        }
+                    }
+                }.awaitAll().filterNotNull()
             }
 
             val ownedGuilds = cachedGuilds.filter { it.isOwner }
@@ -163,20 +193,87 @@ fun Route.authRoutes(oauthService: DiscordOAuthService) {
                 avatar = session.avatar,
                 isPlatformSuperAdmin = isSuperAdmin,
                 tenants = tenants,
-                ownedGuilds = ownedGuilds
+                ownedGuilds = ownedGuilds,
+                adminSessionVerified = isAdminSessionVerified(session)
             ))
         }
 
-        // Redis 길드 캐시 강제 무효화 및 새로고침
+        // Redis 길드 캐시 강제 무효화 및 새로고침 (유저당 3회/분)
         post("/refresh-guilds") {
             val session = call.resolveUserSession()
             if (session == null) {
                 call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "인증이 필요합니다."))
                 return@post
             }
+            if (rateLimiter != null) {
+                val limit = rateLimiter.check(
+                    key = "ratelimit:refresh-guilds:user:${session.discordUserId}",
+                    capacity = 3L,
+                    refillRatePerSec = 3.0 / 60.0
+                )
+                if (!limit.allowed) {
+                    call.response.header("Retry-After", limit.retryAfterSeconds.toString())
+                    call.respond(HttpStatusCode.TooManyRequests, mapOf("error" to "새로고침 요청이 너무 많습니다. 잠시 후 다시 시도하세요."))
+                    return@post
+                }
+            }
 
             oauthService.invalidateGuildsCache(session.discordUserId)
             call.respond(HttpStatusCode.OK, mapOf("status" to "REFRESHED"))
+        }
+
+        // 슈퍼어드민 2차 인증 HttpOnly 세션 승격 (sessionStorage 평문 보관 제거, M-06)
+        post("/admin-session") {
+            val session = call.resolveUserSession()
+            if (session == null) {
+                call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "인증 세션이 필요합니다."))
+                return@post
+            }
+            val isSuperAdminId = AuthConfig.superAdminUserIds.contains(session.discordUserId) ||
+                (AuthConfig.isDevMockAuth && call.request.headers["X-Dev-Mock-Super-Admin"] == "true")
+            if (!isSuperAdminId) {
+                call.respond(HttpStatusCode.Forbidden, mapOf("error" to "플랫폼 운영자 권한이 없습니다."))
+                return@post
+            }
+            if (rateLimiter != null) {
+                val limit = rateLimiter.check(
+                    key = "ratelimit:admin-2fa:user:${session.discordUserId}",
+                    capacity = 5L,
+                    refillRatePerSec = 5.0 / 300.0
+                )
+                if (!limit.allowed) {
+                    call.response.header("Retry-After", limit.retryAfterSeconds.toString())
+                    call.respond(HttpStatusCode.TooManyRequests, mapOf("error" to "2차 인증 시도가 너무 많습니다. 잠시 후 다시 시도하세요."))
+                    return@post
+                }
+            }
+            val req = call.receiveJsonBounded<AdminSessionUnlockRequest>(1024) ?: return@post
+            val secretMatches = req.secret.isNotBlank() &&
+                AuthConfig.platformAdminSecret.isNotBlank() &&
+                MessageDigest.isEqual(
+                    req.secret.trim().toByteArray(Charsets.UTF_8),
+                    AuthConfig.platformAdminSecret.toByteArray(Charsets.UTF_8)
+                )
+            if (!secretMatches) {
+                logger.warn("[Security] 어드민 2차 세션 승격 실패: userId={}", session.discordUserId)
+                call.respond(HttpStatusCode.Forbidden, mapOf("error" to "플랫폼 2차 인증 보안 키가 일치하지 않습니다."))
+                return@post
+            }
+            call.sessions.set(session.copy(adminVerifiedAt = System.currentTimeMillis()))
+            call.respond(HttpStatusCode.OK, buildJsonObject {
+                put("verified", true)
+                put("expiresInSeconds", 1800)
+            })
+        }
+
+        delete("/admin-session") {
+            val session = call.resolveUserSession()
+            if (session == null) {
+                call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "인증 세션이 필요합니다."))
+                return@delete
+            }
+            call.sessions.set(session.copy(adminVerifiedAt = null))
+            call.respond(HttpStatusCode.OK, buildJsonObject { put("verified", false) })
         }
 
         // 로컬/개발 테스트용 목 세션 발급 가드 (DEV_MOCK_AUTH=true 전용)
