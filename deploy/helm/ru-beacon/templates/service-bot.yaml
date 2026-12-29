@@ -1,0 +1,20 @@
+{{- if .Values.botService.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-bot
+  labels:
+    app.kubernetes.io/name: ru-beacon-bot
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: bot-service
+spec:
+  type: ClusterIP
+  ports:
+    - name: metrics
+      port: {{ .Values.botService.port | default 8082 }}
+      targetPort: metrics
+      protocol: TCP
+  selector:
+    app.kubernetes.io/name: ru-beacon-bot
+    app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end }}

@@ -22,9 +22,8 @@ metadata:
     app.kubernetes.io/name: ru-beacon
     app.kubernetes.io/instance: {{ .Release.Name }}
 spec:
-  ipWhiteList:
-    ipStrategy:
-      depth: 1
+  # ipStrategy.depth 제거: 실제 TCP 소켓 RemoteAddr 기준으로 Cloudflare CIDR 검증 (C-05)
+  ipAllowList:
     sourceRange:
       # Cloudflare Official IPv4 CIDRs
       - 173.245.48.0/20
@@ -50,5 +49,16 @@ spec:
       - 2405:8100::/32
       - 2a06:98c0::/29
       - 2c0f:f248::/32
+---
 {{- end }}
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: {{ .Release.Name }}-request-body-limit
+  labels:
+    app.kubernetes.io/name: ru-beacon
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  buffering:
+    maxRequestBodyBytes: 2621440
 {{- end }}

@@ -1,0 +1,75 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ .Release.Name }}-retention-cleanup
+  labels:
+    app.kubernetes.io/name: ru-beacon
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: retention
+spec:
+  schedule: "30 3 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: OnFailure
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 70
+            runAsGroup: 70
+          containers:
+            - name: retention-psql
+              image: postgres:16-alpine
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              env:
+                {{- $secretName := .Values.secrets.existingSecret | default (printf "%s-secrets" .Release.Name) }}
+                - name: PGHOST
+                  value: "postgres-postgresql.database.svc.cluster.local"
+                - name: PGPORT
+                  value: "5432"
+                - name: PGDATABASE
+                  value: "rubeacon"
+                - name: PGUSER
+                  value: {{ .Values.config.databaseUser | quote }}
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ $secretName }}
+                      key: DATABASE_PASSWORD
+              command:
+                - /bin/sh
+                - -ec
+                - |
+                  psql -v ON_ERROR_STOP=1 <<'SQL'
+                  SELECT ensure_audit_log_partitions(3);
+
+                  DO $$
+                  DECLARE
+                    rec RECORD;
+                    cutoff_ym TEXT := to_char(timezone('UTC', now()) - interval '90 days', 'YYYY_MM');
+                  BEGIN
+                    FOR rec IN
+                      SELECT tablename FROM pg_tables
+                      WHERE schemaname = 'public'
+                        AND tablename ~ '^audit_logs_[0-9]{4}_[0-9]{2}$'
+                        AND substring(tablename FROM 12) < cutoff_ym
+                    LOOP
+                      EXECUTE format('DROP TABLE IF EXISTS %I', rec.tablename);
+                    END LOOP;
+                  END $$;
+
+                  DELETE FROM audit_logs_default WHERE created_at < NOW() - INTERVAL '90 days';
+                  DELETE FROM funnel_events WHERE created_at < NOW() - INTERVAL '90 days';
+                  DELETE FROM beta_feedback WHERE triage_status IN ('RESOLVED', 'SPAM') AND created_at < NOW() - INTERVAL '90 days';
+                  DELETE FROM reward_reservations WHERE status <> 'RESERVED' AND created_at < NOW() - INTERVAL '30 days';
+                  DELETE FROM attendance_quotas WHERE reward_date < (CURRENT_DATE - 30);
+                  DELETE FROM admin_2fa_requests WHERE created_at < NOW() - INTERVAL '30 days';
+                  SQL

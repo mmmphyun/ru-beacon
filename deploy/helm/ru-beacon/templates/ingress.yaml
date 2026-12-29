@@ -10,7 +10,7 @@ metadata:
     {{- with .Values.ingress.annotations }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
-    {{- if and (eq .Values.ingress.className "traefik") (or .Values.ingress.redirectHttps .Values.ingress.cloudflareOnly) }}
+    {{- if eq .Values.ingress.className "traefik" }}
     {{- $middlewares := list }}
     {{- if .Values.ingress.redirectHttps }}
     {{- $middlewares = append $middlewares (printf "%s-%s-redirect-https@kubernetescrd" (default "default" .Release.Namespace) .Release.Name) }}
@@ -18,7 +18,11 @@ metadata:
     {{- if .Values.ingress.cloudflareOnly }}
     {{- $middlewares = append $middlewares (printf "%s-%s-cloudflare-shield@kubernetescrd" (default "default" .Release.Namespace) .Release.Name) }}
     {{- end }}
+    {{- $middlewares = append $middlewares (printf "%s-%s-request-body-limit@kubernetescrd" (default "default" .Release.Namespace) .Release.Name) }}
     traefik.ingress.kubernetes.io/router.middlewares: {{ join "," $middlewares | quote }}
+    {{- end }}
+    {{- if and (eq .Values.ingress.className "nginx") (not (hasKey (.Values.ingress.annotations | default dict) "nginx.ingress.kubernetes.io/proxy-body-size")) }}
+    nginx.ingress.kubernetes.io/proxy-body-size: "2560k"
     {{- end }}
 spec:
   ingressClassName: {{ .Values.ingress.className }}
@@ -31,7 +35,14 @@ spec:
     - host: {{ .Values.ingress.host | quote }}
       http:
         paths:
-          - path: /
+          - path: /api/v1
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ .Release.Name }}-api
+                port:
+                  number: {{ .Values.apiService.port }}
+          - path: /ws/minecraft/v1
             pathType: Prefix
             backend:
               service:
@@ -43,6 +54,15 @@ spec:
     - host: {{ .Values.ingress.webHost | quote }}
       http:
         paths:
+          {{- if .Values.apiService.enabled }}
+          - path: /api/v1
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ .Release.Name }}-api
+                port:
+                  number: {{ .Values.apiService.port }}
+          {{- end }}
           - path: /
             pathType: Prefix
             backend:

@@ -1,4 +1,18 @@
 {{- if and .Values.workflowWorker.enabled .Values.workflowWorker.keda.enabled }}
+{{- $secretName := .Values.secrets.existingSecret | default (printf "%s-secrets" .Release.Name) }}
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: {{ .Release.Name }}-redis-auth
+  labels:
+    app.kubernetes.io/name: ru-beacon-worker
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  secretTargetRef:
+    - parameter: password
+      name: {{ $secretName }}
+      key: REDIS_PASSWORD
+---
 apiVersion: keda.sh/v1alpha1
 kind: ScaledObject
 metadata:
@@ -19,7 +33,9 @@ spec:
     - type: redis-streams
       metadata:
         address: {{ printf "%s:%s" .Values.config.redisHost .Values.config.redisPort | quote }}
-        stream: stream:events:default
+        stream: stream:events:all
         consumerGroup: worker-group
         pendingEntriesCount: {{ .Values.workflowWorker.keda.lagThreshold | quote }}
+      authenticationRef:
+        name: {{ .Release.Name }}-redis-auth
 {{- end }}

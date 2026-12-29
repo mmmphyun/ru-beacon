@@ -13,7 +13,7 @@ spec:
       app.kubernetes.io/name: ru-beacon-api
       app.kubernetes.io/instance: {{ .Release.Name }}
   endpoints:
-    - port: http
+    - port: metrics
       path: /metrics
       interval: {{ .Values.serviceMonitor.interval }}
       scrapeTimeout: {{ .Values.serviceMonitor.scrapeTimeout }}
@@ -31,6 +31,26 @@ spec:
   selector:
     matchLabels:
       app.kubernetes.io/name: ru-beacon-worker
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: {{ .Values.serviceMonitor.interval }}
+      scrapeTimeout: {{ .Values.serviceMonitor.scrapeTimeout }}
+{{- end }}
+{{- if .Values.botService.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ .Release.Name }}-bot-monitor
+  labels:
+    app.kubernetes.io/name: ru-beacon-bot
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: ru-beacon-bot
       app.kubernetes.io/instance: {{ .Release.Name }}
   endpoints:
     - port: metrics
