@@ -4,6 +4,7 @@ import com.github.benmanes.caffeine.cache.Caffeine
 import com.rubeacon.common.redis.RedisNamespaces
 import com.rubeacon.worker.db.WorkflowVersions
 import com.rubeacon.worker.engine.ActiveWorkflow
+import com.rubeacon.worker.engine.TarjanCycleDetector
 import com.rubeacon.worker.engine.WorkflowDefinition
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -95,10 +96,12 @@ class CachedWorkflowLookup(
                 val defJson = row[WorkflowVersions.definition]
                 try {
                     val def = json.decodeFromString<WorkflowDefinition>(defJson)
+                    // 캐시 적재 시점에 1회만 Tarjan 사이클 검증 수행 (L-02)
+                    TarjanCycleDetector.validate(def)
                     grouped.getOrPut(def.trigger.eventType) { mutableListOf() }
-                        .add(ActiveWorkflow(workflowId = workflowId, definition = def))
+                        .add(ActiveWorkflow(workflowId = workflowId, definition = def, cycleValidated = true))
                 } catch (e: Exception) {
-                    log.error("워크플로우 역직렬화 실패 (tenant: {}, workflowId: {}): {}", tenantId, workflowId, e.message)
+                    log.error("워크플로우 적재/검증 실패 (tenant: {}, workflowId: {}): {}", tenantId, workflowId, e.message)
                 }
             }
         }

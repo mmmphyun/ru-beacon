@@ -1,14 +1,22 @@
 package com.rubeacon.worker.db
 
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.exposed.sql.ReferenceOption
 import org.jetbrains.exposed.sql.Table
+import org.jetbrains.exposed.sql.batchInsert
 import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.javatime.date
 import org.jetbrains.exposed.sql.javatime.timestampWithTimeZone
 import org.jetbrains.exposed.sql.json.jsonb
 import org.jetbrains.exposed.sql.transactions.experimental.newSuspendedTransaction
+import org.slf4j.LoggerFactory
 import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import java.util.UUID
 
 /**
@@ -105,13 +113,78 @@ object AuditLogs : Table("audit_logs") {
     val details = jsonb<String>("details", { it }, { it })
     val createdAt = timestampWithTimeZone("created_at").clientDefault { OffsetDateTime.now() }
 
-    override val primaryKey = PrimaryKey(id)
+    override val primaryKey = PrimaryKey(id, createdAt)
 }
 
+private data class AuditLogEntry(
+    val id: String,
+    val tenantId: String,
+    val correlationId: String,
+    val actorType: String,
+    val actorId: String,
+    val action: String,
+    val status: String,
+    val detailsJson: String,
+    val targetType: String?,
+    val targetId: String?,
+    val createdAt: OffsetDateTime
+)
+
 /**
- * 워크플로우 실행 종료 시 단 1회 비동기로 감사 로그를 기록하는 영속성 계층.
+ * 워크플로우 실행 종료 감사 로그 기록 계층.
+ * start(scope) 호출 시 비동기 배치 INSERT 모드로 전환하며, 미호출 시 즉시 단건 INSERT를 유지함.
  */
-class AuditLogger {
+class AuditLogger(
+    private val batchSize: Int = 100,
+    private val flushIntervalMs: Long = 1_000L,
+    private val maxBufferSize: Int = 10_000
+) {
+    private val log = LoggerFactory.getLogger(AuditLogger::class.java)
+
+    @Volatile
+    private var buffer: Channel<AuditLogEntry>? = null
+
+    @Volatile
+    private var flusherJob: Job? = null
+
+    fun start(scope: CoroutineScope) {
+        if (flusherJob != null) return
+        val channel = Channel<AuditLogEntry>(capacity = maxBufferSize)
+        buffer = channel
+        flusherJob = scope.launch(Dispatchers.IO) {
+            val batch = ArrayList<AuditLogEntry>(batchSize)
+            while (true) {
+                val first = channel.receiveCatching().getOrNull() ?: break
+                batch.add(first)
+                withTimeoutOrNull(flushIntervalMs) {
+                    while (batch.size < batchSize) {
+                        val next = channel.receiveCatching().getOrNull() ?: break
+                        batch.add(next)
+                    }
+                }
+                while (batch.size < batchSize) {
+                    val immediate = channel.tryReceive().getOrNull() ?: break
+                    batch.add(immediate)
+                }
+                flushBatch(batch)
+                batch.clear()
+            }
+            if (batch.isNotEmpty()) {
+                flushBatch(batch)
+                batch.clear()
+            }
+        }
+    }
+
+    suspend fun closeAndFlush() {
+        val ch = buffer
+        val job = flusherJob
+        buffer = null
+        flusherJob = null
+        ch?.close()
+        job?.join()
+    }
+
     suspend fun record(
         tenantId: String,
         correlationId: String,
@@ -123,19 +196,72 @@ class AuditLogger {
         targetType: String? = null,
         targetId: String? = null
     ) {
+        val entry = AuditLogEntry(
+            id = "audit_${UUID.randomUUID().toString().replace("-", "").take(24)}",
+            tenantId = tenantId,
+            correlationId = correlationId,
+            actorType = actorType,
+            actorId = actorId,
+            action = action,
+            status = status,
+            detailsJson = detailsJson,
+            targetType = targetType,
+            targetId = targetId,
+            createdAt = OffsetDateTime.now(ZoneOffset.UTC)
+        )
+        val ch = buffer
+        if (ch != null) {
+            val result = ch.trySend(entry)
+            if (!result.isSuccess) {
+                log.warn("[AuditLogger] 버퍼 포화(max={})로 즉시 단건 INSERT 폴백: corr={}", maxBufferSize, correlationId)
+                insertSingle(entry)
+            }
+            return
+        }
+        insertSingle(entry)
+    }
+
+    private suspend fun flushBatch(batch: List<AuditLogEntry>) {
+        if (batch.isEmpty()) return
+        try {
+            newSuspendedTransaction(Dispatchers.IO) {
+                AuditLogs.batchInsert(batch, shouldReturnGeneratedValues = false) { entry ->
+                    this[AuditLogs.id] = entry.id
+                    this[AuditLogs.tenantId] = entry.tenantId
+                    this[AuditLogs.correlationId] = entry.correlationId
+                    this[AuditLogs.actorType] = entry.actorType
+                    this[AuditLogs.actorId] = entry.actorId
+                    this[AuditLogs.action] = entry.action
+                    this[AuditLogs.status] = entry.status
+                    this[AuditLogs.details] = entry.detailsJson
+                    this[AuditLogs.targetType] = entry.targetType
+                    this[AuditLogs.targetId] = entry.targetId
+                    this[AuditLogs.createdAt] = entry.createdAt
+                }
+            }
+        } catch (e: Exception) {
+            log.warn("[AuditLogger] batchInsert 실패({}건), 단건 폴백 재시도: {}", batch.size, e.message)
+            for (entry in batch) {
+                runCatching { insertSingle(entry) }
+                    .onFailure { ex -> log.error("[AuditLogger] 감사 로그 단건 저장 실패(id={}): {}", entry.id, ex.message) }
+            }
+        }
+    }
+
+    private suspend fun insertSingle(entry: AuditLogEntry) {
         newSuspendedTransaction(Dispatchers.IO) {
             AuditLogs.insert {
-                it[id] = "audit_${UUID.randomUUID().toString().replace("-", "").take(24)}"
-                it[AuditLogs.tenantId] = tenantId
-                it[AuditLogs.correlationId] = correlationId
-                it[AuditLogs.actorType] = actorType
-                it[AuditLogs.actorId] = actorId
-                it[AuditLogs.action] = action
-                it[AuditLogs.status] = status
-                it[details] = detailsJson
-                it[AuditLogs.targetType] = targetType
-                it[AuditLogs.targetId] = targetId
-                it[createdAt] = OffsetDateTime.now()
+                it[id] = entry.id
+                it[tenantId] = entry.tenantId
+                it[correlationId] = entry.correlationId
+                it[actorType] = entry.actorType
+                it[actorId] = entry.actorId
+                it[action] = entry.action
+                it[status] = entry.status
+                it[details] = entry.detailsJson
+                it[targetType] = entry.targetType
+                it[targetId] = entry.targetId
+                it[createdAt] = entry.createdAt
             }
         }
     }

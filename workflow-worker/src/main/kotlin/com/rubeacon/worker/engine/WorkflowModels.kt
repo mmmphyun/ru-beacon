@@ -40,7 +40,8 @@ data class WorkflowDefinition(
 
 data class ActiveWorkflow(
     val workflowId: String,
-    val definition: WorkflowDefinition
+    val definition: WorkflowDefinition,
+    val cycleValidated: Boolean = false
 )
 
 data class WorkflowContext(

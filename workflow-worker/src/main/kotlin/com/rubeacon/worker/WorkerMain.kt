@@ -36,6 +36,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
@@ -158,6 +161,14 @@ fun main() {
     }
 
     val invalidationJob = cachedWorkflowLookup.startInvalidationSubscriber(workerScope, jedis)
+    auditLogger.start(workerScope)
+    val reaperJob = workerScope.launch(Dispatchers.IO) {
+        while (isActive) {
+            delay(60_000L)
+            runCatching { attendanceExecutor.reapExpiredReservations() }
+                .onFailure { log.warn("만료 출석 예약 회수 실패: {}", it.message) }
+        }
+    }
 
     log.info("공유 스트림({}) 단일 컨슈머 루프 시작", RedisNamespaces.STREAM_EVENTS_ALL)
     val consumerJob = consumer.start(workerScope, RedisNamespaces.STREAM_EVENTS_ALL)
@@ -168,8 +179,12 @@ fun main() {
         runBlocking {
             withTimeoutOrNull(20_000L) {
                 consumerJob.cancelAndJoin()
+                reaperJob.cancelAndJoin()
                 invalidationJob.cancelAndJoin()
             } ?: log.warn("컨슈머 작업 종료 대기 타임아웃(20s), 강제 취소 진행")
+            withTimeoutOrNull(5_000L) {
+                auditLogger.closeAndFlush()
+            } ?: log.warn("감사 로그 플러시 타임아웃(5s)")
             workerScope.cancel()
         }
         server.stop(1000, 3000)

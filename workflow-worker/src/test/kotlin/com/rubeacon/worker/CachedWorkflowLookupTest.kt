@@ -217,4 +217,43 @@ class CachedWorkflowLookupTest : BaseWorkerIntegrationTest() {
         assertTrue(second.isEmpty())
         assertEquals(1, missCounter.get(), "존재하지 않는 이벤트도 캐싱되어 DB 재조회를 방지해야 함")
     }
+
+    @Test
+    fun `캐시 적재 시점에 Tarjan 사이클 검증을 통과한 워크플로우만 cycleValidated=true로 캐싱되어야 한다`() {
+        insertWorkflow("valid_cycle_check", "minecraft.player.join")
+        val cycleWfId = "wf_cycle_bad"
+        val cycleDef = """
+            {
+              "version": 1,
+              "trigger": { "id": "trig", "event_type": "minecraft.player.cycle", "next_node_ids": ["a"] },
+              "nodes": [
+                { "id": "a", "node_type": "CONDITION_BRANCH", "inputs": {}, "next_node_ids": ["b"] },
+                { "id": "b", "node_type": "CONDITION_BRANCH", "inputs": {}, "next_node_ids": ["a"] }
+              ]
+            }
+        """.trimIndent()
+        org.jetbrains.exposed.sql.transactions.transaction(database) {
+            com.rubeacon.worker.db.Workflows.insert {
+                it[id] = cycleWfId
+                it[com.rubeacon.worker.db.Workflows.tenantId] = this@CachedWorkflowLookupTest.tenantId
+                it[name] = "Cycle WF"
+                it[activeVersion] = 1
+            }
+            com.rubeacon.worker.db.WorkflowVersions.insert {
+                it[id] = "wfv_cycle_1"
+                it[workflowId] = cycleWfId
+                it[com.rubeacon.worker.db.WorkflowVersions.tenantId] = this@CachedWorkflowLookupTest.tenantId
+                it[version] = 1
+                it[status] = "ACTIVE"
+                it[definition] = cycleDef
+            }
+        }
+        val lookup = CachedWorkflowLookup(database = database, maxSize = 100, expireDuration = Duration.ofMinutes(5))
+        val valid = lookup("minecraft.player.join", tenantId)
+        assertEquals(1, valid.size)
+        assertTrue(valid.first().cycleValidated, "정상 워크플로우는 cycleValidated=true여야 합니다")
+
+        val bad = lookup("minecraft.player.cycle", tenantId)
+        assertTrue(bad.isEmpty(), "사이클이 있는 워크플로우는 캐시 적재 시점에 거부되어야 합니다")
+    }
 }

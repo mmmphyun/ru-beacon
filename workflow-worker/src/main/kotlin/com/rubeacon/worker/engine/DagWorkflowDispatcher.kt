@@ -44,15 +44,18 @@ class DagWorkflowDispatcher(
     suspend fun run(
         definition: WorkflowDefinition,
         event: EventEnvelope,
-        workflowId: String = definition.trigger.id
+        workflowId: String = definition.trigger.id,
+        skipCycleValidation: Boolean = false
     ): ExecutionSummary {
         log.info(
             "[{}] Starting workflow: workflowId={}, triggerType={}, tenant={}",
             event.correlationId, workflowId, definition.trigger.eventType, event.tenantId
         )
 
-        // 1. 배포/실행 전 Tarjan 알고리즘으로 무한 루프(Cycle) 유무 사전 검증
-        TarjanCycleDetector.validate(definition)
+        // 1. 캐시 적재 시점 미검증 호출자에 한해 Tarjan 무한 루프(Cycle) 검증 수행
+        if (!skipCycleValidation) {
+            TarjanCycleDetector.validate(definition)
+        }
 
         // 2. 워크플로우·플레이어 단위 쿨타임 가드 (0..86400초 클램핑, Redis 장애 시 Fail-Open)
         val cooldownSec = definition.cooldownSeconds.coerceIn(0, 86_400)

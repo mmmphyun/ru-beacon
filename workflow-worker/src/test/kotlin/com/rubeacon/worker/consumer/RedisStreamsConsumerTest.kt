@@ -28,7 +28,7 @@ class RedisStreamsConsumerTest : BaseWorkerIntegrationTest() {
     private lateinit var auditLogger: AuditLogger
     private lateinit var dispatcher: DagWorkflowDispatcher
     private lateinit var consumer: RedisStreamsConsumer
-    private val executedWorkflows = mutableListOf<String>()
+    private val executedWorkflows = java.util.Collections.synchronizedList(mutableListOf<String>())
 
     @BeforeEach
     fun setUp() {
@@ -101,7 +101,7 @@ class RedisStreamsConsumerTest : BaseWorkerIntegrationTest() {
 
         val processed = consumer.processBatch(streamKey, count = 10, blockMs = 1000)
         assertEquals(2, processed)
-        assertEquals(listOf("$tenantA:minecraft.player.level_up", "$tenantB:minecraft.player.level_up"), executedWorkflows)
+        assertEquals(setOf("$tenantA:minecraft.player.level_up", "$tenantB:minecraft.player.level_up"), executedWorkflows.toSet())
 
         val pending = jedis.xpending(streamKey, "test-worker-group", XPendingParams.xPendingParams().count(10))
         assertTrue(pending.isEmpty())
@@ -373,5 +373,46 @@ class RedisStreamsConsumerTest : BaseWorkerIntegrationTest() {
         assertEquals(0, dlqFailConsumer.processBatch(streamKey, count = 1, blockMs = 500))
         assertEquals(null, jedis.get(RedisStreamsConsumer.idempotencyKey(ev3)), "DLQ xadd 실패 시 idempKey가 해제되어야 함")
         assertEquals(1, jedis.xpending(streamKey, "dlq-fail-group", XPendingParams.xPendingParams().count(10)).size)
+    }
+
+    @Test
+    fun `processBatch는 Semaphore 기반 제한 병렬화로 단일 느린 엔트리의 HoL 블로킹을 방지해야 한다`() = runBlocking {
+        val tenantId = "tenant_hol_parallel"
+        ensureTenant(tenantId)
+        val streamKey = RedisNamespaces.STREAM_EVENTS_ALL
+        val completedOrder = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val parallelConsumer = RedisStreamsConsumer(
+            jedis = jedis,
+            dispatcher = dispatcher,
+            workflowLookup = { event ->
+                if (event.eventId == "evt_slow") {
+                    kotlinx.coroutines.delay(400)
+                }
+                completedOrder.add(event.eventId)
+                emptyList()
+            },
+            groupName = "hol-parallel-group",
+            consumerName = "hol-worker",
+            maxConcurrency = 4
+        )
+        val base = EventEnvelope(
+            eventId = "evt_slow",
+            eventType = "minecraft.player.level_up",
+            source = "minecraft",
+            sourceInstanceId = "inst_hol",
+            tenantId = tenantId,
+            occurredAt = "2026-09-09T12:00:00Z",
+            receivedAt = "2026-09-09T12:00:01Z",
+            correlationId = "corr_hol_1",
+            idempotencyKey = "idemp_hol_1",
+            actor = EventEntity("minecraft_player", "Steve")
+        )
+        val fast = base.copy(eventId = "evt_fast", correlationId = "corr_hol_2", idempotencyKey = "idemp_hol_2")
+        jedis.xadd(streamKey, XAddParams.xAddParams(), mapOf("tenant_id" to tenantId, "payload" to RuBeaconJson.default.encodeToString(base)))
+        jedis.xadd(streamKey, XAddParams.xAddParams(), mapOf("tenant_id" to tenantId, "payload" to RuBeaconJson.default.encodeToString(fast)))
+
+        val processed = parallelConsumer.processBatch(streamKey, count = 10, blockMs = 500)
+        assertEquals(2, processed)
+        assertEquals("evt_fast", completedOrder.first(), "병렬 처리로 빠른 엔트리가 느린 엔트리보다 먼저 완료되어야 합니다")
     }
 }

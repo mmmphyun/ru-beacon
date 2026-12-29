@@ -33,6 +33,7 @@ import redis.clients.jedis.JedisPooled
 import redis.clients.jedis.params.XAddParams
 import java.time.LocalDate
 import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import java.util.UUID
 
 private val SNOWFLAKE_REGEX = Regex("^\\d{17,20}$")
@@ -466,7 +467,7 @@ class AttendanceReservationExecutor(
     override suspend fun execute(context: WorkflowContext, inputs: Map<String, JsonElement>): NodeResult {
         val action = inputs["action"]?.jsonPrimitive?.contentOrNull ?: "RESERVE"
         val totalLimit = inputs["total_limit"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 100
-        val rewardDate = LocalDate.now()
+        val rewardDate = LocalDate.now(ZoneOffset.UTC)
 
         val playerUuid = resolveLinkedPlayerUuid(context)
             ?: return NodeResult.Failure("연동된 마인크래프트 계정이 없습니다", "ACCOUNT_NOT_LINKED")
@@ -577,8 +578,8 @@ class AttendanceReservationExecutor(
             it[totalLimit] = limit
             it[reservedCount] = 0
             it[committedCount] = 0
-            it[createdAt] = OffsetDateTime.now()
-            it[updatedAt] = OffsetDateTime.now()
+            it[createdAt] = OffsetDateTime.now(ZoneOffset.UTC)
+            it[updatedAt] = OffsetDateTime.now(ZoneOffset.UTC)
         }
         val updatedRows = AttendanceQuotas.update({
             (AttendanceQuotas.tenantId eq tenantId) and
@@ -586,7 +587,7 @@ class AttendanceReservationExecutor(
                 (AttendanceQuotas.reservedCount less limit)
         }) {
             it.update(reservedCount, reservedCount + 1)
-            it[updatedAt] = OffsetDateTime.now()
+            it[updatedAt] = OffsetDateTime.now(ZoneOffset.UTC)
         }
         if (updatedRows == 0) {
             return@newSuspendedTransaction NodeResult.Failure("Quota limit reached ($limit max)", "QUOTA_EXCEEDED")
@@ -600,9 +601,9 @@ class AttendanceReservationExecutor(
             it[RewardReservations.playerUuid] = playerUuid
             it[status] = "RESERVED"
             it[idempotencyKey] = correlationId
-            it[expiresAt] = OffsetDateTime.now().plusMinutes(5)
-            it[createdAt] = OffsetDateTime.now()
-            it[updatedAt] = OffsetDateTime.now()
+            it[expiresAt] = OffsetDateTime.now(ZoneOffset.UTC).plusMinutes(5)
+            it[createdAt] = OffsetDateTime.now(ZoneOffset.UTC)
+            it[updatedAt] = OffsetDateTime.now(ZoneOffset.UTC)
         }
         NodeResult.Success(mapOf("reservation_id" to reservationId, "reservation_status" to "RESERVED"))
     }
@@ -630,8 +631,8 @@ class AttendanceReservationExecutor(
             it[totalLimit] = limit
             it[reservedCount] = 0
             it[committedCount] = 0
-            it[createdAt] = OffsetDateTime.now()
-            it[updatedAt] = OffsetDateTime.now()
+            it[createdAt] = OffsetDateTime.now(ZoneOffset.UTC)
+            it[updatedAt] = OffsetDateTime.now(ZoneOffset.UTC)
         }
         val updatedRows = AttendanceQuotas.update({
             (AttendanceQuotas.tenantId eq tenantId) and
@@ -639,7 +640,7 @@ class AttendanceReservationExecutor(
                 (AttendanceQuotas.reservedCount less limit)
         }) {
             it.update(reservedCount, reservedCount + 1)
-            it[updatedAt] = OffsetDateTime.now()
+            it[updatedAt] = OffsetDateTime.now(ZoneOffset.UTC)
         }
         if (updatedRows == 0) {
             return@newSuspendedTransaction NodeResult.Failure("Quota limit reached ($limit max)", "QUOTA_EXCEEDED")
@@ -653,9 +654,9 @@ class AttendanceReservationExecutor(
             it[RewardReservations.playerUuid] = playerUuid
             it[status] = "RESERVED"
             it[idempotencyKey] = correlationId
-            it[expiresAt] = OffsetDateTime.now().plusMinutes(5)
-            it[createdAt] = OffsetDateTime.now()
-            it[updatedAt] = OffsetDateTime.now()
+            it[expiresAt] = OffsetDateTime.now(ZoneOffset.UTC).plusMinutes(5)
+            it[createdAt] = OffsetDateTime.now(ZoneOffset.UTC)
+            it[updatedAt] = OffsetDateTime.now(ZoneOffset.UTC)
         }
         NodeResult.Success(mapOf("reservation_id" to reservationId, "reservation_status" to "RESERVED"))
     }
@@ -679,14 +680,14 @@ class AttendanceReservationExecutor(
                     (RewardReservations.status eq "RESERVED")
             }) {
                 it[status] = "COMMITTED"
-                it[updatedAt] = OffsetDateTime.now()
+                it[updatedAt] = OffsetDateTime.now(ZoneOffset.UTC)
             }
             if (updated > 0) {
                 AttendanceQuotas.update({
                     (AttendanceQuotas.tenantId eq tenantId) and (AttendanceQuotas.rewardDate eq date)
                 }) {
                     it.update(committedCount, committedCount + 1)
-                    it[updatedAt] = OffsetDateTime.now()
+                    it[updatedAt] = OffsetDateTime.now(ZoneOffset.UTC)
                 }
             }
             log.info("[{}] Attendance reward committed: tenant={}, player={}", correlationId, tenantId, playerUuid)
@@ -702,7 +703,7 @@ class AttendanceReservationExecutor(
                     (RewardReservations.status eq "RESERVED")
             }) {
                 it[status] = "RELEASED"
-                it[updatedAt] = OffsetDateTime.now()
+                it[updatedAt] = OffsetDateTime.now(ZoneOffset.UTC)
             }
             if (updated > 0) {
                 AttendanceQuotas.update({
@@ -711,7 +712,7 @@ class AttendanceReservationExecutor(
                         (AttendanceQuotas.reservedCount greater 0)
                 }) {
                     it.update(reservedCount, reservedCount - 1)
-                    it[updatedAt] = OffsetDateTime.now()
+                    it[updatedAt] = OffsetDateTime.now(ZoneOffset.UTC)
                 }
             }
             updated > 0
@@ -722,5 +723,75 @@ class AttendanceReservationExecutor(
         }
         log.info("[{}] Attendance reward released: tenant={}, player={}, released={}", correlationId, tenantId, playerUuid, released)
         return NodeResult.Success(mapOf("reservation_status" to "RELEASED"))
+    }
+
+    /**
+     * 만료된 RESERVED 예약을 FOR UPDATE SKIP LOCKED로 회수하고,
+     * DB 트랜잭션 커밋 이후 Redis 선점 Set(SREM)을 원복함 (M-03).
+     */
+    suspend fun reapExpiredReservations(batchLimit: Int = 200): Int {
+        data class ExpiredRow(
+            val id: String,
+            val tenantId: String,
+            val quotaId: String,
+            val rewardDate: LocalDate,
+            val playerUuid: UUID
+        )
+        val safeLimit = batchLimit.coerceIn(1, 500)
+        val expiredRows = newSuspendedTransaction(Dispatchers.IO, database) {
+            val picked = mutableListOf<ExpiredRow>()
+            exec(
+                """
+                SELECT id, tenant_id, quota_id, reward_date, player_uuid
+                FROM reward_reservations
+                WHERE status = 'RESERVED' AND expires_at < NOW()
+                FOR UPDATE SKIP LOCKED
+                LIMIT $safeLimit
+                """.trimIndent()
+            ) { rs ->
+                while (rs.next()) {
+                    picked.add(
+                        ExpiredRow(
+                            id = rs.getString("id"),
+                            tenantId = rs.getString("tenant_id"),
+                            quotaId = rs.getString("quota_id"),
+                            rewardDate = rs.getObject("reward_date", LocalDate::class.java),
+                            playerUuid = UUID.fromString(rs.getString("player_uuid"))
+                        )
+                    )
+                }
+            }
+            if (picked.isEmpty()) return@newSuspendedTransaction emptyList<ExpiredRow>()
+
+            val now = OffsetDateTime.now(ZoneOffset.UTC)
+            val ids = picked.map { it.id }
+            RewardReservations.update({
+                (RewardReservations.id inList ids) and (RewardReservations.status eq "RESERVED")
+            }) {
+                it[status] = "RELEASED"
+                it[updatedAt] = now
+            }
+
+            picked.groupBy { it.quotaId }.forEach { (quotaId, rows) ->
+                val dec = rows.size
+                exec(
+                    "UPDATE attendance_quotas SET reserved_count = GREATEST(reserved_count - ?, 0), updated_at = ? WHERE id = ?",
+                    listOf(
+                        org.jetbrains.exposed.sql.IntegerColumnType() to dec,
+                        org.jetbrains.exposed.sql.javatime.JavaOffsetDateTimeColumnType() to now,
+                        org.jetbrains.exposed.sql.VarCharColumnType(64) to quotaId
+                    )
+                )
+            }
+            picked
+        }
+
+        if (expiredRows.isNotEmpty()) {
+            expiredRows.forEach { row ->
+                rollbackRedis(playersKey(row.tenantId, row.rewardDate), row.playerUuid, "reap_${row.id}")
+            }
+            log.info("[AttendanceReaper] 만료 예약 {}건 회수 및 Redis SREM 원복 완료", expiredRows.size)
+        }
+        return expiredRows.size
     }
 }

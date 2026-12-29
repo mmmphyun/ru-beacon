@@ -34,7 +34,7 @@ import kotlin.test.assertTrue
 class AttendanceConcurrencyIntegrationTest : BaseWorkerIntegrationTest() {
 
     private val tenantId = "tenant_concurrency_test"
-    private val rewardDate = LocalDate.now()
+    private val rewardDate = LocalDate.now(java.time.ZoneOffset.UTC)
 
     @BeforeEach
     fun setUp() {
@@ -445,5 +445,49 @@ class AttendanceConcurrencyIntegrationTest : BaseWorkerIntegrationTest() {
         assertEquals(false, jedis.sismember(AttendanceReservationExecutor.playersKey(tenantId, rewardDate), p2.toString()))
         assertEquals(0L, jedis.scard(AttendanceReservationExecutor.playersKey(tenantId, rewardDate)))
         assertTrue(p1 != p2)
+    }
+
+    @Test
+    fun `reapExpiredReservations는 만료된 RESERVED 행을 RELEASED로 회수하고 쿼터와 Redis Set을 복구해야 한다`() = runBlocking {
+        val executor = AttendanceReservationExecutor(jedis, database)
+        val expiredPlayer = UUID.randomUUID()
+        val activePlayer = UUID.randomUUID()
+        val playersKey = AttendanceReservationExecutor.playersKey(tenantId, rewardDate)
+
+        // 두 플레이어 모두 정상 예약 후 expiredPlayer만 expires_at을 과거로 변경
+        assertTrue(
+            executor.execute(
+                createTestContext(expiredPlayer, "corr_reap_exp"),
+                mapOf("action" to JsonPrimitive("RESERVE"), "total_limit" to JsonPrimitive("5"))
+            ) is NodeResult.Success
+        )
+        assertTrue(
+            executor.execute(
+                createTestContext(activePlayer, "corr_reap_act"),
+                mapOf("action" to JsonPrimitive("RESERVE"), "total_limit" to JsonPrimitive("5"))
+            ) is NodeResult.Success
+        )
+        transaction(database) {
+            exec(
+                "UPDATE reward_reservations SET expires_at = ? WHERE tenant_id = ? AND player_uuid = ?",
+                listOf(
+                    org.jetbrains.exposed.sql.javatime.JavaOffsetDateTimeColumnType() to OffsetDateTime.now(java.time.ZoneOffset.UTC).minusMinutes(10),
+                    org.jetbrains.exposed.sql.VarCharColumnType(64) to tenantId,
+                    org.jetbrains.exposed.sql.UUIDColumnType() to expiredPlayer
+                )
+            )
+        }
+
+        val reaped = executor.reapExpiredReservations()
+        assertEquals(1, reaped)
+
+        val quota = transaction(database) {
+            AttendanceQuotas.selectAll().where {
+                (AttendanceQuotas.tenantId eq tenantId) and (AttendanceQuotas.rewardDate eq rewardDate)
+            }.single()
+        }
+        assertEquals(1, quota[AttendanceQuotas.reservedCount])
+        assertEquals(false, jedis.sismember(playersKey, expiredPlayer.toString()))
+        assertEquals(true, jedis.sismember(playersKey, activePlayer.toString()))
     }
 }

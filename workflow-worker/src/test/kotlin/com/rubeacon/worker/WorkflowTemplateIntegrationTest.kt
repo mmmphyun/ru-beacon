@@ -213,7 +213,7 @@ class WorkflowTemplateIntegrationTest : BaseWorkerIntegrationTest() {
         // DB 쿼터 상태 검증: reservedCount == 100, committedCount == 100
         val quotaRecord = transaction(database) {
             AttendanceQuotas.selectAll().where {
-                (AttendanceQuotas.tenantId eq tenantId) and (AttendanceQuotas.rewardDate eq LocalDate.now())
+                (AttendanceQuotas.tenantId eq tenantId) and (AttendanceQuotas.rewardDate eq LocalDate.now(java.time.ZoneOffset.UTC))
             }.single()
         }
         assertEquals(100, quotaRecord[AttendanceQuotas.reservedCount])
@@ -280,7 +280,7 @@ class WorkflowTemplateIntegrationTest : BaseWorkerIntegrationTest() {
         // 쿼터 reservedCount가 1에서 0으로 복구되었는지 검증
         val quota = transaction(database) {
             AttendanceQuotas.selectAll().where {
-                (AttendanceQuotas.tenantId eq tenantId) and (AttendanceQuotas.rewardDate eq LocalDate.now())
+                (AttendanceQuotas.tenantId eq tenantId) and (AttendanceQuotas.rewardDate eq LocalDate.now(java.time.ZoneOffset.UTC))
             }.single()
         }
         assertEquals(0, quota[AttendanceQuotas.reservedCount])
@@ -381,7 +381,7 @@ class WorkflowTemplateIntegrationTest : BaseWorkerIntegrationTest() {
 
         val quota = transaction(database) {
             AttendanceQuotas.selectAll().where {
-                (AttendanceQuotas.tenantId eq tenantId) and (AttendanceQuotas.rewardDate eq LocalDate.now())
+                (AttendanceQuotas.tenantId eq tenantId) and (AttendanceQuotas.rewardDate eq LocalDate.now(java.time.ZoneOffset.UTC))
             }.single()
         }
         assertEquals(0, quota[AttendanceQuotas.reservedCount])
