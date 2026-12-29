@@ -34,50 +34,62 @@ resource "oci_core_security_list" "rubeacon_security_list" {
     description = "전체 외부 아웃바운드 트래픽 허용"
   }
 
-  # 1. SSH 관리 포트
-  ingress_security_rules {
-    protocol    = "6" # TCP
-    source      = "0.0.0.0/0"
-    description = "SSH 원격 접속 포트"
+  # 1. SSH 관리 포트 (운영자 CIDR 제한, C-05)
+  dynamic "ingress_security_rules" {
+    for_each = toset(var.admin_cidrs)
+    content {
+      protocol    = "6" # TCP
+      source      = ingress_security_rules.value
+      description = "SSH 원격 접속 포트 (운영자 IP 한정)"
 
-    tcp_options {
-      min = 22
-      max = 22
+      tcp_options {
+        min = 22
+        max = 22
+      }
     }
   }
 
-  # 2. 외부 웹 대시보드(HTTP) 및 WSS(HTTPS) 인그레스
-  ingress_security_rules {
-    protocol    = "6"
-    source      = "0.0.0.0/0"
-    description = "HTTP Ingress"
+  # 2. 외부 웹 대시보드(HTTP) 및 WSS(HTTPS) 인그레스 (Cloudflare CIDR 한정, C-05)
+  dynamic "ingress_security_rules" {
+    for_each = toset(var.cloudflare_ipv4_cidrs)
+    content {
+      protocol    = "6"
+      source      = ingress_security_rules.value
+      description = "HTTP Ingress (Cloudflare WAF)"
 
-    tcp_options {
-      min = 80
-      max = 80
+      tcp_options {
+        min = 80
+        max = 80
+      }
     }
   }
 
-  ingress_security_rules {
-    protocol    = "6"
-    source      = "0.0.0.0/0"
-    description = "HTTPS/WSS Ingress"
+  dynamic "ingress_security_rules" {
+    for_each = toset(var.cloudflare_ipv4_cidrs)
+    content {
+      protocol    = "6"
+      source      = ingress_security_rules.value
+      description = "HTTPS/WSS Ingress (Cloudflare WAF)"
 
-    tcp_options {
-      min = 443
-      max = 443
+      tcp_options {
+        min = 443
+        max = 443
+      }
     }
   }
 
-  # 3. K3s Kubernetes API Server 포트
-  ingress_security_rules {
-    protocol    = "6"
-    source      = "0.0.0.0/0"
-    description = "K3s API Server 원격 제어 포트"
+  # 3. K3s Kubernetes API Server 포트 (운영자 CIDR 제한, C-05)
+  dynamic "ingress_security_rules" {
+    for_each = toset(var.admin_cidrs)
+    content {
+      protocol    = "6"
+      source      = ingress_security_rules.value
+      description = "K3s API Server 원격 제어 포트 (운영자 IP 한정)"
 
-    tcp_options {
-      min = 6443
-      max = 6443
+      tcp_options {
+        min = 6443
+        max = 6443
+      }
     }
   }
 

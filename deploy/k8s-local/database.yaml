@@ -29,7 +29,7 @@ spec:
             - name: POSTGRES_USER
               value: "rubeacon_app"
             - name: POSTGRES_PASSWORD
-              value: "change_me_prod_db_secret"
+              value: "local_dev_db_password"
           resources:
             limits:
               cpu: 500m

@@ -9,8 +9,10 @@ config:
   redisPort: "6379"
 
 secrets:
-  databasePassword: "change_me_prod_db_secret"
-  discordBotToken: "local_mock_token_for_e2e_testing"
+  create: true
+  databasePassword: "local_dev_db_password"
+  redisPassword: ""
+  discordBotToken: ""
 
 apiService:
   enabled: true

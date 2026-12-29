@@ -34,6 +34,9 @@ spec:
       containers:
         - name: postgresql
           image: postgres:16-alpine
+          args:
+            - "-c"
+            - "max_connections=150"
           ports:
             - containerPort: 5432
           env:
@@ -42,9 +45,22 @@ spec:
             - name: POSTGRES_USER
               value: "rubeacon_app"
             - name: POSTGRES_PASSWORD
-              value: "change_me_prod_db_secret"
+              valueFrom:
+                secretKeyRef:
+                  name: db-secrets
+                  key: POSTGRES_PASSWORD
             - name: PGDATA
               value: "/var/lib/postgresql/data/pgdata"
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-U", "rubeacon_app", "-d", "rubeacon"]
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "rubeacon_app", "-d", "rubeacon"]
+            initialDelaySeconds: 10
+            periodSeconds: 5
           volumeMounts:
             - name: postgres-storage
               mountPath: /var/lib/postgresql/data
@@ -72,6 +88,18 @@ spec:
   selector:
     app: postgres
 ---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: redis-pvc
+  namespace: database
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 2Gi
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -81,6 +109,8 @@ metadata:
     app: redis
 spec:
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: redis
@@ -94,8 +124,37 @@ spec:
       containers:
         - name: redis
           image: redis:7-alpine
+          command:
+            - sh
+            - -ec
+            - |
+              exec redis-server --requirepass "$REDIS_PASSWORD" --appendonly yes --maxmemory 384mb --maxmemory-policy noeviction
+          env:
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: db-secrets
+                  key: REDIS_PASSWORD
+            - name: REDISCLI_AUTH
+              valueFrom:
+                secretKeyRef:
+                  name: db-secrets
+                  key: REDIS_PASSWORD
           ports:
             - containerPort: 6379
+          livenessProbe:
+            exec:
+              command: ["redis-cli", "ping"]
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          readinessProbe:
+            exec:
+              command: ["redis-cli", "ping"]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          volumeMounts:
+            - name: redis-storage
+              mountPath: /data
           resources:
             limits:
               cpu: 500m
@@ -103,6 +162,10 @@ spec:
             requests:
               cpu: 50m
               memory: 64Mi
+      volumes:
+        - name: redis-storage
+          persistentVolumeClaim:
+            claimName: redis-pvc
 ---
 apiVersion: v1
 kind: Service

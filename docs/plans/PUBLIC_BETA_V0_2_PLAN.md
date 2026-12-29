@@ -153,7 +153,7 @@
 
 > 2026-12-30 Pre-Phase 5 독립 감사 결과(총 26건: Critical 6 / High 11 / Medium 6 / Low 3; `[M-01]`은 P1/P2 2단계로 분할 표기)를 배포 전 게이트로 승격.
 
-- [ ] **4.5.1 P0: 배포 전 필수 차단 (Release Blockers)**
+- [x] **4.5.1 P0: 배포 전 필수 차단 (Release Blockers)**
   - `[C-01]` `workflow-worker` `NodeExecutors.kt` 테스트용 싱글톤 인메모리 리스트(`dispatchedCommands`, `sentMessages`, `sentEmbeds`, `roleActions`) 영구 누적 및 병렬 `ArrayList` 손상 제거.
   - `[C-02]` `WorkflowRoute`/`TenantRoute`/`DiscordActionConsumer` 길드-채널 소유권 이중 검증(Cross-Guild 채널 하이재킹 차단).
   - `[C-03]` `workflow-worker` `runWorkerFlyway` 및 중복 마이그레이션(V1-V3) 제거(V4 적용 DB 부팅 크래시 해소).
@@ -166,7 +166,7 @@
   - `[H-04]` 3개 서비스 `REDIS_PASSWORD` 지원 및 OCI Redis `--requirepass`/`--appendonly yes`/`--maxmemory 384mb`/PVC 적용, 평문 시크릿 플레이스홀더 제거.
   - `[H-06]` `MINECRAFT_DISPATCH_COMMAND` 변수 치환 인자 인젝션(`@a`/`@e` 셀렉터·공백 주입) 차단.
 
-- [ ] **4.5.2 P1: 베타 초기 안정화 (DB·동시성·운영 내구성)**
+- [x] **4.5.2 P1: 베타 초기 안정화 (DB·동시성·운영 내구성)**
   - `[H-05]` `ChatRelayBridge` 채널 메시지 병합 스로틀링(`ChannelThrottleBuffer`) 및 429 `Retry-After` 백오프 적용.
   - `[H-07]` `api-service` `TokenBucketRateLimiter` 및 전 라우트 `transaction {}`의 `Dispatchers.IO` 비동기 격리.
   - `[H-08]` `refresh-guilds` Redis 전체 `SCAN` 제거(Hash O(1) 무효화) 및 `/auth/me` Discord REST N+1 해소.
@@ -178,7 +178,7 @@
   - `[M-06]` `web-dashboard` CSP `default-src`/`script-src` 보강 및 어드민 2차 인증 `HttpOnly` 세션화.
   - `[L-03]` `Application.kt` `isProduction` 시 `ENABLE_SIMULATION` 강제 `false` 고정.
 
-- [ ] **4.5.3 P2: 대형 서버 확장 (동시접속 100-500+)**
+- [x] **4.5.3 P2: 대형 서버 확장 (동시접속 100-500+)**
   - `[M-01b]` `AuditLogger` 비동기 배치 버퍼(`batchInsert`) 및 `audit_logs` 시계열 월별 파티셔닝(`DROP PARTITION`).
   - `[M-02]` `AccountLinkService` `tenants FOR UPDATE` -> 유저 단위 `pg_advisory_xact_lock` 전환.
   - `[M-03]` `AttendanceReservationExecutor` 만료 예약(`RESERVED`) 회수 잡 및 `ZoneOffset.UTC` 일관화.

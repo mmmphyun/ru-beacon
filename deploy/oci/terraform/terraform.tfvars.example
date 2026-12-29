@@ -6,3 +6,4 @@ region           = "ap-osaka-1"
 compartment_ocid = "ocid1.tenancy.oc1..aaaaaaaaxxxxx"
 ssh_public_key   = "ssh-ed25519 AAAA... user@host"
 alert_email      = "engineer@example.com"
+admin_cidrs      = ["<OPERATOR_PUBLIC_IP>/32"]
