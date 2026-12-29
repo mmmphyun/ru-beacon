@@ -1,30 +1,11 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { ShieldCheck } from "lucide-react";
 
 const OUTPUT_BRANCHES = [
-  {
-    id: 0,
-    title: "축하 알림",
-    sub: "레벨업 · 공지",
-    dotClass: "bg-primary",
-    caption: "레벨 달성 → #공지 채널 축하 카드 자동 전송",
-  },
-  {
-    id: 1,
-    title: "역할 부여",
-    sub: "등급 자동 지급",
-    dotClass: "bg-success",
-    caption: "조건 충족 → Discord 등급 역할 자동 부여",
-  },
-  {
-    id: 2,
-    title: "보상 지급",
-    sub: "출석 · 신청서",
-    dotClass: "bg-sand",
-    caption: "출석 버튼 클릭 → 인게임 다이아몬드 3개 안전 지급",
-  },
+  { id: 0, title: "축하 알림", dotClass: "bg-primary" },
+  { id: 1, title: "역할 부여", dotClass: "bg-success" },
+  { id: 2, title: "보상 지급", dotClass: "bg-sand" },
 ] as const;
 
 const VERT_SRC = `#version 300 es
@@ -70,13 +51,12 @@ float branchY(float x, float ty) {
 vec2 mapScene(vec3 p) {
   vec2 res = vec2(100.0, 0.0);
 
-  // 1. 좌측: Paper 서버 복셀 블록 (-2.05)
+  // 1. 좌측: Paper 서버 복셀 블록 (-2.05) — 뚜껑 분기 없이 단색 웜 샌드 정육면체로 중앙 루비 코어만 강조한다.
   float bob = sin(u_time * 1.4) * 0.04;
   vec3 sp = p - vec3(-2.05, bob, 0.0);
   sp.xz *= rot(sin(u_time * 0.7) * 0.22);
-  float dSrv = sdBox(sp, vec3(0.44)) - 0.028;
-  float srvMat = (sp.y > 0.26) ? 1.0 : ((sp.z > 0.30 || sp.x > 0.30) ? 3.0 : 2.0);
-  res = minM(res, vec2(dSrv, srvMat));
+  float dSrv = sdBox(sp, vec3(0.45)) - 0.028;
+  res = minM(res, vec2(dSrv, 1.0));
 
   // 2. 중앙: Ru-Beacon 코어 (-0.10)
   vec3 bp = p - vec3(-0.10, 0.0, 0.0);
@@ -345,87 +325,49 @@ export function HeroArchitectureCanvas() {
   }, []);
 
   return (
-    <div className="space-y-3">
-      <div className="grid grid-cols-1 sm:grid-cols-[1fr_148px] gap-3 items-center">
-        <div className="min-w-0 space-y-2">
-          <canvas
-            ref={canvasRef}
-            width={300}
-            height={180}
-            role="img"
-            aria-label="Paper 서버 블록에서 Ru-Beacon 루비 코어를 거쳐 축하 알림·역할 부여·보상 지급으로 신호 패킷이 분기되는 3D 연동 구조도"
-            className="block w-full aspect-[5/3] select-none"
-            style={{ imageRendering: "pixelated" }}
-          />
-          <div className="grid grid-cols-[32%_36%_32%] text-xs px-1">
-            <div className="flex flex-col">
-              <span className="font-semibold text-foreground">Paper 서버</span>
-              <span className="text-[11px] font-mono text-muted-foreground">1.20.1-26.x</span>
-            </div>
-            <div className="flex flex-col items-center">
-              <span className="font-semibold text-foreground">Ru-Beacon</span>
-              <span className="text-[11px] text-muted-foreground">자동 연동</span>
-            </div>
-            <span aria-hidden="true" />
-          </div>
-        </div>
+    <div className="grid grid-cols-1 sm:grid-cols-[1fr_108px] gap-3 items-center">
+      <canvas
+        ref={canvasRef}
+        width={300}
+        height={180}
+        role="img"
+        aria-label="Paper 서버 블록에서 Ru-Beacon 루비 코어를 거쳐 축하 알림·역할 부여·보상 지급으로 신호 패킷이 분기되는 3D 연동 구조도"
+        className="block w-full aspect-[5/3] select-none"
+        style={{ imageRendering: "pixelated" }}
+      />
 
-        <div className="grid grid-cols-3 sm:grid-cols-1 gap-2 sm:h-full sm:py-2" role="group" aria-label="연동 출력 항목 강조">
-          {OUTPUT_BRANCHES.map((branch) => {
-            const pressed = selectedBranch === branch.id;
-            const highlighted = activeBranch === branch.id;
-            return (
-              <button
-                key={branch.id}
-                type="button"
-                aria-pressed={pressed}
-                onClick={() => setSelectedBranch((cur) => (cur === branch.id ? null : branch.id))}
-                onMouseEnter={() => setHoveredBranch(branch.id)}
-                onMouseLeave={() => setHoveredBranch(null)}
-                className={`border rounded px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-                  highlighted ? "border-primary bg-surface" : "border-border bg-card/60 hover:bg-surface"
+      <div
+        className="flex flex-wrap justify-center sm:flex-col sm:justify-between sm:h-full sm:py-[15%] gap-3 sm:gap-2"
+        role="group"
+        aria-label="연동 출력 항목 강조"
+      >
+        {OUTPUT_BRANCHES.map((branch) => {
+          const pressed = selectedBranch === branch.id;
+          const highlighted = activeBranch === branch.id;
+          const dimmed = activeBranch !== null && activeBranch !== branch.id;
+          return (
+            <button
+              key={branch.id}
+              type="button"
+              aria-pressed={pressed}
+              onClick={() => setSelectedBranch((cur) => (cur === branch.id ? null : branch.id))}
+              onMouseEnter={() => setHoveredBranch(branch.id)}
+              onMouseLeave={() => setHoveredBranch(null)}
+              className={`inline-flex items-center gap-2 py-1 text-left transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded ${
+                dimmed ? "opacity-40 hover:opacity-80" : "opacity-100"
+              }`}
+            >
+              <span aria-hidden="true" className={`w-2 h-2 rotate-45 shrink-0 ${branch.dotClass}`} />
+              <span
+                className={`text-xs whitespace-nowrap ${
+                  highlighted ? "font-bold text-foreground" : "font-medium text-muted-foreground hover:text-foreground"
                 }`}
               >
-                <div className="flex items-center gap-1.5">
-                  <span aria-hidden="true" className={`w-2 h-2 rounded-full shrink-0 ${branch.dotClass}`} />
-                  <span className="text-xs font-semibold text-foreground truncate">{branch.title}</span>
-                </div>
-                <div className="text-[11px] text-muted-foreground mt-0.5 truncate">{branch.sub}</div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      <div className="border-t border-border/70 pt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-        {activeBranch !== null ? (
-          <span className="text-foreground font-medium" role="status" aria-live="polite">
-            {OUTPUT_BRANCHES[activeBranch].caption}
-          </span>
-        ) : (
-          <div className="flex flex-wrap items-center gap-4 text-muted-foreground">
-            <span className="inline-flex items-center gap-1.5 text-foreground">
-              <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-success" />
-              서버 렉 없음
-            </span>
-            <span className="inline-flex items-center gap-1.5 text-foreground">
-              <ShieldCheck className="w-3.5 h-3.5 text-success" aria-hidden="true" />
-              op·stop 자동 차단
-            </span>
-          </div>
-        )}
-
-        {selectedBranch !== null ? (
-          <button
-            type="button"
-            onClick={() => setSelectedBranch(null)}
-            className="text-[11px] text-muted-foreground hover:text-foreground underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded"
-          >
-            전체 보기
-          </button>
-        ) : (
-          <span className="text-[11px] text-muted-foreground">항목을 눌러 흐름 확인</span>
-        )}
+                {branch.title}
+              </span>
+            </button>
+          );
+        })}
       </div>
     </div>
   );
