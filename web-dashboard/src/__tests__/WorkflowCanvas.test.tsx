@@ -1,13 +1,24 @@
 import React, { useState } from "react";
 import { describe, it, expect } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
-import { WorkflowCanvas } from "@/components/workflow/WorkflowCanvas";
+import { WorkflowCanvas, filterDeletableSelection } from "@/components/workflow/WorkflowCanvas";
 import { astToGraph, type StudioEdge, type StudioNode } from "@/lib/workflow-graph";
 import { WORKFLOW_STARTER_PACKS } from "@/lib/workflow-starters";
 
-function CanvasHarness({ onNodesSnapshot }: { onNodesSnapshot?: (nodes: StudioNode[]) => void }) {
+function CanvasHarness({
+  onNodesSnapshot,
+  onEdgesSnapshot,
+  selectTriggerAndFirstTwo,
+}: {
+  onNodesSnapshot?: (nodes: StudioNode[]) => void;
+  onEdgesSnapshot?: (edges: StudioEdge[]) => void;
+  selectTriggerAndFirstTwo?: boolean;
+}) {
   const initial = astToGraph(WORKFLOW_STARTER_PACKS[1].definition);
-  const [nodes, setNodes] = useState<StudioNode[]>(initial.nodes);
+  const initialNodes = selectTriggerAndFirstTwo
+    ? initial.nodes.map((n, idx) => ({ ...n, selected: idx < 3 }))
+    : initial.nodes;
+  const [nodes, setNodes] = useState<StudioNode[]>(initialNodes);
   const [edges, setEdges] = useState<StudioEdge[]>(initial.edges);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
@@ -23,7 +34,10 @@ function CanvasHarness({ onNodesSnapshot }: { onNodesSnapshot?: (nodes: StudioNo
         setNodes(next);
         onNodesSnapshot?.(next);
       }}
-      onEdgesChange={setEdges}
+      onEdgesChange={(next) => {
+        setEdges(next);
+        onEdgesSnapshot?.(next);
+      }}
       onSelectNode={setSelectedNodeId}
       onSelectEdge={setSelectedEdgeId}
     />
@@ -92,5 +106,59 @@ describe("WorkflowCanvas", () => {
     expect(screen.queryByRole("button", { name: "선택한 노드 삭제" })).not.toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "선택한 노드 삭제" }));
     expect(latest.length).toBe(countAfterAdd);
+  });
+
+  it("시작 블록 포함 다중 선택 시 툴바 일괄 복제는 트리거를 제외하고 내부 연결선을 보존해야 한다", () => {
+    const initial = astToGraph(WORKFLOW_STARTER_PACKS[1].definition);
+    let latestNodes: StudioNode[] = initial.nodes;
+    let latestEdges: StudioEdge[] = initial.edges;
+    render(
+      <CanvasHarness
+        selectTriggerAndFirstTwo
+        onNodesSnapshot={(n) => { latestNodes = n; }}
+        onEdgesSnapshot={(e) => { latestEdges = e; }}
+      />
+    );
+
+    const dupBtn = screen.getByRole("button", { name: "2개 복제" });
+    expect(dupBtn).toBeDefined();
+    expect(screen.getByRole("button", { name: "2개 삭제" })).toBeDefined();
+
+    fireEvent.click(dupBtn);
+    expect(latestNodes.filter((n) => n.type === "trigger").length).toBe(1);
+    expect(latestNodes.length).toBe(initial.nodes.length + 2);
+    const clonedNodes = latestNodes.filter((n) => n.selected);
+    expect(clonedNodes.length).toBe(2);
+    const clonedIds = new Set(clonedNodes.map((n) => n.id));
+    expect(latestEdges.filter((e) => clonedIds.has(e.source) && clonedIds.has(e.target)).length).toBe(1);
+  });
+
+  it("시작 블록 포함 다중 선택 시 툴바 일괄 삭제와 filterDeletableSelection은 트리거만 보호해야 한다", () => {
+    const initial = astToGraph(WORKFLOW_STARTER_PACKS[1].definition);
+    let latestNodes: StudioNode[] = initial.nodes;
+    let latestEdges: StudioEdge[] = initial.edges;
+    render(
+      <CanvasHarness
+        selectTriggerAndFirstTwo
+        onNodesSnapshot={(n) => { latestNodes = n; }}
+        onEdgesSnapshot={(e) => { latestEdges = e; }}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "2개 삭제" }));
+    expect(latestNodes.filter((n) => n.type === "trigger").length).toBe(1);
+    expect(latestNodes.length).toBe(initial.nodes.length - 2);
+    const remainingIds = new Set(latestNodes.map((n) => n.id));
+    expect(latestEdges.every((e) => remainingIds.has(e.source) && remainingIds.has(e.target))).toBe(true);
+
+    // filterDeletableSelection: 트리거 단독 -> false, 트리거+액션 -> 액션과 연결 엣지만 반환
+    const triggerOnly = filterDeletableSelection([initial.nodes[0]], []);
+    expect(triggerOnly).toBe(false);
+    const mixed = filterDeletableSelection(initial.nodes.slice(0, 3), initial.edges);
+    expect(mixed).not.toBe(false);
+    if (mixed !== false) {
+      expect(mixed.nodes.length).toBe(2);
+      expect(mixed.nodes.every((n) => n.type !== "trigger")).toBe(true);
+    }
   });
 });

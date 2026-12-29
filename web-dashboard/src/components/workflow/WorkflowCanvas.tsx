@@ -24,7 +24,7 @@ import {
 import { CanvasNodeActionsContext, STUDIO_NODE_TYPES } from "./StudioNodes";
 import { CanvasOffscreenIndicators } from "./CanvasOffscreenIndicators";
 import { Button } from "@/components/ui/button";
-import { LayoutGrid, Plus, Trash2, AlertTriangle, CheckCircle2 } from "lucide-react";
+import { LayoutGrid, Plus, Trash2, Copy, AlertTriangle, CheckCircle2 } from "lucide-react";
 
 interface WorkflowCanvasProps {
   nodes: StudioNode[];
@@ -37,6 +37,7 @@ interface WorkflowCanvasProps {
   onEdgesChange: (edges: StudioEdge[]) => void;
   onSelectNode: (nodeId: string | null) => void;
   onSelectEdge: (edgeId: string | null) => void;
+  onZoomChange?: (zoom: number) => void;
 }
 
 const ANCHOR_ZOOM = 0.9;
@@ -102,6 +103,22 @@ const ADD_NODE_PRESETS: Array<{ label: string; create: (id: string, x: number, y
   },
 ];
 
+/**
+ * 다중 선택 삭제 시 시작 블록(trigger)을 자동 보호하고 나머지 블록과 연결선만 삭제 대상으로 반환함.
+ */
+export function filterDeletableSelection(
+  deletingNodes: StudioNode[],
+  deletingEdges: StudioEdge[]
+): { nodes: StudioNode[]; edges: StudioEdge[] } | false {
+  const safeNodes = deletingNodes.filter((n) => n.type !== "trigger");
+  const safeIds = new Set(safeNodes.map((n) => n.id));
+  const safeEdges = deletingEdges.filter(
+    (e) => e.selected || safeIds.has(e.source) || safeIds.has(e.target)
+  );
+  if (safeNodes.length === 0 && safeEdges.length === 0) return false;
+  return { nodes: safeNodes, edges: safeEdges };
+}
+
 export function WorkflowCanvas({
   nodes,
   edges,
@@ -113,6 +130,7 @@ export function WorkflowCanvas({
   onEdgesChange,
   onSelectNode,
   onSelectEdge,
+  onZoomChange,
 }: WorkflowCanvasProps) {
   const rfRef = useRef<ReactFlowInstance<StudioNode, StudioEdge> | null>(null);
   const canvasWrapRef = useRef<HTMLDivElement | null>(null);
@@ -151,7 +169,8 @@ export function WorkflowCanvas({
       },
       { duration }
     );
-  }, []);
+    onZoomChange?.(ANCHOR_ZOOM);
+  }, [onZoomChange]);
 
   useEffect(() => {
     if (!viewportKey) return;
@@ -223,8 +242,12 @@ export function WorkflowCanvas({
       if (isEditableTarget(e.target) || isEditableTarget(document.activeElement)) return;
       const key = e.key.toLowerCase();
       if (key === "c") {
+        if (!canvasActiveRef.current && !canvasWrapRef.current?.contains(document.activeElement)) return;
         if (window.getSelection()?.toString()) return;
-        const selected = nodesRef.current.filter((n) => (n.selected || n.id === selectedNodeId) && n.type !== "trigger");
+        const anySel = nodesRef.current.some((n) => n.selected);
+        const selected = anySel
+          ? nodesRef.current.filter((n) => n.selected && n.type !== "trigger")
+          : nodesRef.current.filter((n) => n.id === selectedNodeId && n.type !== "trigger");
         if (selected.length === 0) return;
         const ids = new Set(selected.map((n) => n.id));
         clipboardRef.current = {
@@ -243,6 +266,10 @@ export function WorkflowCanvas({
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [selectedNodeId, duplicateNodesByIds]);
 
+  const anySelectedInFlow = nodes.some((n) => n.selected);
+  const activeActionNodes = anySelectedInFlow
+    ? nodes.filter((n) => n.selected && n.type !== "trigger")
+    : nodes.filter((n) => n.id === selectedNodeId && n.type !== "trigger");
   const selectedCount = nodes.filter((n) => n.selected).length;
   const singleSelected = selectedCount <= 1;
   const nodeActions = useMemo(
@@ -255,6 +282,7 @@ export function WorkflowCanvas({
 
   const decoratedNodes: StudioNode[] = nodes.map((n) => ({
     ...n,
+    deletable: n.type !== "trigger",
     data: {
       ...n.data,
       hasError: errorNodeIds.has(n.id),
@@ -277,9 +305,8 @@ export function WorkflowCanvas({
   );
 
   const handleBeforeDelete = useCallback(
-    async ({ nodes: deletingNodes }: { nodes: StudioNode[]; edges: StudioEdge[] }) => {
-      return !deletingNodes.some((n) => n.type === "trigger");
-    },
+    async ({ nodes: deletingNodes, edges: deletingEdges }: { nodes: StudioNode[]; edges: StudioEdge[] }) =>
+      filterDeletableSelection(deletingNodes, deletingEdges),
     []
   );
 
@@ -295,8 +322,11 @@ export function WorkflowCanvas({
     const preset = ADD_NODE_PRESETS[presetIdx];
     const id = `node_${Date.now().toString(36)}_${nodes.length}`;
     const maxX = nodes.length > 0 ? nodes.reduce((acc, n) => Math.max(acc, n.position.x), 0) : -210;
-    const nextNode = preset.create(id, maxX + 290, 120 + (nodes.length % 3) * 48);
-    onNodesChange([...nodes, nextNode]);
+    const nextNode: StudioNode = {
+      ...preset.create(id, maxX + 290, 120 + (nodes.length % 3) * 48),
+      selected: true,
+    };
+    onNodesChange([...nodes.map((n) => ({ ...n, selected: false })), nextNode]);
     onSelectNode(id);
   };
 
@@ -308,23 +338,36 @@ export function WorkflowCanvas({
     pendingTimerRef.current = window.setTimeout(() => anchorTriggerViewport(200), 0);
   };
 
+  const handleDuplicateSelected = () => {
+    if (activeActionNodes.length === 0) return;
+    const ids = new Set(activeActionNodes.map((n) => n.id));
+    const internalEdges = edges.filter((e) => ids.has(e.source) && ids.has(e.target));
+    duplicateNodesByIds(activeActionNodes, internalEdges);
+  };
+
   const handleDeleteSelected = () => {
+    if (activeActionNodes.length > 0) {
+      const delIds = new Set(activeActionNodes.map((n) => n.id));
+      onNodesChange(nodes.filter((n) => !delIds.has(n.id)));
+      onEdgesChange(
+        edges.filter((e) => e.id !== selectedEdgeId && !delIds.has(e.source) && !delIds.has(e.target))
+      );
+      if (selectedNodeId && delIds.has(selectedNodeId)) onSelectNode(null);
+      if (selectedEdgeId) onSelectEdge(null);
+      return;
+    }
     if (selectedEdgeId) {
       onEdgesChange(edges.filter((e) => e.id !== selectedEdgeId));
       onSelectEdge(null);
-      return;
-    }
-    if (selectedNodeId) {
-      const target = nodes.find((n) => n.id === selectedNodeId);
-      if (!target || target.type === "trigger") return;
-      onNodesChange(nodes.filter((n) => n.id !== selectedNodeId));
-      onEdgesChange(edges.filter((e) => e.source !== selectedNodeId && e.target !== selectedNodeId));
-      onSelectNode(null);
     }
   };
 
-  const selectedIsTrigger = nodes.find((n) => n.id === selectedNodeId)?.type === "trigger";
-  const deleteLabel = selectedEdgeId ? "연결 삭제" : "노드 삭제";
+  const isMultiActionSelected = activeActionNodes.length >= 2;
+  const deleteLabel = isMultiActionSelected
+    ? `${activeActionNodes.length}개 삭제`
+    : selectedEdgeId && activeActionNodes.length === 0
+    ? "연결 삭제"
+    : "노드 삭제";
 
   return (
     <div className="flex flex-col h-full min-h-[520px] bg-surface overflow-hidden">
@@ -366,12 +409,25 @@ export function WorkflowCanvas({
             <LayoutGrid className="w-3 h-3" />
             자동 정렬
           </Button>
+          {isMultiActionSelected && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={handleDuplicateSelected}
+              className="h-7 px-2 text-[11px] gap-1"
+              aria-label={`${activeActionNodes.length}개 복제`}
+            >
+              <Copy className="w-3 h-3" />
+              {activeActionNodes.length}개 복제
+            </Button>
+          )}
           <Button
             type="button"
             variant="outline"
             size="sm"
             onClick={handleDeleteSelected}
-            disabled={(!selectedNodeId || selectedIsTrigger) && !selectedEdgeId}
+            disabled={activeActionNodes.length === 0 && !selectedEdgeId}
             className="h-7 px-2 text-[11px] gap-1"
             aria-label={deleteLabel}
           >
@@ -402,6 +458,12 @@ export function WorkflowCanvas({
             onEdgesChange={handleEdgesChange}
             onBeforeDelete={handleBeforeDelete}
             onConnect={handleConnect}
+            onMoveEnd={(_e, vp) => onZoomChange?.(vp.zoom)}
+            onSelectionChange={({ nodes: selNodes }) => {
+              if (selNodes.length > 1 && selectedNodeId && !selNodes.some((n) => n.id === selectedNodeId)) {
+                onSelectNode(null);
+              }
+            }}
             isValidConnection={(conn) => isValidGraphConnection(conn as Connection, nodes, edges)}
             onNodeClick={(_e, node) => {
               onSelectNode(node.id);
